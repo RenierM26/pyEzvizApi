@@ -5,6 +5,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+### Added
+
+- Add pure-Python LAN two-way talk for the supported H9c AAC profile, with
+  caller-supplied encoded audio and no vendor SDK or media-tool dependency.
+
 ## v2.8.0 - 2026-11-24
 
 ### Added

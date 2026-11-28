@@ -47,7 +47,8 @@ _MIN_SUFFIX_SERIAL_LENGTH = 9
 class _TalkCommandPort(Protocol):
     """Command-port operations used by the transport; the API supplies the client."""
 
-    def connect(self, *, deadline: float) -> socket.socket: ...
+    def connect(self, *, deadline: float) -> socket.socket:
+        raise NotImplementedError
 
     def login(
         self,
@@ -58,15 +59,19 @@ class _TalkCommandPort(Protocol):
         rsa_key: RsaKey,
         max_frame_bytes: int,
         deadline: float,
-    ) -> HcNetSdkCommandPortLoginSession: ...
+    ) -> HcNetSdkCommandPortLoginSession:
+        raise NotImplementedError
 
-    def send_command_frame(self, frame: bytes, *, deadline: float) -> None: ...
+    def send_command_frame(self, frame: bytes, *, deadline: float) -> None:
+        raise NotImplementedError
 
     def read_tcp_frame(
         self, *, max_frame_bytes: int, allow_short_ack: bool, deadline: float
-    ) -> HcNetSdkTcpFrame: ...
+    ) -> HcNetSdkTcpFrame:
+        raise NotImplementedError
 
-    def shutdown(self) -> None: ...
+    def shutdown(self) -> None:
+        raise NotImplementedError
 
 
 class HcNetSdkTalkError(PyEzvizError):

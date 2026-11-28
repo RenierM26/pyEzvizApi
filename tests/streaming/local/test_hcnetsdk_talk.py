@@ -4,13 +4,16 @@ from collections import deque
 from io import BytesIO
 import socket
 from struct import pack
+import subprocess
+import sys
+from unittest.mock import Mock
 
 from Crypto.Cipher import PKCS1_v1_5
 import pytest
 
 from pyezvizapi import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming.local.hcnetsdk import talk as talk_module
+from pyezvizapi.streaming.local.hcnetsdk import api as api_module, talk as talk_module
 from pyezvizapi.streaming.local.hcnetsdk.api import (
     build_hcnetsdk_tcp_frame,
     hcnetsdk_command_port_rsa_key,
@@ -156,6 +159,48 @@ class Wire:
         self.calls.append(address)
         assert not self.login.closed, "all operations must keep the login session alive"
         return self.sockets[len(self.calls) - 1]
+
+
+@pytest.mark.parametrize("first_module", ["talk", "api"])
+def test_talk_imports_in_either_order(first_module):
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+from importlib import import_module
+import sys
+from typing import get_type_hints
+
+prefix = "pyezvizapi.streaming.local.hcnetsdk."
+first = sys.argv[1]
+import_module(prefix + first)
+if first == "talk":
+    assert prefix + "api" not in sys.modules, "talk must not load the API facade"
+api = import_module(prefix + "api")
+talk = import_module(prefix + "talk")
+assert get_type_hints(api.HcNetSdkPurePythonClient.open_talk)["return"] is talk.HcNetSdkTalkSession
+""",
+            first_module,
+        ],
+        check=True,
+        timeout=15,
+    )
+
+
+def test_talk_generates_login_key_only_when_entered(rsa_key, monkeypatch):
+    wire = Wire(rsa_key)
+    wire.client.rsa_key = None
+    generate_key = Mock(return_value=rsa_key)
+    monkeypatch.setattr(api_module, "hcnetsdk_command_port_rsa_key", generate_key)
+
+    talk = wire.client.open_talk()
+    generate_key.assert_not_called()
+    assert not wire.calls
+
+    with talk:
+        generate_key.assert_called_once_with()
+        assert len(wire.calls) == 3
 
 
 @pytest.mark.parametrize(

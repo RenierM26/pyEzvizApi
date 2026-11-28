@@ -21,6 +21,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from enum import IntEnum
 import errno
+from functools import partial
 import hashlib
 import hmac
 import ipaddress
@@ -33,7 +34,7 @@ import ssl
 import sys
 from threading import Lock
 import time
-from typing import Any, cast, Literal, TYPE_CHECKING
+from typing import Any, cast, Literal
 import xml.etree.ElementTree as ET
 
 from Crypto.Cipher import AES, PKCS1_v1_5
@@ -49,14 +50,12 @@ from pyezvizapi.exceptions import (
     EzvizLocalSdkStreamClosed,
     PyEzvizError,
 )
+from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
     IterableMediaPacketSource,
     MediaPacket,
     MediaPacketMetadata,
 )
-
-if TYPE_CHECKING:
-    from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 
 # Explicit aliases retain historical public/private module attributes.
 _AES_RCON = _hcnetsdk_protocol._AES_RCON
@@ -5206,8 +5205,7 @@ class HcNetSdkPurePythonClient:
         duration_seconds: float = 60.0,
     ) -> HcNetSdkTalkSession:
         """Prepare a native LAN audio session; enter its context to open it."""
-        from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession  # noqa: PLC0415 -- avoid the transport-to-API import cycle
-
+        rsa_key = self.rsa_key
         return HcNetSdkTalkSession(
             self.endpoint,
             self.password,
@@ -5215,8 +5213,13 @@ class HcNetSdkPurePythonClient:
             voice_channel=voice_channel,
             timeout=timeout,
             duration_seconds=duration_seconds,
-            socket_factory=self.socket_factory,
-            rsa_key=self.rsa_key,
+            command_client_factory=partial(
+                HcNetSdkCommandPortClient,
+                self.endpoint,
+                timeout=timeout,
+                socket_factory=self.socket_factory,
+            ),
+            rsa_key_factory=hcnetsdk_command_port_rsa_key if rsa_key is None else lambda: rsa_key,
         )
 
     def audio_input_param(self, channel: int = 1) -> EzvizLanAudioInputParam:

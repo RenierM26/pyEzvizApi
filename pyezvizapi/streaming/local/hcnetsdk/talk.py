@@ -6,24 +6,22 @@ It does not open any host audio devices or record audio.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, suppress
 from math import isfinite
 import socket
 from struct import pack, unpack_from
 from time import monotonic
-from typing import Any, BinaryIO, Self
+from typing import BinaryIO, Protocol, Self
+
+from Crypto.PublicKey.RSA import RsaKey
 
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming.local.hcnetsdk.api import (
-    HCNETSDK_EZVIZ_DEFAULT_USERNAME,
-    HcNetSdkCommandPortClient,
+from pyezvizapi.streaming.local.hcnetsdk.protocol_types.endpoints import HcNetSdkLanEndpoint
+from pyezvizapi.streaming.local.hcnetsdk.protocol_types.framing import (
     HcNetSdkCommandPortControlTemplate,
     HcNetSdkCommandPortLoginSession,
-    HcNetSdkLanEndpoint,
     HcNetSdkTcpFrame,
-    SocketFactory,
-    hcnetsdk_command_port_rsa_key,
 )
 
 _GET_TALK_FORMAT = 0x110044
@@ -44,6 +42,31 @@ _MAX_RECORD = 32768
 _CONTROL_RECORD_TYPE = 2
 _MAX_VOICE_CHANNEL = 2**32 - 1
 _MIN_SUFFIX_SERIAL_LENGTH = 9
+
+
+class _TalkCommandPort(Protocol):
+    """Command-port operations used by the transport; the API supplies the client."""
+
+    def connect(self, *, deadline: float) -> socket.socket: ...
+
+    def login(
+        self,
+        *,
+        password: str | bytes,
+        username: str,
+        local_ip: str,
+        rsa_key: RsaKey,
+        max_frame_bytes: int,
+        deadline: float,
+    ) -> HcNetSdkCommandPortLoginSession: ...
+
+    def send_command_frame(self, frame: bytes, *, deadline: float) -> None: ...
+
+    def read_tcp_frame(
+        self, *, max_frame_bytes: int, allow_short_ack: bool, deadline: float
+    ) -> HcNetSdkTcpFrame: ...
+
+    def shutdown(self) -> None: ...
 
 
 class HcNetSdkTalkError(PyEzvizError):
@@ -122,9 +145,10 @@ def _remaining(deadline: float) -> float:
 class HcNetSdkTalkSession:
     """One synchronous, caller-paced, bidirectional session over trusted LAN TCP.
 
-    Constructing the session does not perform I/O. Use a single owning thread
-    and enter its context to authenticate the camera and open its audio. The
-    session is single-use and has no automatic reconnect or fallback.
+    Create the session with ``HcNetSdkPurePythonClient.open_talk()``, which does
+    not perform I/O. Use a single owning thread and enter the context to
+    authenticate the camera and open its audio. The session is single-use and
+    has no automatic reconnect or fallback.
     """
 
     def __init__(
@@ -132,12 +156,12 @@ class HcNetSdkTalkSession:
         endpoint: HcNetSdkLanEndpoint,
         password: str | bytes,
         *,
-        username: str = HCNETSDK_EZVIZ_DEFAULT_USERNAME,
-        voice_channel: int = 1,
-        timeout: float = 5.0,
-        duration_seconds: float = 60.0,
-        socket_factory: SocketFactory = socket.create_connection,
-        rsa_key: Any | None = None,
+        username: str,
+        voice_channel: int,
+        timeout: float,
+        duration_seconds: float,
+        command_client_factory: Callable[[], _TalkCommandPort],
+        rsa_key_factory: Callable[[], RsaKey],
     ) -> None:
         if (
             isinstance(voice_channel, bool)
@@ -157,24 +181,22 @@ class HcNetSdkTalkSession:
         self._channel_zero = voice_channel - 1
         self._timeout = timeout
         self._duration = duration_seconds
-        self._socket_factory = socket_factory
-        self._rsa_key = rsa_key
+        self._command_client_factory = command_client_factory
+        self._rsa_key_factory = rsa_key_factory
         self._socket: socket.socket | None = None
         self._opened = False
         self._deadline = 0.0
         self._owned = ExitStack()
         self._rx = bytearray()
 
-    def _client(self, stack: ExitStack) -> HcNetSdkCommandPortClient:
-        client = HcNetSdkCommandPortClient(
-            self._endpoint, timeout=self._timeout, socket_factory=self._socket_factory
-        )
+    def _client(self, stack: ExitStack) -> _TalkCommandPort:
+        client = self._command_client_factory()
         stack.callback(client.shutdown)
         return client
 
     @staticmethod
     def _command(
-        client: HcNetSdkCommandPortClient,
+        client: _TalkCommandPort,
         session: HcNetSdkCommandPortLoginSession,
         request: HcNetSdkCommandPortControlTemplate,
         local_ip: str,
@@ -202,7 +224,7 @@ class HcNetSdkTalkSession:
         if self._opened:
             raise HcNetSdkTalkError("Create a new native talk session after use or close")
         self._opened = True
-        rsa_key = self._rsa_key if self._rsa_key is not None else hcnetsdk_command_port_rsa_key()
+        rsa_key = self._rsa_key_factory()
         deadline = monotonic() + self._timeout
         with ExitStack() as stack:
             login = self._client(stack)

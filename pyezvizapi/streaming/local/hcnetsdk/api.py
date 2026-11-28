@@ -21,6 +21,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from enum import IntEnum
 import errno
+from functools import partial
 import hashlib
 import hmac
 import ipaddress
@@ -49,6 +50,7 @@ from pyezvizapi.exceptions import (
     EzvizLocalSdkStreamClosed,
     PyEzvizError,
 )
+from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
     IterableMediaPacketSource,
     MediaPacket,
@@ -5194,6 +5196,31 @@ class HcNetSdkPurePythonClient:
         if after.raw != payload:
             raise PyEzvizError(mismatch_message)
         return after
+
+    def open_talk(
+        self,
+        *,
+        voice_channel: int = 1,
+        timeout: float = 5.0,
+        duration_seconds: float = 60.0,
+    ) -> HcNetSdkTalkSession:
+        """Prepare a native LAN audio session; enter its context to open it."""
+        rsa_key = self.rsa_key
+        return HcNetSdkTalkSession(
+            self.endpoint,
+            self.password,
+            username=self.username,
+            voice_channel=voice_channel,
+            timeout=timeout,
+            duration_seconds=duration_seconds,
+            command_client_factory=partial(
+                HcNetSdkCommandPortClient,
+                self.endpoint,
+                timeout=timeout,
+                socket_factory=self.socket_factory,
+            ),
+            rsa_key_factory=hcnetsdk_command_port_rsa_key if rsa_key is None else lambda: rsa_key,
+        )
 
     def audio_input_param(self, channel: int = 1) -> EzvizLanAudioInputParam:
         """Read and parse traced ``NET_DVR_AUDIO_INPUT_PARAM`` output."""

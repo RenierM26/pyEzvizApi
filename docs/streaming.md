@@ -15,6 +15,7 @@ Use canonical module owners for new imports:
 | Local SDK/HCNetSDK sessions, plans and sockets | `pyezvizapi.streaming.local.session` and `local.transport` |
 | Local MPEG/IDMX routing, windows and remux | `pyezvizapi.streaming.local.media` |
 | ECDH handshake and packet source | `pyezvizapi.streaming.local.ecdh` |
+| LAN two-way talk | `HcNetSdkPurePythonClient.open_talk()` and `pyezvizapi.streaming.local.hcnetsdk.talk` |
 | Transport-neutral packets, capture/decode/mux values | `pyezvizapi.streaming.media.models` |
 | FFmpeg process construction and cleanup | `pyezvizapi.streaming.media.remux` |
 | Grouped source/clip configuration | `pyezvizapi.streaming.capture` |
@@ -38,6 +39,66 @@ All adapters preserve the packet body and attach immutable transport-neutral
 metadata. `CaptureLimits.max_packets`, `duration_seconds`, and `max_bytes` are
 applied by the shared adapter contract. A packet that would cross `max_bytes`
 is not emitted.
+
+## LAN two-way talk
+
+Use `HcNetSdkPurePythonClient.open_talk()` to open a dedicated, authenticated
+audio session to a camera on its LAN command port. This is independent of
+live video, custom alarm uploads, EZVIZ cloud talk, and RTSP backchannels.
+It was verified on an EZVIZ H9c. Other models, firmware, and voice channels
+may behave differently. Use only on a trusted LAN: the audio is not encrypted
+by this transport. Use the camera's LAN credentials, not your EZVIZ cloud
+account password.
+
+- `open_talk(voice_channel=1, timeout=5.0, duration_seconds=60.0)` prepares a
+  single-use context without opening a socket yet. Entering it logs in and
+  checks the camera's current talk format without changing settings. Voice
+  channels are one-based and are not necessarily video lens numbers.
+- The supported profile is **AAC-LC, 16 kHz, mono, 32 kbps**. Supply one
+  complete MPEG-4 ADTS frame per call to `send_audio()`, paced at 64 ms
+  (1,024 samples) per frame. Use `iter_hcnetsdk_talk_aac_frames()` to split an
+  already encoded binary file. The SDK does not encode audio or verify the
+  bitrate of supplied frames.
+- `receive_audio(timeout=...)` returns an encoded ADTS record (one or more
+  complete frames), or `None` if the read wait expires. No audio is decoded,
+  played, saved, or captured from the host microphone by the SDK.
+- Own the session from one thread and use a `with` block even for
+  receive-only use. The timeout bounds network startup and each write, and
+  is the default read timeout. Once the duration limit is reached, the next
+  I/O call closes the session. Leaving the context closes the sockets
+  immediately; there are no background workers or automatic reconnects.
+
+This example plays a short, pre-encoded clip through the camera speaker
+and counts incoming audio records without recording them. Use it only
+with a camera you are authorized to access.
+
+```python
+from getpass import getpass
+from pathlib import Path
+from time import monotonic
+
+from pyezvizapi import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
+from pyezvizapi.streaming.local.hcnetsdk.talk import iter_hcnetsdk_talk_aac_frames
+
+endpoint = HcNetSdkLanEndpoint(
+    serial=input("Camera serial: "),
+    host=input("Camera LAN IP: "),
+)
+client = HcNetSdkPurePythonClient(endpoint, getpass("Camera LAN password: "))
+clip = Path(input("Short AAC-LC 16 kHz mono 32 kbps ADTS clip: "))
+
+received = 0
+with clip.open("rb") as source, client.open_talk(duration_seconds=30) as talk:
+    next_frame = monotonic()
+    for frame in iter_hcnetsdk_talk_aac_frames(source):
+        talk.send_audio(frame)
+        next_frame += 0.064
+        while (remaining := next_frame - monotonic()) > 0:
+            if talk.receive_audio(timeout=remaining) is not None:
+                received += 1
+
+print(f"Received {received} camera audio records; none retained.")
+```
 
 ## Capture and lifecycle semantics
 

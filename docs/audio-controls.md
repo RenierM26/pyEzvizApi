@@ -26,9 +26,11 @@ settings families, not a universal model or firmware support matrix.
 
 ### Reported alarm sound modes
 
-`SoundMode` describes the global `STATUS.alarmSoundMode` field. The native
-`DeviceStatusInfo` constants and `DeviceDefenceWarningToneActivity` picker
-in Android **7.6.9.1104** confirm these values:
+Pagelist reports the raw global mode as `STATUS[serial].alarmSoundMode`.
+The SDK's per-device snapshot exposes it as `STATUS.alarmSoundMode`.
+The status field does not list available tones; the named choices below come
+from `DeviceStatusInfo` and `DeviceDefenceWarningToneActivity` in EZVIZ Android
+**7.6.9.1104**.
 
 | Reported code | Android warning-sound choice | SDK status label |
 | --- | --- | --- |
@@ -37,7 +39,7 @@ in Android **7.6.9.1104** confirm these values:
 | 2 | Silent | `SILENT` |
 | 3 | Custom recording; the selection also uses a voice ID | `CUSTOM` |
 | 4 | Scheduled warning sound | `PLAN` |
-| 5 | Reported by the HP5 in [issue #497](https://github.com/RenierM26/pyEzvizApi/issues/497); no meaning confirmed for this field | `UNKNOWN` |
+| 5 | Reported by the HP5 in [issue #497](https://github.com/RenierM26/pyEzvizApi/issues/497); no selectable row or confirmed meaning | `UNKNOWN` |
 
 The picker offers codes according to capabilities: the RevisionSetting
 warning-tone page uses capability 7 for the built-ins (with model
@@ -56,12 +58,13 @@ before sending a write. These helpers are in `pyezvizapi.devices.audio`.
 
 #### Unknown alarm modes
 
-The native status refresh copies the server's
-integer from `statusInfos[serial].alarmSoundMode` without a translation.
-The warning-tone picker has five rows, so 5 selects none of them. Some
-summary views use a fallback label or check only whether the value is 2;
-those branches do not define additional codes. The traced Android settings
-surfaces provided no additional named values for the global field.
+The native status refresh copies `statusInfos[serial].alarmSoundMode`
+without translating it. In the five-row warning-tone picker, `5` selects
+no row. The older `DetectionReminderActivity` summary displays **Custom
+Sound** for any value other than `0`, `1`, or `2`, including `5`. That is a
+fallback label in the app, not evidence that `5` means Custom Sound or
+that the server uses `5` as a default. The explicit Custom Sound choice in
+the picker is `3`.
 
 The similarly named `SoundSetting/AlarmSoundEnabled.soundType` is
 **product-scoped** and uses a different code list:
@@ -78,8 +81,9 @@ The similarly named `SoundSetting/AlarmSoundEnabled.soundType` is
 
 `EzvizCamera.status()` keeps the legacy string key `alarm_sound_mod` and
 returns `"UNKNOWN"` for unrecognized or malformed values. It preserves the
-raw `STATUS.alarmSoundMode`; do not treat an unknown value as silent or
-write it back. A second read-only sample is available through
+raw `STATUS.alarmSoundMode` for diagnostics. In a selector, show an unknown
+current value as unknown, not Silent or Custom Sound, and do not offer it
+as a write option. A second read-only sample is available through
 `client.get_devices_status(serial)` if the device returns the field there.
 Confirming a meaning for 5 requires evidence from the HP5 itself, such as
 the app's exact setting label and endpoint correlated with the raw value on

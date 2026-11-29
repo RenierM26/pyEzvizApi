@@ -48,7 +48,7 @@ does not authorize a generic key/value write.
 | --- | --- | --- |
 | `STATUS.isEncrypt` | `set_video_enc` | HA: Encrypt `9`; honor account and device prerequisites. |
 | `STATUS.globalStatus` | `set_camera_defence` for the defence action | HA pairs the control with Defence `1`. Global status is an aggregate, not proof of per-channel arming. |
-| `STATUS.alarmSoundMode` | `alarm_sound` | HA: Talk `2`; this is a mode, not switch 1. |
+| `STATUS.alarmSoundMode` | `set_alarm_sound_mode` for advertised basic tones; `alarm_sound` is the legacy setter | This is a reported mode, not a switch or a list of choices. Use `alarm_sound_options` for supported basic tones. Raw `5` remains `UNKNOWN`; Android's fallback label does not make it writable. See [reported alarm sound modes](audio-controls.md#reported-alarm-sound-modes). |
 | `deviceInfos.offlineNotify` | `set_offline_notification` | Device notification setting; distinct from channel switch 26. No universal numeric gate verified. |
 | `NODISTURB.alarmEnable`, `callingEnable` | `do_not_disturb` / `set_answer_call` only where their notification contract matches | These raw fields describe suppression; the camera projection inverts them for push notifications. Verify the matching control, not the raw boolean alone. |
 | `TIME_PLAN` | `set_time_plan_infos` | Match the plan type and resource; a returned plan is not a general scheduling capability. |

@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime
+import json
 import subprocess
 import sys
 from unittest.mock import Mock
@@ -42,14 +43,13 @@ def data():
 def test_chime_patch_preserves_siblings_and_input(data, field, value):
     original = deepcopy(data)
     client = Mock()
-    client.set_dev_config_kv.return_value = True
+    client.set_device_key_value.return_value = True
     assert set_intercom_chime(client, "OPAQUE-COMPOSITE", field, value, data)
-    serial, channel, group, payload = client.set_dev_config_kv.call_args.args
+    serial, channel, group, payload = client.set_device_key_value.call_args.args
     assert (serial, channel, group) == ("OPAQUE-COMPOSITE", 1, "ChimeMusic")
     expected = deepcopy(original["STATUS"]["optionals"]["ChimeMusic"])
     expected[field] = int(value)
-    assert payload == expected
-    payload["future"]["retained"] = False
+    assert json.loads(payload) == expected
     assert data == original
 
 
@@ -58,7 +58,7 @@ def test_bad_chime_writes_do_not_send(data, field, value):
     client = Mock()
     with pytest.raises(PyEzvizError):
         set_intercom_chime(client, "TEST", field, value, data)
-    client.set_dev_config_kv.assert_not_called()
+    client.set_device_key_value.assert_not_called()
 
 
 @pytest.mark.parametrize("value", [None, "bad", True, -1, 101])
@@ -309,9 +309,9 @@ def test_app_category_volume_ranges_apply_to_reads_and_writes(data, category, ma
     assert chime_value(data, "volume") == maximum
     client = Mock()
     assert set_intercom_chime(client, "TEST", "volume", maximum, data)
-    client.set_dev_config_kv.assert_called_once()
+    client.set_device_key_value.assert_called_once()
     with pytest.raises(PyEzvizError):
         set_intercom_chime(client, "TEST", "volume", maximum + 1, data)
-    assert client.set_dev_config_kv.call_count == 1
+    assert client.set_device_key_value.call_count == 1
     data["STATUS"]["optionals"]["ChimeMusic"]["volume"] = maximum + 1
     assert chime_value(data, "volume") is None

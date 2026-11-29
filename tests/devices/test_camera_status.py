@@ -212,3 +212,45 @@ def test_camera_fetch_key_and_refresh_alarms_delegate(monkeypatch) -> None:
     camera.refresh_alarms()
 
     assert calls == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (0, "SOFT"),
+        (1, "INTENSE"),
+        (2, "SILENT"),
+        ("3", "CUSTOM"),
+        (4, "PLAN"),
+        (-1, "UNKNOWN"),
+        (5, "UNKNOWN"),  # HP5: issue #497
+        ("5", "UNKNOWN"),
+        (42, "UNKNOWN"),
+        (None, "UNKNOWN"),
+        (True, "UNKNOWN"),
+        (1.0, "UNKNOWN"),
+        ({"mode": 1}, "UNKNOWN"),
+        ("unrecognized", "UNKNOWN"),
+    ],
+)
+def test_camera_status_handles_unrecognized_alarm_sound_mode(raw, expected) -> None:
+    payload = _camera_payload()
+    payload["deviceInfos"]["deviceCategory"] = "BDoorBell"
+    payload["STATUS"]["alarmSoundMode"] = raw
+    record = EzvizDeviceRecord.from_api("CAM123", payload)
+
+    camera = EzvizCamera(cast(EzvizClient, object()), "CAM123", device_obj=record)
+    status = cast(dict[str, Any], camera.status(refresh=False))
+
+    assert status["alarm_sound_mod"] == expected
+    assert status["STATUS"]["alarmSoundMode"] == raw
+    assert status["name"] == "Front Door"
+    assert status["alarm_notify"] is True
+
+
+def test_missing_alarm_sound_mode_is_unknown_not_silent() -> None:
+    payload = _camera_payload()
+    del payload["STATUS"]["alarmSoundMode"]
+    camera = EzvizCamera(cast(EzvizClient, object()), "CAM123", device_obj=payload)
+
+    assert camera.status(refresh=False)["alarm_sound_mod"] == "UNKNOWN"

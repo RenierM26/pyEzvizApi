@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from enum import Enum, IntEnum
 import json
 import math
 from typing import TYPE_CHECKING, Any
@@ -91,7 +92,7 @@ def set_alarm_volume(
         **config,
         "volume": max(0, min(int(alarm_volume_max(camera_data)), round(value))),
     }
-    return client.set_dev_config_kv(serial, resolve_channel(camera_data), "ChimeMusic", payload)
+    return _write_audio_config(client, serial, camera_data, "ChimeMusic", payload)
 
 
 def _voice_volume_from_config(
@@ -123,11 +124,8 @@ def set_alarm_voice_volume(
     # reading, but changing volume must not silently select a sound mode.
     if isinstance(value, bool) or not math.isfinite(value) or not 10 <= value <= 100:
         raise PyEzvizError("Alarm voice volume must be between 10 and 100")
-    return client.set_dev_config_kv(
-        serial,
-        resolve_channel(camera_data),
-        "CustomVoice_Volume",
-        {**config, "volume": round(value)},
+    return _write_audio_config(
+        client, serial, camera_data, "CustomVoice_Volume", {**config, "volume": round(value)}
     )
 
 
@@ -156,12 +154,7 @@ def set_microphone_volume(
         raise PyEzvizError("Microphone volume must be a finite number")
     payload = {**config, "microphone_volume": max(0, min(100, round(value)))}
 
-    return client.set_dev_config_kv(
-        serial,
-        resolve_channel(camera_data),
-        "CustomVoice_Volume",
-        payload,
-    )
+    return _write_audio_config(client, serial, camera_data, "CustomVoice_Volume", payload)
 
 
 def set_doorbell_ringtone_volume(
@@ -249,6 +242,103 @@ def _doorbell_ringtone_config(
 def _write_doorbell_ringtone(
     client: EzvizClient, serial: str, camera_data: dict[str, Any], config: dict[str, Any]
 ) -> None:
-    client.set_device_key_value(
-        serial, resolve_channel(camera_data), "device_bell", json.dumps(config)
+    _write_audio_config(client, serial, camera_data, "device_bell", config)
+
+
+def _write_audio_config(
+    client: EzvizClient,
+    serial: str,
+    camera_data: dict[str, Any],
+    key: str,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Write a complete audio configuration with the app's query-based request."""
+    return client.set_device_key_value(
+        serial, resolve_channel(camera_data), key, json.dumps(config, separators=(",", ":"))
     )
+
+
+class DoorbellTalkMode(IntEnum):
+    """App Talk Mode picker values, not SDK streaming routes."""
+
+    INTERCOM = 0
+    VOICE_CALL = 1
+
+
+def reported_doorbell_talk_mode(camera_data: dict[str, Any]) -> DoorbellTalkMode | None:
+    """Return the reported doorbell Talk Mode; unknown is not Intercom."""
+    config = volume_config(camera_data, "talkMode")
+    mode = config.get("mode") if config else None
+    if type(mode) is str and mode in ("0", "1"):
+        mode = int(mode)
+    return DoorbellTalkMode(mode) if type(mode) is int and mode in (0, 1) else None
+
+
+def set_doorbell_talk_mode(
+    client: EzvizClient, serial: str, mode: DoorbellTalkMode, camera_data: dict[str, Any]
+) -> None:
+    """Write the advertised doorbell Talk Mode on the supplied device channel."""
+    if not isinstance(mode, DoorbellTalkMode):
+        raise ValueError("mode must be a DoorbellTalkMode")
+    if not volume_capability(camera_data, SupportExt.SupportSwitchTalkmode):
+        raise PyEzvizError("Device does not advertise the Talk Mode picker")
+    _write_audio_config(client, serial, camera_data, "talkMode", {"mode": int(mode)})
+
+
+class SpeakerVolumeTarget(Enum):
+    """Distinct entries of the app's VolumeCfgList property."""
+
+    INTERCOM = "talk"
+    RF_CHIME = "CH2"
+
+
+def _valid_speaker_volume(target: SpeakerVolumeTarget, volume: object) -> bool:
+    if type(volume) is not int:
+        return False
+    if target is SpeakerVolumeTarget.INTERCOM:
+        return 1 <= volume <= 100
+    return 0 <= volume <= 2
+
+
+def _speaker_volume_config(
+    client: EzvizClient, serial: str, target: SpeakerVolumeTarget
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    response = client.get_device_feature_value(
+        serial, "Video", "SoundSetting", "VolumeCfgList", local_index="1"
+    )
+    rows = response.get("data")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise PyEzvizError("Invalid speaker volume configuration list")
+    matches = [row for row in rows if row.get("audioType") == target.value]
+    if len(matches) > 1:
+        raise PyEzvizError("Ambiguous speaker volume configuration")
+    row = matches[0] if matches else None
+    return rows, row if row is not None and row.get("bSupport") is True else None
+
+
+def get_speaker_volume(client: EzvizClient, serial: str, target: SpeakerVolumeTarget) -> int | None:
+    """Read an app speaker volume from the exact Video/1 property.
+
+    Check the product profile first. Missing, disabled and invalid values are
+    unknown; a cloud error is propagated and never triggers a LAN fallback.
+    """
+    if not isinstance(target, SpeakerVolumeTarget):
+        raise ValueError("target must be a SpeakerVolumeTarget")
+    _, row = _speaker_volume_config(client, serial, target)
+    value = row.get("volume") if row is not None else None
+    return value if _valid_speaker_volume(target, value) else None
+
+
+def set_speaker_volume(
+    client: EzvizClient, serial: str, target: SpeakerVolumeTarget, volume: int
+) -> None:
+    """Patch just the supported row in the complete app volume list."""
+    if not isinstance(target, SpeakerVolumeTarget):
+        raise ValueError("target must be a SpeakerVolumeTarget")
+    if not _valid_speaker_volume(target, volume):
+        raise ValueError(f"Invalid volume for {target.name}")
+    rows, row = _speaker_volume_config(client, serial, target)
+    if row is None:
+        raise PyEzvizError("Device does not advertise the requested speaker volume")
+    value = [{**item, "volume": volume} if item is row else item for item in rows]
+    client.set_iot_feature(serial, "Video", "1", "SoundSetting", "VolumeCfgList", {"value": value})

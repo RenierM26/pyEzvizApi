@@ -153,7 +153,8 @@ readback where available.
 | Move or zoom a camera, use saved viewpoints, manage patrol, or download a saved panorama | [Cloud PTZ](ptz-app-controls.md) |
 | Identify a lens, route point movement, or choose a capture channel | [Camera channels](camera-channels.md), [point PTZ](ptz-point-control.md) |
 | Change camera switches, AI detection, or image settings | [Switches](device-switches.md), [AI detection](ai-detection.md), [image controls](image-controls.md) |
-| Read or set recording schedules, patrol, privacy masks, or audio | [Camera app controls](camera-app-controls.md) |
+| Read or set recording schedules, patrol, or privacy masks | [Camera app controls](camera-app-controls.md) |
+| Set a microphone, speaker, ringtone, or chime setting | [Android audio controls](audio-controls.md) |
 | Upload, list, or delete custom alarm recordings | [Custom alarm recordings](camera-app-controls.md#list-and-delete-custom-alarm-recordings) |
 | Send and receive live audio on the LAN | [LAN two-way talk](streaming.md#lan-two-way-talk) |
 | Receive background events rather than poll history | [Channel-99 push](channel99.md), including migration, callback persistence, `raise_if_failed()`, and shutdown |

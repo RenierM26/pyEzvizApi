@@ -1646,7 +1646,9 @@ def test_chime_sleep_and_switch_enable_helpers_build_requests(monkeypatch) -> No
     assert calls[1]["method"] == "GET"
     assert calls[1]["path"].endswith("CAM123/1")
     assert calls[2]["method"] == "POST"
-    assert calls[2]["data"] == {"type": 2, "duration": 30}
+    assert calls[2]["data"] == {
+        "deviceSerial": "CAM123", "deviceChannel": 1, "type": 2, "duration": 30,
+    }
     assert calls[3]["method"] == "PUT"
     assert calls[3]["params"] == {"enable": 0, "type": 7}
 

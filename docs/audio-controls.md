@@ -1,0 +1,79 @@
+# Audio controls in the EZVIZ Android app
+
+The app has several distinct controls named **volume**, **chime**, or
+**sound**. Do not route one through another, even when both accept the same
+numbers. The SDK features below require the matching control on the target
+device or its product profile. This is an audit of the traced Android
+settings families, not a universal model or firmware support matrix.
+
+## Alarm sounds, microphone, and speaker
+
+| Android control | App contract | SDK coverage |
+| --- | --- | --- |
+| Audio / microphone enable | Switch 22, capability 63; controls device audio in live view and recordings | `EzvizCamera.switch_device_audio()`; not the handset's player mute |
+| Microphone level | Capability 77 and microphone on; `STATUS.optionals.CustomVoice_Volume.microphone_volume`; 1–100 slider | `microphone_volume_getter` / `set_microphone_volume`; query write preserves sibling speaker fields. The legacy SDK helper still accepts a broader range than the slider. |
+| Microphone adaptive gain | `Video/1/AudioMgr/MicAdaptive` with boolean `gainEnabled` | `CameraAppProperty.MICROPHONE_AUTO_GAIN` |
+| Audio source enhancement | `AudioMgr/AudioSourceEnhancement` with boolean `enabled`; uses the current resource/index, not always Video/1 | Generic IoT property API; no dedicated helper |
+| Detection warning sound | App picker selects `0` prompt/soft, `1` warning/intense, `2` silent, `3` custom, `4` scheduled. Some branches hide options. `PUT /v3/devices/{serial}/alarm/sound`; RN query vs native form | `alarm_sound()` retains its legacy form and 0–2 contract. `set_custom_alarm_sound()` selects a registered recording with the RN query. No dedicated schedule selector. |
+| Detection warning volume | Capability 203; `CustomVoice_Volume.volume`, 10–100 slider and no change to the selected mode | `alarm_voice_volume_getter` / `set_alarm_voice_volume`. Zero can be reported as mute; it is not a selection on this slider. |
+| Custom recording list and upload | Voice registration is separate from file upload, selection, renaming and deletion | [Custom alarm sound helpers](camera-app-controls.md#privacy-detection-and-sound) cover these. They do not record or encode audio. |
+| Preview/test a sound on the device | `POST /v3/devconfig/op`, query `request=audition`, `deviceSerial`, `channelNo` and JSON `data` with `index` and `volume` | `client.audition_request(..., "audition", payload)` uses this route. Other operation strings retain legacy form encoding. The caller must know the model's sound index. |
+| Intercom speaker volume | Product profile and `VolumeCfgList` entry `audioType: "talk", bSupport: true`. Slider 1–100. | `get_speaker_volume` / `set_speaker_volume` with `SpeakerVolumeTarget.INTERCOM` |
+| RF chime speaker volume | Same property, independent entry `audioType: "CH2", bSupport: true`. Low = 2, Middle = 1, High = 0. | Same helpers with `SpeakerVolumeTarget.RF_CHIME`. Here zero is **High**, not mute. |
+| Talk Mode picker | Capability 170, `STATUS.optionals.talkMode`. Saves `{"mode": 0}` (Intercom) or `{"mode": 1}` (Voice Call) | `reported_doorbell_talk_mode` / `set_doorbell_talk_mode`. This is a saved preference, not a selection between SDK Talk transports. |
+| LAN audio output volume | Separate native LAN configuration surface; not inferred from a cloud property | `HcNetSdkPurePythonClient.audioout_volume()` / `set_audio_output_volume()`; no automatic fallback between LAN and cloud |
+| Live player mute/volume, and two-way Talk | Player/session audio, not persistent camera settings | Use the selected [stream or Talk route](talk-routes.md) and the consumer's player controls; no SDK app-player preference mirror. |
+
+### Unknown alarm modes
+
+The HP5 in [issue #497](https://github.com/RenierM26/pyEzvizApi/issues/497)
+reports `STATUS.alarmSoundMode = 5`. Neither the traced warning picker nor
+the separate chime pickers establish what **5** means in that field.
+`EzvizCamera.status()` keeps the legacy string key `alarm_sound_mod` and
+reports `"UNKNOWN"` for unrecognized or malformed values. The original
+`STATUS.alarmSoundMode` passes through unchanged. Do not treat an unknown
+value as silent or enable writing it.
+
+### Speaker volume requests
+
+Use `pyezvizapi.devices.audio` and an `EzvizClient`. Confirm that the
+target model exposes `Video/1/SoundSetting/VolumeCfgList` in its product
+profile before calling these helpers. The reader uses
+`GET /v3/iot-feature/feature/{serial}/Video/1/SoundSetting/VolumeCfgList`.
+A write re-reads the list, changes just the requested enabled row and
+sends the full array as `{"value": [...]}` in a PUT to the same path.
+Unsupported rows and invalid values are not guessed. A service error or
+ambiguous list prevents a write; the SDK won't synthesize a replacement
+list or change another speaker.
+
+## Chimes, sound effects, and schedules
+
+| Android control | App contract | SDK coverage |
+| --- | --- | --- |
+| Outdoor ringing sound / some touch-sound branches | Device switch 39; the app gates on capability 164 or 108 and the corresponding device/category | Existing device switch, separate from the ringtone picker |
+| Standard ringtone picker, SD7 and ringer shortcut | `device_bell` JSON in inventory, query write. Capability 241: built-ins 1–3, or 1–5 for capability value 2. SD7 separate picker: 1–9. Custom type 10 and `CustomRingIndex` with 486. Shortcut 649 sets volume 0/4. | `devices.audio` ringtone setters. Read the reported object from inventory or `volume_config(data, "device_bell")`; no universal tone catalogue. |
+| Indoor monitor / wireless chime | `ChimeMusic` JSON in inventory, query write. Monitor scale 0–7 vs usual 0–100. Doorbell and PIR enable/IDs are independent. | `set_alarm_volume`, `chime_value` and `set_intercom_chime`; writes preserve sibling fields. `alarm_volume` here is a chime volume, not detection warning volume. |
+| Wired chime type and duration | Capability 115; `GET/POST /v3/alarms/device/chime/{serial}/{channel}`. Android sends form fields `deviceSerial`, `deviceChannel`, `type`, `duration`. Picker: mechanical = 1, electronic = 2, none = 3; only electronic offers a 1–10 second slider. | `get_device_chime_info` / `set_device_chime_info`; existing generic value contract, now with the full form. Not the alarm mode enum. |
+| Linked wireless chimes | Device rule scenes and per-target `RingSound` actions (for example, call vs alarm) | No dedicated scene editor; not equivalent to an inventory key |
+| Prompt switch and level | Device switch 1 in the prompt branch. `global/0/SoundSetting/PromptToneVolume` is an integer scalar with Android slider 0–100. | Existing switch and `CameraAppProperty.PROMPT_TONE_VOLUME`. Not the same as detection alarm modes. |
+| Voice style | `Video/1/SoundSetting/VoiceStyle`, object `{"mode": n}`; picker 0–3, or also 4 when the Robot effect is advertised | `CameraAppProperty.VOICE_STYLE`; caller selects a supported value |
+| Talk voice changer | Capability 481, launches a separate native page | No app-parity helper; not the prompt Voice Style property |
+| Nighttime prompts | `global/0/SoundSetting/PromptParam`, `{"enabled": bool, "mode": "nighttime"}` | Existing `NIGHTTIME_PROMPT` app switch |
+| Mute schedule | `SoundSetting/MutePlan` on the current resource/index when present | Generic IoT property access; no dedicated schedule editor |
+| Scheduled detection sound | Legacy base timing plan type 7 (up to four entries and a separate alarm-mode write); newer decoupled settings use `Video/1/SoundSetting/SoundPlan` | No dedicated scheduler. Do not substitute alarm notifications, patrol, or the general mute schedule. |
+| Base-station siren setup | Capability 436. `alarm_whistle_info` stores enable, duration (5-second steps, 5–60), and camera relations. This screen uses `CustomVoice_Volume` for its separate 0–100 siren slider, and auditions index 300. | Existing device/channel whistle and manual alarm commands are separate routes. No helper for this specific whole-object siren setup and relation editor. |
+| Keypad sound and touch sound | `Video/1/KeypadMgr/KeypadLinkageParam` and `Video/1/DisplayScreen/TouchEnableCfg`, respectively; distinct from switch 39 | Generic IoT property access; no dedicated setters or forced defaults |
+| Soothing music | Capability 602; music choice and volume are cached by the Android app, with a separate device audition | Not a persistent cloud setting; generic audition only |
+
+## Evidence and limits
+
+- Android APK **7.6.9.1104**. React Native `RevisionSetting` bundle
+  **7.0.0.22862990**: `pages/Audio/audioSetting{,ViewModel}`, Talk Mode,
+  ringtone/chime, siren and music panels, `pages/chime/chimeRfVolume`,
+  `pages/reminders/deviceVoiceReminder`, `actions/{baseAction,chimeAction,IOTFeatureAction}`.
+  These establish picker values, resource keys and request shapes. The native
+  7.4.1 `DeviceApi` also confirms the query-based key/value route, the
+  legacy form-based sound selector, and the older two-field wired-chime form.
+- The Android UI check did not include an HP5. Its mode-5 value comes from
+  the issue reporter. The implementation and request encoding are verified
+  against offline prepared-request fixtures, not live equipment writes.

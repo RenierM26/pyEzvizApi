@@ -7,6 +7,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add Android-backed intercom and RF-chime speaker volume helpers and the
+  doorbell Talk Mode picker.
 - Add explicit experimental Talk route selection: existing local-direct AAC,
   opt-in ordinary legacy relay with documented weak protection and a separate
   BC1C AAC send/receive check, and an explicit incomplete P2P/DTLS route. No automatic
@@ -31,6 +33,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Keep HP5 and other camera status readable when the device reports an
+  unknown alarm sound mode; retain the raw status value (#497).
+- Match Android audio key/value and audition query encoding and send the
+  complete wired-chime form.
 - Release relay sockets and key references when final pacing is interrupted,
   preserving the caller's original exception. Interrupted connection setup
   also closes its socket without trying another address.

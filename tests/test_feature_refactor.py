@@ -104,7 +104,7 @@ def test_audio_setters_decode_configuration_once(monkeypatch, setter, key, confi
         **config,
         "microphone_volume" if setter is audio.set_microphone_volume else "volume": value,
     }
-    assert client.set_dev_config_kv.call_args.args[-1] == expected
+    assert json.loads(client.set_device_key_value.call_args.args[-1]) == expected
 
 
 @pytest.mark.parametrize(

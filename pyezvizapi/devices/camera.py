@@ -42,6 +42,20 @@ def _reported_local_rtsp_port(value: object) -> int | None:
     return None
 
 
+def _reported_alarm_sound_mode(value: object) -> SoundMode:
+    """Accept reported integer codes without guessing an unknown mode's meaning."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isascii() and value.isdecimal() and len(value) <= 10:
+            value = int(value)
+    if type(value) is int:
+        try:
+            return SoundMode(value)
+        except ValueError:
+            pass
+    return SoundMode.UNKNOWN
+
+
 class CameraStatus(TypedDict, total=False):
     """Typed mapping for Ezviz camera status payload."""
 
@@ -419,7 +433,9 @@ class EzvizCamera:
             "latest_firmware_info": self.fetch_key(["UPGRADE", "upgradePackageInfo"]),
             "alarm_notify": bool(self.fetch_key(["STATUS", "globalStatus"])),
             "alarm_schedules_enabled": self._is_alarm_schedules_enabled(),
-            "alarm_sound_mod": SoundMode(self.fetch_key(["STATUS", "alarmSoundMode"], -1)).name,
+            "alarm_sound_mod": _reported_alarm_sound_mode(
+                self.fetch_key(["STATUS", "alarmSoundMode"])
+            ).name,
             "encrypted": bool(self.fetch_key(["STATUS", "isEncrypt"])),
             "encrypted_pwd_hash": self.fetch_key(["STATUS", "encryptPwd"]),
             "local_ip": self._local_ip(),

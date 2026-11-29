@@ -18,6 +18,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   remain unqualified. The unreleased route status now reports
   `h9c_profile_cv310_speaker_checked`; no automatic volume adjustment is added.
 
+### Fixed
+
+- Preserve the first complete experimental relay Talk response header through
+  cleanup and include its numeric fields in generic startup errors. No reply
+  bodies or credentials are exposed, and rejection, retry and fallback policies
+  remain unchanged. This improves intermittent-start diagnostics, not hardware
+  qualification or battery wake-up behavior.
+
 ## v2.8.0 - 2026-11-24
 
 ### Added

@@ -80,6 +80,14 @@ qualify a device, authorize recording the surroundings, or prove audibility.
   bounded by both its timeout and the remaining duration. Expiry is enforced on
   subsequent I/O/close; no background timer closes an abandoned session. Always
   use a context manager.
+- `start_response_header` is `None` until a complete first relay header has
+  arrived. It then exposes an immutable `TtsStartResponseHeader` with integer
+  `kind`, `selector`, `status` and `body_length`, retained after failure and
+  local cleanup. A partial header never supplies a guessed status. Generic
+  startup errors include these numbers when available, without reply contents,
+  credentials, keys or addresses. These are **unauthenticated peer claims**,
+  not proof of the selected camera's state; they do not authorize a redirect,
+  retry, clear-media fallback or relaxed validation.
 - `audio_format` is `None` until an explicit, recognized START codec is parsed.
   It exposes the app's codec, sample rate, bitrate and samples per unit; it is
   not a measurement of the peer's codec fidelity. Unknown/missing formats fail,
@@ -156,6 +164,28 @@ def send_legacy_g711_clip(
             call.send_audio(frame)  # One 160-byte unit; built-in minimum spacing.
     return call.close_outcome  # Local observations, never remote acknowledgement.
 ```
+
+## Intermittent battery-camera startup refusal
+
+A BC1C attended playback attempt failed while checking the first relay header,
+before START acceptance, codec parsing or any outgoing audio. Its original
+receipt retained only the stack and 16 consumed wire bytes, not the header
+values. The exact rejection status therefore cannot be recovered from that
+receipt. Two later control-only START/STOP attempts succeeded with the unchanged
+SDK, negotiated AAC and closed locally. This does not qualify battery playback
+or incoming audio, and it does not establish sleep, volume, ownership, a busy
+camera or a relay redirect as the cause.
+
+The preserved header diagnostic above prevents losing the same evidence on a
+future failure. It does not add automatic retries or claim to fix the
+intermittent service/device condition. Obtain fresh attended readiness before
+another playback or receive test.
+
+The app has a separate battery sleep-extension operation (Talk uses type 4).
+The inspected presenter invokes it through the operation/limit handling path;
+its existence is not evidence that every START requires it. Do not change
+battery sleep settings or send that operation speculatively to hide an unknown
+startup rejection.
 
 ## Evidence and qualification
 

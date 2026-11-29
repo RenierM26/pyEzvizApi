@@ -6,6 +6,7 @@ MAC is weak even when it verifies. Never use this adapter for P2P/DTLS.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import selectors
 import socket
 from threading import Event
@@ -26,6 +27,16 @@ def _remaining(deadline: float, cancelled: Event) -> float:
     if remaining <= 0:
         raise TimeoutError("Legacy relay Talk deadline elapsed")
     return remaining
+
+
+@dataclass(frozen=True, slots=True)
+class TtsStartResponseHeader:
+    """Numeric first reply only; untrusted peer data, not authenticated status."""
+
+    kind: int
+    selector: int
+    status: int
+    body_length: int
 
 
 class LegacyTtsIO:
@@ -54,6 +65,7 @@ class LegacyTtsIO:
         self._records_left = max_records
         self._bytes_left = max_wire_bytes
         self._close_failed = False
+        self._start_response_header: TtsStartResponseHeader | None = None
         try:
             if type(max_records) is not int or max_records < 1:
                 raise ValueError("Positive relay record budget required")
@@ -65,6 +77,11 @@ class LegacyTtsIO:
         except BaseException:
             self.close(time.monotonic())
             raise
+
+    @property
+    def start_response_header(self) -> TtsStartResponseHeader | None:
+        """Preserve the first complete header through cleanup, never its body."""
+        return self._start_response_header
 
     @property
     def device_negotiation_missing(self) -> bool:
@@ -106,6 +123,8 @@ class LegacyTtsIO:
         header = self._read_exact(_HEADER.size, deadline, cancelled)
         self._bytes_left -= _HEADER.size
         kind, selector, status, size = _HEADER.unpack(header)
+        if self._start_response_header is None:
+            self._start_response_header = TtsStartResponseHeader(kind, selector, status, size)
         limit = MAX_BODY + 43 if not self._accepted else 0x2C00
         if not 1 <= size <= min(limit, self._bytes_left):
             raise PyEzvizError("Invalid legacy relay Talk record length")

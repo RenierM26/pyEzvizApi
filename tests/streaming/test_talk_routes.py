@@ -5,6 +5,7 @@ from __future__ import annotations
 # ruff: noqa: PLR2004, SLF001 -- protocol constants and fault injection
 import base64
 from contextlib import contextmanager
+from dataclasses import FrozenInstanceError, asdict
 from io import BytesIO
 import json
 from pathlib import Path
@@ -129,7 +130,7 @@ def _frame(kind, selector, status, body):
 
 
 @contextmanager
-def peer(monkeypatch, *, behavior="normal", codec=1, inbound=b"R" * 160):  # noqa: PLR0915 - finite synthetic protocol peer
+def peer(monkeypatch, *, behavior="normal", codec=1, inbound=b"R" * 160, start_header=None):  # noqa: PLR0915 - finite synthetic protocol peer
     """Independent wire reader/writer; distinct directional audio, real crypto."""
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -189,6 +190,12 @@ def peer(monkeypatch, *, behavior="normal", codec=1, inbound=b"R" * 160):  # noq
                     start = _frame(2, 1, 0, b"audio_code_value=1;")
                 if behavior == "wrong_status":
                     start = _frame(6, 1, 6, b"redirect")
+                if start_header is not None:
+                    connection.sendall(pack("!IIII", *start_header))
+                    return
+                if behavior == "partial_start_header":
+                    connection.sendall(start[:8])
+                    return
                 # Exercise arbitrary fragmentation at the native envelope boundary.
                 for offset in range(0, len(start), 7):
                     connection.sendall(start[offset : offset + 7])
@@ -375,6 +382,74 @@ def test_start_failure_no_audio_or_fallback(account, monkeypatch, behavior):
         session.__enter__()
     assert not server["audio"] and not server["commands"]
     assert len(server["dialed"]) == 1
+    assert session.close_outcome.local_closed
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        (6, 1, 6, 8),
+        (6, 1, 7, 0),
+        (8, 3, 17, 8),
+        (2, 1, 0, 8),
+        (6, 2, 0, 8),
+        (6, 1, 0, 0),
+        (6, 1, 0, 0xFFFFFFFF),
+        (0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 8),
+    ],
+)
+def test_start_header_survives_refusal_without_body_read_or_retry(account, monkeypatch, header):
+    client, http = account
+    session = _prepare(client)
+    assert session.start_response_header is None
+    with peer(monkeypatch, start_header=header) as server:
+        with pytest.raises(PyEzvizError, match="startup failed") as caught:
+            session.__enter__()
+        observed = session.start_response_header
+        assert observed is not None
+        assert tuple(asdict(observed).values()) == header
+        assert f"kind={header[0]}, selector={header[1]}, status={header[2]}" in str(caught.value)
+        assert f"body_length={header[3]}" in str(caught.value)
+        assert "no fallback attempted" in str(caught.value)
+        assert TOKEN not in str(caught.value) and SERIAL not in str(caught.value)
+        assert caught.value.__suppress_context__ and caught.value.__cause__ is None
+        with pytest.raises(FrozenInstanceError):
+            observed.status = 0
+        outcome = session.close()
+        assert outcome.local_closed and not outcome.start_response_accepted
+        assert not outcome.stop_attempted
+        assert session.start_response_header is observed
+        assert session._io is None and session._engine is None and session._receipt is None
+        assert server["finished"].wait(1)
+    assert len(server["dialed"]) == 1 and len(http["calls"]) == 2
+    assert not server["audio"] and not server["commands"]
+
+
+def test_partial_start_header_does_not_invent_status(account, monkeypatch):
+    client, _ = account
+    session = _prepare(client)
+    with peer(monkeypatch, behavior="partial_start_header") as server:
+        with pytest.raises(PyEzvizError) as caught:
+            session.__enter__()
+        assert str(caught.value) == "Legacy relay Talk startup failed; no fallback attempted"
+        assert session.start_response_header is None
+        assert session.close_outcome.local_closed
+    assert not server["audio"]
+
+
+def test_success_header_not_replaced_by_media_or_failure(account, monkeypatch):
+    client, _ = account
+    session = _prepare(client)
+    with peer(monkeypatch, behavior="replay"), session:
+        observed = session.start_response_header
+        assert observed is not None
+        assert (observed.kind, observed.selector, observed.status) == (6, 1, 0)
+        assert observed.body_length > 0
+        assert session.receive_audio() == b"R" * 160
+        with pytest.raises(PyEzvizError):
+            session.receive_audio()
+        assert session.start_response_header is observed
+    assert session.start_response_header is observed
     assert session.close_outcome.local_closed
 
 

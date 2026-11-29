@@ -23,7 +23,11 @@ from pyezvizapi.cloud.deadline import request_deadline
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.cloud._tts import TtsStartParameters, build_tts_legacy_url
 from pyezvizapi.streaming.cloud._tts_control import _connect_relay
-from pyezvizapi.streaming.cloud._tts_legacy_io import LegacyTtsIO, _remaining
+from pyezvizapi.streaming.cloud._tts_legacy_io import (
+    LegacyTtsIO,
+    TtsStartResponseHeader,
+    _remaining,
+)
 from pyezvizapi.streaming.cloud._tts_media import (
     TtsMediaAssembler,
     TtsMediaPreset,
@@ -156,6 +160,7 @@ class LegacyRelayTalkSession:
         self._next_send = 0.0
         self._format: TtsMediaPreset | None = None
         self._outcome: TtsCloseOutcome | None = None
+        self._start_response_header: TtsStartResponseHeader | None = None
 
     @property
     def route(self) -> TalkRouteStatus:
@@ -165,6 +170,16 @@ class LegacyRelayTalkSession:
     def audio_format(self) -> TtsMediaPreset | None:
         """Explicit negotiated app preset, not proof of peer codec fidelity."""
         return self._format
+
+    @property
+    def start_response_header(self) -> TtsStartResponseHeader | None:
+        """First complete relay reply header, retained after failure/close.
+
+        These four integers are unauthenticated peer claims, not proof of a
+        selected camera's status, nor authorization to retry or follow a redirect.
+        No reply body, token, key or remote address is retained here.
+        """
+        return self._io.start_response_header if self._io else self._start_response_header
 
     @property
     def close_outcome(self) -> TtsCloseOutcome | None:
@@ -252,8 +267,15 @@ class LegacyRelayTalkSession:
                         "Legacy relay Talk START omitted device media negotiation; "
                         "clear-media fallback is disabled"
                     ) from None
+                header = self.start_response_header
+                detail = (
+                    f" (reply kind={header.kind}, selector={header.selector}, "
+                    f"status={header.status}, body_length={header.body_length})"
+                    if header is not None
+                    else ""
+                )
                 raise PyEzvizError(
-                    "Legacy relay Talk startup failed; no fallback attempted"
+                    f"Legacy relay Talk startup failed{detail}; no fallback attempted"
                 ) from None
 
     def _active(self, timeout: float | None) -> tuple[TtsSession, float]:
@@ -379,6 +401,8 @@ class LegacyRelayTalkSession:
             self._source.invalidate()
             self._receipt = None
             self._engine = None  # Drop START/STOP token buffers; not a zeroization claim.
+            if self._io is not None:
+                self._start_response_header = self._io.start_response_header
             self._io = None
         return self._outcome
 

@@ -418,16 +418,8 @@ def test_siren_links_only_resolved_children_preserving_configuration(device_requ
 
 def test_siren_rejects_unrelated_or_ambiguous_child_resources(device_requests):
     client, sent, replies = device_requests
-    data = {
-        "supportExt": {"436": "1"},
-        "optionals": {
-            "alarm_whistle_info": {
-                "enable": 1,
-                "duration": 15,
-                "relation": [{"dev_serial": "INDEX-A"}],
-            }
-        },
-    }
+    config = {"enable": 1, "duration": 15, "relation": [{"dev_serial": "INDEX-A"}]}
+    data = {"supportExt": {"436": "1"}, "optionals": {"alarm_whistle_info": config}}
     with pytest.raises(PyEzvizError, match="not an unambiguous child"):
         audio.set_base_station_siren_cameras(
             client, "BASE123", ["UNRELATED"], data, resource_infos=_SIREN_RESOURCES
@@ -442,7 +434,7 @@ def test_siren_rejects_unrelated_or_ambiguous_child_resources(device_requests):
             client, "BASE123", ["CHILD-A", "CHILD-A"], data, resource_infos=_SIREN_RESOURCES
         )
     assert not sent
-    replies.append(_siren_inventory("BASE123", data["optionals"]["alarm_whistle_info"]))
+    replies.append(_siren_inventory("BASE123", config))
     audio.set_base_station_siren_cameras(
         client, "BASE123", ["CHILD-A"], data, resource_infos=_SIREN_RESOURCES
     )

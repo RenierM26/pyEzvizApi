@@ -16,14 +16,13 @@ from pyezvizapi.streaming.cloud._tts import (
 )
 from pyezvizapi.streaming.cloud._tts_codec import TtsAudioCode, parse_tts_audio_code
 from pyezvizapi.streaming.cloud._tts_duplex import TtsDuplexLimits, exchange_tts_tls
-from pyezvizapi.streaming.cloud._tts_encoder import TtsPcmEncoder
 from pyezvizapi.streaming.cloud._tts_media import TtsMediaAssembler
 from pyezvizapi.streaming.cloud._tts_tls_io import adopt_verified_tts_tls
-from tests.streaming.test_tts_tls_io import (
+from tests.streaming._talk_audio import encode_g711, read_record
+from tests.streaming._talk_tls import (
     contexts as contexts,  # noqa: PLC0414
     deadline,
     peer,
-    read_exact,
     trusted as trusted,  # noqa: PLC0414
 )
 
@@ -33,37 +32,14 @@ _SENT = 5
 _RECEIVED = 7
 
 
-def _encode(code: TtsAudioCode, count: int, direction: int) -> tuple[tuple[bytes, ...], list[int]]:
-    samples = [
-        ((index * 193 + (index // _SAMPLES) * 3001 + direction * 7001) % 30000) - 15000
-        for index in range(count * _SAMPLES)
-    ]
-    pcm = struct.pack("<" + "h" * len(samples), *samples)
-    encoder = TtsPcmEncoder(code, sample_rate=8000, max_units=count)
-    try:
-        units = encoder.feed(pcm)
-        encoder.finish()
-        assert len(units) == count and len({unit.payload for unit in units}) == count
-        return tuple(unit.payload for unit in units), samples
-    finally:
-        encoder.discard()
-
-
-def _read_record(connection: socket.socket) -> bytes:
-    header = read_exact(connection, _HEADER.size)
-    size = _HEADER.unpack(header)[3]
-    assert size <= 4096
-    return header + read_exact(connection, size)
-
-
 @pytest.mark.parametrize("code,codec", [(1, "pcm_mulaw"), (2, "pcm_alaw")])
 def test_independent_g711_streams_join_verified_tls(
     trusted: ssl.SSLContext, code: int, codec: str
 ) -> None:
     av = pytest.importorskip("av", minversion="19.0.0")
     explicit = TtsAudioCode(code, "audio_code_value")
-    outgoing, _ = _encode(explicit, _SENT, 0)
-    incoming, expected_pcm = _encode(explicit, _RECEIVED, 1)
+    outgoing, _ = encode_g711(explicit, _SENT, 0)
+    incoming, expected_pcm = encode_g711(explicit, _RECEIVED, 1)
     assert not set(outgoing) & set(incoming)
     start = build_tts_extended_start(
         "tts://relay.fixture.invalid/talk?authssn=synthetic",
@@ -73,13 +49,13 @@ def test_independent_g711_streams_join_verified_tls(
     metadata = f"audio_code_value={code};".encode("ascii")
 
     def server(connection: socket.socket, _finish: Event) -> list[bytes]:
-        assert _read_record(connection) == start
+        assert read_record(connection) == start
         connection.sendall(_HEADER.pack(2, 1, 0, len(metadata)) + metadata)
         # Independent receive flow; two incoming units precede any outgoing
         # read. Later receive units wait for ALL sends, not one echo per send.
         for body in incoming[:2]:
             connection.sendall(build_tts_full_duplex_audio(body))
-        sent = [_read_record(connection) for _ in outgoing]
+        sent = [read_record(connection) for _ in outgoing]
         for body in incoming[2:]:
             wire = build_tts_full_duplex_audio(body)
             for offset in range(0, len(wire), 29):

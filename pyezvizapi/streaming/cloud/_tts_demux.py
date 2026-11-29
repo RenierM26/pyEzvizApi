@@ -16,6 +16,7 @@ from threading import Lock
 from typing import Literal
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.cloud._tts_reader import read_exact
 
 _HEADER = struct.Struct("!IIII")
 _MAX_BODY = 0x2C00
@@ -120,18 +121,12 @@ class TtsRecordDemux:
         self._reading = Lock()
 
     def _read_exact(self, size: int, *, allow_eof: bool = False) -> bytes | None:
-        data = bytearray()
-        while len(data) < size:
-            remaining = size - len(data)
-            chunk = self._recv(remaining)
-            if not chunk:
-                if allow_eof and not data:
-                    return None
-                raise PyEzvizError("Truncated ordinary Talk record")
-            if len(chunk) > remaining:
-                raise PyEzvizError("Ordinary Talk reader exceeded the requested size")
-            data.extend(chunk)
-        return bytes(data)
+        return read_exact(
+            self._recv,
+            size,
+            allow_eof=allow_eof,
+            truncated_message="Truncated ordinary Talk record",
+        )
 
     def read_next(self) -> TtsReceivedRecord | None:
         """Read exactly one record, without read-ahead, callbacks or fallback.

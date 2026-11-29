@@ -13,6 +13,7 @@ import re
 import struct
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.cloud._tts_reader import read_exact
 
 _HEADER = struct.Struct("!IIII")
 _MAX_START_REPLY = 64 * 1024
@@ -303,18 +304,9 @@ def build_tts_full_duplex_audio(audio: bytes) -> bytes:
 def _read_exact(
     recv: Callable[[int], bytes], size: int, *, allow_eof: bool = False
 ) -> bytes | None:
-    data = bytearray()
-    while len(data) < size:
-        remaining = size - len(data)
-        chunk = recv(remaining)
-        if not chunk:
-            if allow_eof and not data:
-                return None
-            raise PyEzvizError("Truncated ordinary Talk start reply")
-        if len(chunk) > remaining:
-            raise PyEzvizError("Ordinary Talk reader exceeded the requested size")
-        data.extend(chunk)
-    return bytes(data)
+    return read_exact(
+        recv, size, allow_eof=allow_eof, truncated_message="Truncated ordinary Talk start reply"
+    )
 
 
 def read_tts_start_reply(recv: Callable[[int], bytes]) -> TtsStartReply | None:

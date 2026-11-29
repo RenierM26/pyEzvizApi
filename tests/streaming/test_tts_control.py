@@ -312,7 +312,8 @@ def _mock_token_http(
         reply._content = (  # noqa: SLF001
             json.dumps({"resultCode": 0, "tokenArray": [_TOKEN]}).encode() if body is None else body
         )
-        reply._content_consumed = True  # noqa: SLF001
+        # Requests exposes this runtime attribute, but its stubs omit it.
+        monkeypatch.setattr(reply, "_content_consumed", True)
         return reply
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)

@@ -168,7 +168,7 @@ def test_strict_inner_rejection(mutation):
 
 
 @pytest.mark.parametrize("header", [(2, 1, 0), (6, 2, 0), (6, 4, 0), (6, 1, 1), (8, 1, 0)])
-def test_outer_reply_rejection(header):
+def test_outer_reply_rejection(header: tuple[int, int, int]) -> None:
     state = model()
     with pytest.raises(PyEzvizError):
         state.accept_start(TtsStartReply(*header, reply().body))

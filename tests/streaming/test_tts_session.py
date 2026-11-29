@@ -472,7 +472,7 @@ def test_close_wakes_cooperative_adapter_via_its_cancellation_event() -> None:
 def test_invalid_timeouts_do_not_touch_transport(timeout: float) -> None:
     io = FakeIO(accepted())
     talk = session(io)
-    for operation in [talk.start, talk.read_next, talk.close]:
+    for operation in (talk.start, talk.read_next, talk.close):
         with pytest.raises(ValueError):
             operation(timeout=timeout)
     assert not io.sent and not io.read_deadlines and not io.close_deadlines

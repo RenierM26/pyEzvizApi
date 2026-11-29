@@ -124,7 +124,16 @@ def test_unsupported_code_fails_before_backend_load(monkeypatch, code):
     loader.assert_not_called()
 
 
-@pytest.mark.parametrize("code", [None, 1, "G711_MU", TtsAudioCode(1, "guessed")])
+@pytest.mark.parametrize(
+    "code",
+    [
+        None,
+        1,
+        "G711_MU",
+        # Deliberately invalid provenance must be rejected before encoder setup.
+        TtsAudioCode(1, "guessed"),  # type: ignore[arg-type]
+    ],
+)
 def test_invalid_code_metadata(code):
     with pytest.raises(PyEzvizError, match="explicit"):
         TtsPcmEncoder(code, sample_rate=8000)

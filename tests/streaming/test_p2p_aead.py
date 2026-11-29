@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import struct
+from typing import Literal
 
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 import pytest
@@ -213,7 +214,7 @@ def test_sdk_subset_matches_real_native_vectors(row, monkeypatch):
     key = bytes.fromhex(_NATIVE["synthetic_exporter_hex"])
     plain = bytes.fromhex(row["plain_hex"])
     wire = bytes.fromhex(row["wire_hex"])
-    role = "server" if row["role"] else "client"
+    role: Literal["client", "server"] = "server" if row["role"] else "client"
     sender = P2PAeadPackets(
         key, role=role, send_salt=row["salt"], receive_salt=0, max_packets=2**64 - 1
     )

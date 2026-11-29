@@ -113,7 +113,12 @@ The detailed, build-pinned traces are:
 - [Bounded duplex exchange](cloud-talk-duplex.md): a single verified TLS owner
   advances independent send and receive streams with explicit byte/record
   budgets. This finite post-start batch is not a paced, production call;
-  START/STOP lifecycle integration and hardware qualification remain open.
+  streaming production/consumption and hardware qualification remain open.
+- [Finite paced lifecycle](cloud-talk-paced-lifecycle.md): joins strict START,
+  matched G.711, independently progressing send/receive and STOP on one TLS
+  lease. Fixed-anchor pacing prevents catch-up bursts and waits through the
+  final unit duration; failures close locally without cleanup STOP. This is
+  bounded offline composition, not a public or qualified live call.
 - [Offline compatibility preflight](cloud-talk-preflight.md): reports exact
   device/channel observations, missing or ambiguous metadata, and advertised
   ordinary TLS candidates without treating them as authenticated or ready.
@@ -162,8 +167,9 @@ conditions for shipping cloud Talk. Remaining qualification must establish:
    and must not be copied. These inputs do not qualify every device profile.
 3. Integration of exclusive receive ownership, separate command/device
    contexts, cancellation, request correlation and local cleanup. The new
-   modules are individually bounded offline building blocks, not a complete
-   session implementation.
+   finite paced helper now composes START, G.711 duplex and STOP offline;
+   streaming production/consumption, device/profile binding and a supported
+   public session interface still need integration and qualification.
 4. An eligible, explicitly authorized camera run demonstrating both media
    directions, protection of the relevant hops and independently observed
    remote completion. A relay TLS certificate, local STOP write, synthetic

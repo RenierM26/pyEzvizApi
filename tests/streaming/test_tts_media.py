@@ -8,7 +8,11 @@ import pytest
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.cloud._tts_codec import TtsAudioCode
-from pyezvizapi.streaming.cloud._tts_media import TtsMediaAssembler, tts_media_preset
+from pyezvizapi.streaming.cloud._tts_media import (
+    TtsEncodedUnit,
+    TtsMediaAssembler,
+    tts_media_preset,
+)
 
 
 def _assembler(value: int) -> TtsMediaAssembler:
@@ -62,7 +66,7 @@ def test_no_unknown_or_g729_to_mulaw_fallback(code):
 def test_g711_fragmentation_and_callback_batching(code, chunk_size):
     source = bytes(range(256)) * 5
     assembler = _assembler(code)
-    units = []
+    units: list[TtsEncodedUnit] = []
     for start in range(0, len(source), chunk_size):
         units.extend(assembler.feed(source[start : start + chunk_size]))
         assert assembler.pending_bytes < 160
@@ -78,7 +82,7 @@ def test_aac_split_headers_crc_and_combined_callbacks(crc, chunk_size):
     frames = [_aac(bytes([i]) * (10 + i * 101), crc=crc) for i in range(8)]
     source = b"".join(frames)
     assembler = _assembler(7)
-    units = []
+    units: list[TtsEncodedUnit] = []
     for start in range(0, len(source), chunk_size):
         units.extend(assembler.feed(source[start : start + chunk_size]))
         assert assembler.pending_bytes <= 8190
@@ -170,7 +174,7 @@ def test_real_aac_frames_survive_native_sized_callback_splits():
             output.mux(packet)
     wire = encoded.getvalue()
     assembler = _assembler(7)
-    units = []
+    units: list[TtsEncodedUnit] = []
     for start in range(0, len(wire), 17):
         units.extend(assembler.feed(wire[start : start + 17]))
     assembler.finish()

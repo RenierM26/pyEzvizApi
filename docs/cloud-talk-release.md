@@ -82,8 +82,16 @@ qualify media pacing, a camera or its inner-control profile. The separate
 [bounded duplex exchange](cloud-talk-duplex.md) now progresses both directions
 under one TLS owner; real-codec tests use independent inbound/outbound G.711
 streams, not paired echo calls. This finite batch closes locally on exit and
-does not yet integrate START/STOP, streaming production/consumption or pacing.
-Its counts establish local bytes/records, not audibility or remote release.
+does not itself integrate START/STOP or pacing. The separate
+[finite paced lifecycle](cloud-talk-paced-lifecycle.md) now joins strict START,
+explicit G.711 codec matching, independent TLS send/receive and final-duration
+STOP under one consuming lease. Fixed-anchor scheduling refuses excessive
+lateness rather than bursting, dropping or replaying units. Failures perform
+local-close-only cleanup, even after an accepted START: remote state remains
+uncertain. Synthetic TLS tests cover distinct units in both directions, replay
+detection, codec mismatch and cancellation. Streaming
+production/consumption, device/profile binding and hardware timing remain open.
+These counts establish local bytes/records, not audibility or remote release.
 
 ## Required qualification matrix
 

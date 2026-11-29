@@ -168,7 +168,8 @@ def test_builder_rejects_empty_or_oversized_fields_and_total() -> None:
     with pytest.raises(V2TalkError, match="body size"):
         build_v2_talk_start(_SEQ, b"x" * 4096, b"<audio/>", request_stamp=0)
     with pytest.raises(ValueError, match="bytes"):
-        replace(_AUDIO_FRAME, body=bytearray(b"a")).encode()
+        # Deliberately violate the bytes contract to exercise runtime rejection.
+        replace(_AUDIO_FRAME, body=bytearray(b"a")).encode()  # type: ignore[arg-type]
 
 
 def test_start_result_matches_sequence_and_yields_application_audio_codes() -> None:

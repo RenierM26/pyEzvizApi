@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
@@ -10,6 +11,7 @@ from dataclasses import replace
 import json
 from threading import Event
 import traceback
+from typing import NotRequired, TypedDict
 from unittest.mock import Mock
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -63,6 +65,18 @@ def _inventory() -> dict:
     }
 
 
+class _HttpState(TypedDict):
+    payload: dict[str, object]
+    status: int
+    now: int
+    calls: list[tuple[requests.Session, requests.PreparedRequest, dict[str, object]]]
+    responses: list[requests.Response]
+    error: BaseException | None
+    during: Callable[[], None] | None
+    history: list[requests.Response]
+    body: NotRequired[bytes]
+
+
 @pytest.fixture
 def harness(monkeypatch):
     """Patch the requests wire boundary, not the metadata fetch implementation."""
@@ -74,8 +88,8 @@ def harness(monkeypatch):
             "username": "SYNTHETIC-ACCOUNT",
         }
     )
-    client.login = Mock(side_effect=AssertionError("Must not log in"))
-    state = {
+    monkeypatch.setattr(client, "login", Mock(side_effect=AssertionError("Must not log in")))
+    state: _HttpState = {
         "payload": _inventory(),
         "status": 200,
         "now": 1000,
@@ -97,11 +111,12 @@ def harness(monkeypatch):
         response._content = (
             state["body"] if "body" in state else json.dumps(state["payload"]).encode()
         )
-        response._content_consumed = True
+        # Requests exposes this runtime attribute, but its stubs omit it.
+        monkeypatch.setattr(response, "_content_consumed", True)
         response.url = request.url
         response.request = request
         response.history = state["history"]
-        response.close = Mock(wraps=response.close)
+        monkeypatch.setattr(response, "close", Mock(wraps=response.close))
         state["responses"].append(response)
         return response
 

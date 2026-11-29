@@ -164,9 +164,19 @@ class _Pump:
             return "receive_limit"
         return None
 
+    def _write_delay(self) -> float | None:
+        """Seconds to next write; None means receive only (private scheduler hook)."""
+        return 0.0 if self.sent_records < len(self.outgoing) else None
+
+    def _next_frame(self) -> bytes:
+        return build_tts_full_duplex_audio(self.outgoing[self.sent_records])
+
+    def _frame_sent(self) -> None:
+        """Observe a fully written frame; the plain batch needs no transition."""
+
     def _send(self, connection: ssl.SSLSocket) -> None:
         if self.pending is None:
-            self.pending = build_tts_full_duplex_audio(self.outgoing[self.sent_records])
+            self.pending = self._next_frame()
         # Preserve this *exact* immutable buffer across SSL WANT retries.
         self.outbound_intact = False
         try:
@@ -185,6 +195,7 @@ class _Pump:
             self.pending = None
             self.sent_records += 1
             self.outbound_intact = True
+            self._frame_sent()
         self.read_want = self.write_want = 0
 
     def run(self, connection: ssl.SSLSocket) -> str:
@@ -201,19 +212,23 @@ class _Pump:
                     _remaining(self.deadline, self.cancelled)
                     if reason is not None:
                         return reason
-                writing = self.sent_records < len(self.outgoing)
+                delay = self._write_delay()
+                writing = delay is not None and delay <= 0
                 if writing and (not self.write_want or self.write_want & ready):
                     self._send(connection)
                     _remaining(self.deadline, self.cancelled)
+                delay = self._write_delay()
+                writing = delay is not None and delay <= 0
                 if not self.read_want or (writing and not self.write_want):
                     # Local progress: try SSL first, including buffered data.
                     ready = 0
                     continue
                 mask = self.read_want | (self.write_want if writing else 0)
                 selector.modify(connection, mask)
-                events = selector.select(
-                    min(_POLL_SECONDS, _remaining(self.deadline, self.cancelled))
-                )
+                timeout = min(_POLL_SECONDS, _remaining(self.deadline, self.cancelled))
+                if delay is not None and delay > 0:
+                    timeout = min(timeout, delay)
+                events = selector.select(timeout)
                 _remaining(self.deadline, self.cancelled)
                 ready = 0
                 for _, event in events:

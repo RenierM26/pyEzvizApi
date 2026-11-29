@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from copy import deepcopy
 from dataclasses import replace
+from typing import TypedDict, Unpack
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -55,8 +56,16 @@ def _inventory() -> dict:
     }
 
 
-def _select(inventory: dict | None = None, **changes):
-    args = {
+class _SelectionArguments(TypedDict, total=False):
+    serial: str
+    channel: int
+    account_epoch: str
+    received_at_ms: int
+    valid_until_ms: int
+
+
+def _select(inventory: dict | None = None, **changes: Unpack[_SelectionArguments]):
+    args: _SelectionArguments = {
         "serial": "SYNTHETIC-A",
         "channel": 1,
         "account_epoch": "synthetic-login-epoch",

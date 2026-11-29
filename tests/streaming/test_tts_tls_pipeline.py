@@ -16,7 +16,7 @@ from pyezvizapi.streaming.cloud._tts import (
     build_tts_stop,
 )
 from pyezvizapi.streaming.cloud._tts_encoder import TtsPcmEncoder
-from pyezvizapi.streaming.cloud._tts_media import TtsMediaAssembler
+from pyezvizapi.streaming.cloud._tts_media import TtsEncodedUnit, TtsMediaAssembler
 from pyezvizapi.streaming.cloud._tts_session import TtsSession, TtsSessionCancelled
 from pyezvizapi.streaming.cloud._tts_tls_io import adopt_verified_tts_tls
 from tests.streaming.test_tts_tls_io import (
@@ -83,13 +83,13 @@ def test_pcm_to_tls_and_received_decode_preserve_units(  # noqa: PLR0915
             negotiated = talk.start(timeout=3)
             encoder = TtsPcmEncoder(negotiated, sample_rate=8000, max_units=_UNITS)
             assembler = TtsMediaAssembler(negotiated)
-            encoded = []
+            encoded: list[TtsEncodedUnit] = []
             for offset in range(0, len(pcm), 113):  # includes split PCM samples
                 encoded.extend(encoder.feed(pcm[offset : offset + 113]))
             encoder.finish()
             assert len(encoded) == _UNITS and encoder.pending_bytes == 0
             assert len({unit.payload for unit in encoded}) == _UNITS
-            received = []
+            received: list[TtsEncodedUnit] = []
             for unit in encoded:
                 talk.send_audio(unit.payload, timeout=3)
                 record = talk.read_next(timeout=3)

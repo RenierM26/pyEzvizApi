@@ -21,8 +21,11 @@ A/V acceptance. Check each guide's optional dependencies and explicit bounds.
 - [Ordinary Talk codec units and callback delivery](cloud-talk-media.md)
 - [Ordinary Talk lifecycle and receive ownership](cloud-talk-lifecycle.md)
 - [QoS/BAV protection and native crypto divergence](cloud-talk-qos-protection.md)
+- [CV310 Husky speaker diagnosis and bounded native checks](talk-husky-speaker-diagnosis.md)
 
-These are offline protocol research, not supported camera audio APIs.
+The cloud protocol guides are offline research, not supported camera audio
+APIs. The Husky diagnosis separately records an attended local-direct speaker
+check; it does not qualify cloud media or a whole camera model.
 
 ### Diagnose or hand off a live stream
 

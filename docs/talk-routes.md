@@ -7,7 +7,7 @@ audio playback on the host, or PCM conversion. These changes are unreleased.
 
 | Route | Implementation | Protection | Qualification |
 | --- | --- | --- | --- |
-| `local-direct` | HCNetSDK command-port AAC session, including older login replies | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c profile; CV310 Husky START/local-close checked without media |
+| `local-direct` | HCNetSDK command-port AAC session, including older login replies | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c profile; one CV310 Husky synthetic speaker clip audible at 90% volume; receive/remote release unqualified |
 | `relay` | Experimental ordinary TTS legacy session, explicit opt-in required | Weak native ECDH envelopes, **not secure media authentication** | One BC1C control-only START/STOP check; no hardware-qualified media profile |
 | `p2p-dtls` | **Incomplete**, refused before network access | Vendor-issued selected-device identity binding unresolved | Not enabled |
 
@@ -25,8 +25,10 @@ substitute for the missing P2P identity contract.
   `voice_channel`, not necessarily a video lens. This delegates the existing
   [LAN Talk API](streaming.md#lan-two-way-talk), preserving its profile checks,
   caller-owned pacing and receive-timeout semantics. Use camera LAN credentials,
-  not the cloud account password. The CV310 Husky has control-only qualification;
-  its media directions, audibility and remote release remain unverified.
+  not the cloud account password. One CV310 Husky speaker test was audible at
+  the operator's existing 90% volume. Its incoming audio and remote release
+  remain unverified; this is not a recommendation to set every camera to 90%.
+  Opening Talk does not change the speaker volume.
 - **Relay:** pass a signed-in `EzvizClient`, exact `serial`, one-based `channel`
   and **`allow_legacy_relay=True`**. Alternatively construct
   `LegacyRelayTalkSession` with those same arguments. Missing consent fails
@@ -252,6 +254,29 @@ or write, account switch or camera-setting change was performed. The relay
 result remains the earlier no-device-negotiation observation: its compatibility
 is **incomplete under the implemented policy**. The native app's clear-media
 branch is not enabled, and P2P/DTLS remains separately incomplete.
+
+### Attended CV310 speaker qualification
+
+Subsequent attended tests used the same SDK revision, channel 1 and unchanged
+37-frame synthetic AAC clip. Neither 10% nor 30% speaker volume was audible;
+the temporary 30% setting was restored to the original 10%. The operator then
+reported that the EZVIZ app was audible at 90%. A read-only SDK check confirmed
+that the camera's speaker setting was now 90%.
+
+With fresh listener readiness and the app's Talk session ended, one SDK LAN
+retry at that existing setting produced **two clear tones**, confirmed by the
+listener. All 37 frames were written at 64–66 ms spacing; all three owned Talk
+connections closed and socket counts returned to baseline. The SDK made no
+setting write: the full speaker configuration was unchanged at 90% afterward.
+No microphone or incoming-media read was used. See the
+[bounded speaker diagnosis and native checks](talk-husky-speaker-diagnosis.md).
+
+The route-status label is now `h9c_profile_cv310_speaker_checked`, replacing
+the earlier `h9c_profile_cv310_control_only` label in this unreleased API. This
+is one observed speaker profile, not model-wide/full-duplex qualification or
+remote-release acknowledgement. The result required no codec/framing change,
+automatic gain, channel change or weaker relay protection. Do not turn these
+observed volume settings into a default, an automatic escalation or a replay.
 
 Keep the PR draft and do not release general cloud Talk support. The
 [release matrix](cloud-talk-release.md) still requires separately authorized

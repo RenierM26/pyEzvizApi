@@ -70,7 +70,7 @@ def talk_route_status(route: TalkRoute) -> TalkRouteStatus:
             route,
             "implemented_aac_profile",
             "trusted_lan_unencrypted_audio",
-            "h9c_profile_cv310_control_only",
+            "h9c_profile_cv310_speaker_checked",
         )
     if route == "relay":
         return TalkRouteStatus(

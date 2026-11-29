@@ -287,7 +287,7 @@ def test_status_and_local_dispatch(monkeypatch):
     assert talk.talk_route_status("local-direct").protection == "trusted_lan_unencrypted_audio"
     assert (
         talk.talk_route_status("local-direct").hardware_qualification
-        == "h9c_profile_cv310_control_only"
+        == "h9c_profile_cv310_speaker_checked"
     )
     assert talk.talk_route_status("relay").hardware_qualification == "not_hardware_qualified"
     assert talk.talk_route_status("p2p-dtls").implementation == "incomplete"

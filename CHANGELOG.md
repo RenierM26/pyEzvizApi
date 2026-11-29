@@ -13,6 +13,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   fallback, microphone capture or secure camera-identity claim.
 - Add pure-Python LAN two-way talk for the supported H9c AAC profile, with
   caller-supplied encoded audio and no vendor SDK or media-tool dependency.
+  A CV310 Husky speaker check also passed at the operator's existing 90% volume,
+  after accepting its older login layout; incoming audio and remote release
+  remain unqualified. The unreleased route status now reports
+  `h9c_profile_cv310_speaker_checked`; no automatic volume adjustment is added.
 
 ## v2.8.0 - 2026-11-24
 

@@ -137,7 +137,7 @@ class Wire:
         login_body[:4] = SESSION_ID
         login_body[4 : 4 + len(login_serial)] = login_serial.encode()
         if extended:
-            login_body[0x60] = 1
+            login_body[0x60] = int(extended)
         end = build_hcnetsdk_tcp_frame(bytes(login_body), field_4=0x50607080)
         self.history: list[str] = []
         self.login = ScriptedSocket(first + end, self.history, "login")
@@ -242,7 +242,16 @@ def test_talk_authentication_framing_and_cleanup(rsa_key, extended, start):
     ("options", "error", "dialed"),
     [
         ({"login_serial": "OTHER1234"}, "selected camera", 1),
-        ({"login_size": 96}, "capability field", 1),
+        ({"login_size": 91}, "base device information", 1),
+        ({"login_size": 52}, "base device information", 1),
+        ({"login_size": 92, "login_serial": "OTHER1234"}, "selected camera", 1),
+        ({"login_size": 92, "format_status": 0xFFFFFFFF}, "format query refused", 2),
+        ({"login_size": 92, "codec": bytes(8)}, "supported 16 kHz", 2),
+        (
+            {"login_size": 92, "start": build_hcnetsdk_tcp_frame(b"", field_8=20)},
+            "start refused",
+            3,
+        ),
         ({"codec": bytes((7, 0, 3, 0, 0, 0, 0, 1))}, "supported 16 kHz", 2),
         ({"format_status": 0xFFFFFFFF}, "format query refused", 2),
         ({"start": build_hcnetsdk_tcp_frame(b"", field_8=20, field_12=955)}, "start refused", 3),
@@ -258,6 +267,34 @@ def test_fail_before_media_no_redirect_or_retry(rsa_key, options, error, dialed)
     assert len(wire.calls) == dialed
     assert all(sock.closed for sock in wire.sockets[:dialed])
     assert len(wire.talk.sent) == (1 if dialed == 3 else 0)
+
+
+@pytest.mark.parametrize(
+    ("login_size", "capability"),
+    [(size, 0) for size in range(92, 97)]
+    + [(size, flag) for size in (97, 252) for flag in (0, 1, 2, 3, 255)],
+)
+def test_optional_voice_capability_uses_native_zero_extension(rsa_key, login_size, capability):
+    """A complete old reply is not a truncated newer reply; no media is needed."""
+    wire = Wire(rsa_key, login_size=login_size, extended=capability)
+    with wire.client.open_talk(voice_channel=2):
+        assert wire.history == ["codec"]
+        assert wire.talk.sent == [START_FRAMES[bool(capability & 1)]]
+        assert len(wire.codec.sent) == 1
+        assert len(wire.login.sent) == 2
+    assert wire.history == ["codec", "talk", "login"]
+    assert all(sock.closed for sock in wire.sockets)
+
+
+def test_optional_capability_does_not_accept_a_truncated_declared_login(rsa_key):
+    wire = Wire(rsa_key, login_size=92)
+    reply = wire.login.segments.popleft()
+    assert isinstance(reply, bytes)
+    wire.login.segments.append(reply[:-1])
+    with pytest.raises(PyEzvizError), wire.client.open_talk():
+        pytest.fail("truncated declared login accepted")
+    assert len(wire.calls) == 1 and wire.login.closed
+    assert not wire.codec.sent and not wire.talk.sent
 
 
 @pytest.mark.parametrize("split_at", [2, 6, 11])

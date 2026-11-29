@@ -243,8 +243,11 @@ def peer(monkeypatch, *, behavior="normal", codec=1, inbound=b"R" * 160):  # noq
     try:
         yield state
     finally:
-        listener.close()
+        # Let accept consume an already queued connection before closing the
+        # listener. Early token failures can close the client before this worker
+        # is scheduled; closing here first races accept with EBADF.
         worker.join(3)
+        listener.close()
         assert not worker.is_alive(), "Loopback peer leaked"
         assert not state["errors"]
 
@@ -282,6 +285,10 @@ def test_status_and_local_dispatch(monkeypatch):
     assert talk.open_talk(client, route="local-direct", channel=2) is prepared
     factory.assert_called_once_with(voice_channel=2, timeout=5.0, duration_seconds=60.0)
     assert talk.talk_route_status("local-direct").protection == "trusted_lan_unencrypted_audio"
+    assert (
+        talk.talk_route_status("local-direct").hardware_qualification
+        == "h9c_profile_cv310_control_only"
+    )
     assert talk.talk_route_status("relay").hardware_qualification == "not_hardware_qualified"
     assert talk.talk_route_status("p2p-dtls").implementation == "incomplete"
     with pytest.raises(ValueError):
@@ -318,8 +325,11 @@ def test_native_reply_without_device_negotiation_never_falls_back(account, monke
     client, _ = account
     session = _prepare(client)
     with peer(monkeypatch, behavior="native_without_device_key") as server:
-        with pytest.raises(PyEzvizError, match="startup failed"):
+        with pytest.raises(PyEzvizError, match="omitted device media negotiation") as caught:
             session.__enter__()
+        assert "clear-media fallback is disabled" in str(caught.value)
+        assert TOKEN not in str(caught.value) and SERIAL not in str(caught.value)
+        assert caught.value.__suppress_context__ and caught.value.__cause__ is None
         outcome = session.close_outcome
         assert outcome is not None and outcome.local_closed
         assert not outcome.start_response_accepted

@@ -307,6 +307,39 @@ def test_legacy_metadata_never_bypasses_key_or_ambiguity_checks(body):
     assert not state.media_active
 
 
+@pytest.mark.parametrize(
+    ("body", "missing"),
+    [
+        (b"audio_code_value=7;", True),
+        (b"restult: ok;audio_code_type: AAC;audio_code_value=7;", True),
+        (b"audio_code_value=7;ecdh=;", False),
+        (b"audio_code_value=7;ecdh=invalid;", False),
+        (b"audio_code_value=7;unknown: value;", False),
+        (b"audio_code_value=7;audio_code_value=7;", False),
+    ],
+)
+def test_missing_negotiation_diagnostic_is_fixed_and_survives_cleanup(body, missing):
+    state = OfflineTtsProtection(CLIENT, pub(COMMAND), None, 7, 9, allow_unbound_device_key=True)
+    assert not state.device_negotiation_missing
+    state.start_request(b"synthetic start", session_key=KEY)
+    with pytest.raises(PyEzvizError):
+        state.accept_start(reply(body))
+    state.close()
+    assert state.device_negotiation_missing is missing
+    assert not state.media_active
+    assert state._private_key is None and state._command is None and state._device is None  # noqa: SLF001 - verify key-reference cleanup
+    with pytest.raises(PyEzvizError):
+        state.encode_device_data(b"never sent")
+
+
+def test_missing_negotiation_diagnostic_does_not_change_strict_peer_policy():
+    state = model()
+    with pytest.raises(PyEzvizError):
+        state.accept_start(reply(b"audio_code_value=7;"))
+    assert not state.device_negotiation_missing
+    assert not state.media_active
+
+
 def test_inner_handshake_failure_never_activates():
     bad = embedded()[:-1] + bytes([embedded()[-1] ^ 1])
     state = model()

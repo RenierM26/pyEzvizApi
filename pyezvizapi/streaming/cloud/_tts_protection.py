@@ -36,6 +36,7 @@ from pyezvizapi.streaming.local.ecdh import (
 
 MAX_BODY = 65471
 _MAX_EMBEDDED_B64 = 340
+_DEVICE_REQUEST_FIELD = b"ecdh"
 _MAX_SEQUENCE = 0xFFFFFFFF
 _REQUEST_PREFIX = b"$\x01\x00"
 _DATA_PREFIX = b"$\x02\x00"
@@ -221,6 +222,12 @@ class TtsLegacyProtection:
         self._command: _Context | None = None
         self._device: _Context | None = None
         self._state = "new"
+        self._device_negotiation_missing = False
+
+    @property
+    def device_negotiation_missing(self) -> bool:
+        """Report an omitted field, not proof of device or account capability."""
+        return self._device_negotiation_missing
 
     @property
     def media_active(self) -> bool:
@@ -275,7 +282,10 @@ class TtsLegacyProtection:
                 raise _invalid()
             plain = self._command.decode(reply.body)
             fields = _metadata(plain, legacy=self._legacy_metadata)
-            encoded = fields.pop(b"ecdh", b"")
+            self._device_negotiation_missing = (
+                self._legacy_metadata and _DEVICE_REQUEST_FIELD not in fields
+            )
+            encoded = fields.pop(_DEVICE_REQUEST_FIELD, b"")
             if not 1 <= len(encoded) <= _MAX_EMBEDDED_B64:
                 raise _invalid()
             try:

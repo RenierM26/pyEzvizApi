@@ -70,7 +70,7 @@ def talk_route_status(route: TalkRoute) -> TalkRouteStatus:
             route,
             "implemented_aac_profile",
             "trusted_lan_unencrypted_audio",
-            "existing_h9c_profile_only",
+            "h9c_profile_cv310_control_only",
         )
     if route == "relay":
         return TalkRouteStatus(
@@ -243,9 +243,15 @@ class LegacyRelayTalkSession:
                     self._deadline = time.monotonic() + self._duration
                 return self
             except BaseException as error:
+                missing_negotiation = self._io is not None and self._io.device_negotiation_missing
                 self._release(error)
                 if not isinstance(error, Exception):
                     raise
+                if missing_negotiation:
+                    raise PyEzvizError(
+                        "Legacy relay Talk START omitted device media negotiation; "
+                        "clear-media fallback is disabled"
+                    ) from None
                 raise PyEzvizError(
                     "Legacy relay Talk startup failed; no fallback attempted"
                 ) from None

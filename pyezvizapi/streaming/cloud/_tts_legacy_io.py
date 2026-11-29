@@ -66,6 +66,11 @@ class LegacyTtsIO:
             self.close(time.monotonic())
             raise
 
+    @property
+    def device_negotiation_missing(self) -> bool:
+        """Retain only the fixed startup diagnostic after dropping key references."""
+        return self._protection.device_negotiation_missing
+
     def _socket(self) -> socket.socket:
         if self._tcp is None:
             raise PyEzvizError("Legacy relay Talk transport is closed")

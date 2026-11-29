@@ -7,7 +7,7 @@ audio playback on the host, or PCM conversion. These changes are unreleased.
 
 | Route | Implementation | Protection | Qualification |
 | --- | --- | --- | --- |
-| `local-direct` | Existing HCNetSDK command-port AAC session | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c AAC profile; not every model/channel |
+| `local-direct` | HCNetSDK command-port AAC session, including older login replies | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c profile; CV310 Husky START/local-close checked without media |
 | `relay` | Experimental ordinary TTS legacy session, explicit opt-in required | Weak native ECDH envelopes, **not secure media authentication** | One BC1C control-only START/STOP check; no hardware-qualified media profile |
 | `p2p-dtls` | **Incomplete**, refused before network access | Vendor-issued selected-device identity binding unresolved | Not enabled |
 
@@ -25,7 +25,8 @@ substitute for the missing P2P identity contract.
   `voice_channel`, not necessarily a video lens. This delegates the existing
   [LAN Talk API](streaming.md#lan-two-way-talk), preserving its profile checks,
   caller-owned pacing and receive-timeout semantics. Use camera LAN credentials,
-  not the cloud account password. No new Husky Talk qualification is claimed.
+  not the cloud account password. The CV310 Husky has control-only qualification;
+  its media directions, audibility and remote release remain unverified.
 - **Relay:** pass a signed-in `EzvizClient`, exact `serial`, one-based `channel`
   and **`allow_legacy_relay=True`**. Alternatively construct
   `LegacyRelayTalkSession` with those same arguments. Missing consent fails
@@ -84,7 +85,11 @@ qualify a device, authorize recording the surroundings, or prove audibility.
   accepts the observed `restult: ...;audio_code_type: ...` preamble and an
   optional final semicolon. It normalizes only those two colon-delimited fields;
   duplicate keys, malformed fields and missing device ECDH remain errors. The
-  default strict-peer research parser keeps its original grammar.
+  default strict-peer research parser keeps its original grammar. A valid legacy
+  reply with no `ecdh` field reports `START omitted device media negotiation;
+  clear-media fallback is disabled`. This fixed diagnostic survives local cleanup
+  without exposing reply contents; it does not declare the device unsupported or
+  prove an account-ownership problem. Empty/invalid keys still fail generically.
 - `send_audio(bytes)` accepts exactly one pre-encoded G.711 mu-law/A-law unit
   (160 bytes, 8 kHz mono, 20 ms) or one MPEG-4 AAC-LC ADTS frame (16 kHz mono,
   1,024 samples, 64 ms). AAC syntax/boundaries are checked, not bitrate or CRC.
@@ -181,7 +186,7 @@ this check did not read, record or inspect that media.
 | --- | --- | --- |
 | BC1C battery | Local-direct | Not attempted: current inventory provided no LAN address. No guessed address or port scan. |
 | BC1C battery | Legacy relay | Accepted START, independent device-envelope negotiation, explicit AAC enum 7; one STOP write completed and local sockets closed. |
-| CV310 Husky | Local-direct | Native port-8000 login matched the selected serial, but its response lacked the voice-capability field required by this adapter. No format query or Talk START followed. |
+| CV310 Husky | Local-direct | Native port-8000 login matched the selected serial; after the older-login fix below, AAC format `(7, 1, 3)` and Talk START were accepted. All three owned connections closed; no media sent/read. |
 | CV310 Husky | Legacy relay | Outer kind 6 / selector 1 / status 0 and explicit AAC metadata, but no embedded device negotiation. Refused before media, without clear fallback; local socket closed. |
 
 These are individual control observations, not model-wide media support.
@@ -203,6 +208,50 @@ media or a clear fallback.
 The advertised EZVIZ CAS command port (9010 in this inventory) is not the native
 HCNetSDK Talk port. The initial CAS-port attempt reset before login; the native
 Husky result above uses documented port 8000, not automatic transport fallback.
+
+### CV310 older-login compatibility
+
+The initial Husky attempt stopped before the format query because this adapter
+incorrectly required byte `0x60` in every login response. The selected camera
+returns a complete **92-byte (`0x5c`) base response**. The additional capability
+array is optional; absence is not a missing credential or a cloud-ownership
+rejection. The fix accepts the complete base prefix and defaults only the absent
+optional voice-layout flag to zero. It still requires the selected serial,
+successful authenticated codec query, exact supported AAC profile and accepted
+START. Replies shorter than 92 bytes remain outside this adapter's supported
+layout and fail before the query. Fully received frame bounds are checked by the
+command client; this does not accept a truncated declared frame.
+
+Source evidence is the retained x86-64 `libHCCore.so`, SHA-256
+`db0f2ea8f300b789c1f1ce3f05a0e734f79d201a8c43b48f0684da670f160b26`:
+
+- Parser `0xe470a` zeroes 252 bytes at `0xe474d–0xe475e`, then copies at most
+  the declared body length at `0xe476a–0xe4797`. The optional array at body
+  offset `0x5c` is copied to parsed-info offset `0x58` at `0xe4eb5–0xe4ee5`.
+- The login caller copies that array into user-info offset `0x5c`
+  (`0xdb0e3–0xdb10a`). `Core_GetDevSupportFromArr` delegates to the indexed
+  accessor `0xd5c72`, which reads user-info `0x5c + index` at `0xd5caa`.
+  Thus index 4 is body byte `0x60`, including native zero-extension.
+- In retained `libHCVoiceTalk.so` (SHA-256
+  `e98a0fc4ea60827e3f38683a2f12e8ffaee77c10435eccf789d2323d1f1fc186`),
+  `PackSendExData` `0x26cb0` requests index 4
+  and masks bit 0 (`0x26cd8–0x26cf4`). Set selects a 64-byte START tail;
+  clear selects the original four-byte channel tail. It is a layout flag, not
+  permission to skip codec or START validation.
+
+A bounded offline execution of the original parser passed **28 synthetic
+cases**: lengths 92–97 and 252, absent/present flag values 0/1/2/255, nonzero
+neighboring bytes, and poisoned bytes beyond the declared input length. There
+were no network calls or vendor-process execution. Committed regressions cover
+the optional-field boundary, non-bit-0 flags, exact native START vectors,
+wrong-serial/short-base/codec/refusal failures and all-socket cleanup.
+
+After the fix, one control-only Husky retry accepted the codec query and START,
+then immediately closed the media and login sockets. No microphone, audio read
+or write, account switch or camera-setting change was performed. The relay
+result remains the earlier no-device-negotiation observation: its compatibility
+is **incomplete under the implemented policy**. The native app's clear-media
+branch is not enabled, and P2P/DTLS remains separately incomplete.
 
 Keep the PR draft and do not release general cloud Talk support. The
 [release matrix](cloud-talk-release.md) still requires separately authorized

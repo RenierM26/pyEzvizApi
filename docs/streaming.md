@@ -46,8 +46,12 @@ is not emitted.
 Use `HcNetSdkPurePythonClient.open_talk()` to open a dedicated, authenticated
 audio session to a camera on its LAN command port. This is independent of
 live video, custom alarm uploads, EZVIZ cloud talk, and RTSP backchannels.
-It was verified on an EZVIZ H9c. Other models, firmware, and voice channels
-may behave differently. Use only on a trusted LAN: the audio is not encrypted
+It was verified on an EZVIZ H9c. A CV310 Husky also accepted a control-only
+START/local-close check after supporting its older 92-byte login response;
+Husky media and audibility are not yet qualified. See the
+[login-layout evidence and hardware matrix](talk-routes.md#cv310-older-login-compatibility).
+Other models, firmware, and voice channels may behave differently.
+Use only on a trusted LAN: the audio is not encrypted
 by this transport. Use the camera's LAN credentials, not your EZVIZ cloud
 account password.
 

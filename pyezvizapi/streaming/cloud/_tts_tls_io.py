@@ -123,7 +123,7 @@ class TtsTlsIO:
             context = ssl.create_default_context()
             context.check_hostname = True
             context.verify_mode = ssl.CERT_REQUIRED
-            # Keep the floor explicit for CodeQL without lowering stricter defaults.
+            # Keep the floor explicit without lowering stricter defaults.
             if context.minimum_version < ssl.TLSVersion.TLSv1_2:  # noqa: PLR1730
                 context.minimum_version = ssl.TLSVersion.TLSv1_2
             _remaining(deadline, cancelled)

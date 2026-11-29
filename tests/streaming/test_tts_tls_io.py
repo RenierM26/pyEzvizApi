@@ -239,6 +239,43 @@ def test_secure_context_policy(
         io.close(deadline())
 
 
+@pytest.mark.parametrize("version", [ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1])
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_legacy_only_tls_peer_is_rejected(
+    contexts: tuple[ssl.SSLContext, ssl.SSLContext],
+    monkeypatch: pytest.MonkeyPatch,
+    version: ssl.TLSVersion,
+) -> None:
+    client, server = contexts
+    # Deliberately weak test-only peer: an adapter must reject its protocol
+    # before certificate or application-data processing can take place.
+    server.minimum_version = version
+    server.maximum_version = version
+    server.set_ciphers("ALL:@SECLEVEL=0")
+    client.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+    client.set_ciphers("ALL:@SECLEVEL=0")
+    monkeypatch.setattr(ssl, "create_default_context", lambda: client)
+    errors: list[str] = []
+    wrap = server.wrap_socket
+
+    def record_handshake(*args, **kwargs):
+        try:
+            return wrap(*args, **kwargs)
+        except ssl.SSLError as error:
+            errors.append(error.reason)
+            raise
+
+    monkeypatch.setattr(server, "wrap_socket", record_handshake)
+    with peer(server, silent, reject_certificate=True) as (tcp, result):
+        with pytest.raises(PyEzvizError, match="TLS transport failed"):
+            adopt_verified_tts_tls(tcp, _HOST, deadline=deadline(), cancelled=Event())
+        assert tcp.fileno() == -1
+        server_result = result.result(timeout=_BUDGET)
+        assert server_result is None
+    assert errors == ["UNSUPPORTED_PROTOCOL"]
+    assert client.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 def test_stalled_handshake_is_bounded(cancel: bool) -> None:
     cancelled = Event()

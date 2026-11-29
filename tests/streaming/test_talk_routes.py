@@ -287,6 +287,35 @@ def test_opt_in_and_p2p_fail_before_network(account, monkeypatch):
     assert not state["calls"] and not dial.called
 
 
+@pytest.mark.parametrize("operation", ["send", "receive"])
+def test_audio_before_entry_finalizes_without_allowing_reentry(account, monkeypatch, operation):
+    client, http = account
+    session = _prepare(client)
+    fetch = Mock(side_effect=AssertionError("Finalized session must not fetch metadata"))
+    dial = Mock(side_effect=AssertionError("Finalized session must not dial"))
+    monkeypatch.setattr(session._source, "fetch", fetch)
+    monkeypatch.setattr(talk, "_connect_relay", dial)
+    with pytest.raises(PyEzvizError, match="No active relay Talk session"):
+        if operation == "send":
+            session.send_audio(b"A" * 160)
+        else:
+            session.receive_audio()
+    outcome = session.close_outcome
+    assert outcome is not None and outcome.finalized and outcome.local_closed
+    assert outcome.primary_failure == "failed"
+    assert not outcome.start_response_accepted and not outcome.stop_attempted
+    for _ in range(2):
+        with pytest.raises(PyEzvizError, match="Create a new relay Talk session"):
+            session.__enter__()
+    closed_outcome = session.close()
+    assert closed_outcome is outcome
+    assert session._io is session._engine is session._receipt is None
+    assert not session._owner.locked()
+    fetch.assert_not_called()
+    dial.assert_not_called()
+    assert not http["calls"]
+
+
 def test_status_and_local_dispatch(monkeypatch):
     client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint(serial=SERIAL, host="127.0.0.1"), "test")
     prepared = object()

@@ -350,6 +350,8 @@ class LegacyRelayTalkSession:
         self._cancelled.set()
 
     def _release(self, error: BaseException | None = None) -> TtsCloseOutcome:
+        # Finalization is terminal even when an invalid operation preceded entry.
+        self._used = True
         if self._outcome is None:
             if error is None and self._engine is not None and self._engine.state == "active":
                 # Avoid truncating the final nominal unit in a short send-only

@@ -134,8 +134,14 @@ The detailed, build-pinned traces are:
   profiles, but endpoint/device binding and live qualification remain open.
 - [Selected-camera identity trace](cloud-talk-peer-identity.md): locates the
   device leaf's lifetime and pre-export verification boundary. The APK CA
-  bundle is not a camera pin; an independently authenticated device-to-leaf
-  association remains necessary.
+  bundle is not a camera pin. No selected-camera identity verifier is
+  implemented. Vendor-issued identity is required: a vendor-authenticated
+  device-to-leaf/SPKI mapping or a vendor CA issuance contract, not manual
+  enrollment or TOFU. Follow-up [account](cloud-talk-identity-account-trace.md),
+  [native](cloud-talk-identity-native-followup.md) and
+  [firmware](cloud-talk-identity-firmware-trace.md) traces recover no such
+  contract. The firmware application remains opaque; matching plaintext
+  `ezapp` or base loader components are needed to continue that offline lead.
 - [QoS/BAV policy and real crypto divergence](cloud-talk-qos-protection.md):
   the tested native SRTP helpers use a fixed packet index and omit replay
   enforcement. Standard SRTP is not a drop-in replacement. Do not implement

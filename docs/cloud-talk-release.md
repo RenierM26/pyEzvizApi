@@ -60,6 +60,15 @@ hop. It is not automatically end-to-end camera authentication or proof about
 the relay-to-camera hop. The release documentation must state the actual
 trust model and qualify every hop it claims protected.
 
+Selected-camera identity remains an explicit blocker, not an implemented
+verifier. The [identity investigation](cloud-talk-peer-identity.md) requires
+vendor-issued evidence: a vendor-authenticated device-to-leaf/SPKI mapping or
+a vendor CA issuance contract with device/hub/channel semantics. Manual pin
+enrollment and TOFU are excluded. Account KMS inputs, routing records and the
+retained firmware's old CA do not supply that evidence. The firmware's opaque
+application and missing loaders bound the next offline investigation; neither
+structural checksums nor a public leaf alone establish vendor device identity.
+
 Known app media presets cover G.711 mu-law/A-law, AAC-LC 16 kHz mono, and
 Opus 8/16/48 kHz mono. They are not negotiated device guarantees.
 Unknown codec values must produce an actionable unsupported-format result,

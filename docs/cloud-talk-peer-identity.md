@@ -12,18 +12,32 @@ domain, not the identity of the selected camera.** No selected-camera leaf or
 SPKI comparison was found between its handshake and exporter installation.
 The native `device cert VERIFIED` log does not establish that comparison.
 
-The concrete next integration point is a **mode-2, pre-export peer-leaf gate**
+The concrete next integration point is a **proposed mode-2, pre-export peer-leaf gate**
 in `CP2PV3Client::EstablishE2eDtlsClient`, before `0x2f985c`. Its TLS object
 is still alive there; it is explicitly destroyed after installing AEAD.
-The missing prerequisite is an independently authenticated mapping from the
-selected device to that leaf/key, or a demonstrated CA-signed device-identity
-field and its issuance semantics. Neither mapping is supplied by the traced
+No such identity verifier is implemented here. The selected policy requires
+vendor-issued identity only, excluding manual pin enrollment and TOFU.
+The missing prerequisite is a vendor-authenticated mapping from the selected
+device to that leaf/key, or a demonstrated CA-signed device-identity field
+and its vendor issuance semantics. Neither mapping is supplied by the traced
 root-bundle API. This investigation does **not** invent a CN/SAN convention or
 claim a deployable selected-camera verifier without that prerequisite.
 
 See also [route options](cloud-talk-protection-options.md) and
 [P2P AEAD](cloud-talk-p2p-aead.md). Real AEAD parity and required chain
 verification remain necessary but do not close this identity gap.
+
+The broader [account/API trace](cloud-talk-identity-account-trace.md) and
+[native setup/proof follow-up](cloud-talk-identity-native-followup.md) recover
+a serial-indexed KMS input, but trace its consumers to CBC setup-message
+encryption, not a certificate/exporter binding. IP/port routing records,
+unknown-peer ECDH derivation and success replies also do not close the gap.
+Neither investigation recovered a deployable selected-camera verifier.
+The [retained H9c firmware trace](cloud-talk-identity-firmware-trace.md) also
+found no vendor identity contract: its application is opaque and the named
+loader components are missing from the archive. Matching plaintext `ezapp` or
+a base filesystem containing those loaders is the next offline artifact,
+not a request for private device partitions or secrets.
 
 ## Evidence scope and reproducibility
 
@@ -195,12 +209,13 @@ Do not start by changing `set_hostname(NULL)` to a guessed serial. Instead:
    peer certificate. Inspect bounded public DER only: subject, issuer, SAN,
    certificate serial, extensions and SPKI. Do not collect exported secrets,
    app tokens, or private keys. No such capture was made in this offline task.
-2. **Obtain the expected identity independently.** Needed evidence is either
-   the CA's actual leaf-field-to-device-serial contract, corroborated with
-   selected-device leaf fixtures, or an authenticated per-device key/certificate
-   enrollment record. The current root-sync response cannot supply it. A
-   first-seen pin from this same unbound connection is not an independent
-   answer, and certificate serial number is not necessarily camera serial.
+2. **Obtain vendor-authenticated expected identity.** Needed evidence is either
+   the vendor CA's actual leaf-field-to-device-serial issuance contract,
+   corroborated with selected-device leaf fixtures, or a vendor-authenticated
+   per-device key/certificate enrollment record. The current root-sync response
+   cannot supply it. A first-seen pin from this same unbound connection is not
+   an independent answer, and certificate serial number is not necessarily
+   camera serial.
 3. **Place the gate before exporter/AEAD activation**, not in the unrelated
    mode-1 global callback and not after `Destroy`. Carry immutable selected
    physical device identity plus any authenticated parent/hub mapping and
@@ -215,13 +230,16 @@ Do not start by changing `set_hostname(NULL)` to a guessed serial. Instead:
    downgrade, reconnect and hub/channel mismatch. These tests are proposed,
    not executed by this documentation-only trace.
 
-**Blocked prerequisite:** no independently authenticated selected-camera
-leaf/key mapping or confirmed device-leaf identity schema is available in the
-inspected retained material. The exact extraction/integration boundary is now
-located, but implementing a purported identity check from only the CA bundle
-would conceal rather than resolve that prerequisite. A retained public-only
-leaf fixture plus its trustworthy device association could continue this work
-offline; obtaining a new hardware fixture requires separate authorization.
+**Blocked prerequisite:** neither a vendor-authenticated selected-camera
+leaf/key mapping nor a vendor CA issuance contract establishing the device-leaf
+identity semantics was recovered from the inspected retained material. The
+exact extraction/integration boundary is now located, but implementing a
+purported identity check from only the CA bundle would conceal rather than
+resolve that prerequisite. A retained public leaf alone can reveal candidate
+fields but cannot establish the issuer's device-association guarantees. A
+matching plaintext application/base filesystem or vendor identity contract
+could continue this offline work; obtaining a new hardware fixture requires
+separate authorization.
 
 ## 5. Keep service TLS separate
 
@@ -230,7 +248,7 @@ offline; obtaining a new hardware fixture requires separate authorization.
 `0x2f8788`. Ordinary TTS TLS verifies the relay hostname; QoS/BAV DTLS and
 P2P rendezvous service DTLS have their own service certificate policy.
 None authenticates the onward camera merely because the service connection
-succeeded. The leaf gate above belongs to the **device E2E handshake**, not
+succeeded. The proposed leaf gate belongs to the **device E2E handshake**, not
 any relay/service handshake and not the account HTTPS root-download hop.
 
 Validation for this document: offline source/ELF inspection, independent parsing

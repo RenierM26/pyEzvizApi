@@ -34,6 +34,17 @@ reports `"UNKNOWN"` for unrecognized or malformed values. The original
 `STATUS.alarmSoundMode` passes through unchanged. Do not treat an unknown
 value as silent or enable writing it.
 
+To inspect a snapshot without fetching alarm history, pass the device record
+you already have to `EzvizCamera` and use `refresh=False`:
+
+```python
+from pyezvizapi.devices.camera import EzvizCamera
+
+camera = EzvizCamera(client, serial, device_obj=device_data)
+status = camera.status(refresh=False)
+print(status["alarm_sound_mod"], (status.get("STATUS") or {}).get("alarmSoundMode"))
+```
+
 ### Speaker volume requests
 
 Use `pyezvizapi.devices.audio` and an `EzvizClient`. Confirm that the
@@ -45,6 +56,24 @@ sends the full array as `{"value": [...]}` in a PUT to the same path.
 Unsupported rows and invalid values are not guessed. A service error or
 ambiguous list prevents a write; the SDK won't synthesize a replacement
 list or change another speaker.
+
+With an authenticated `client` and a supported device `serial`:
+
+```python
+from pyezvizapi.devices.audio import SpeakerVolumeTarget, get_speaker_volume, set_speaker_volume
+
+target = SpeakerVolumeTarget.INTERCOM
+current = get_speaker_volume(client, serial, target)
+if current is not None and current != 50:
+    set_speaker_volume(client, serial, target, 50)  # Changes the device setting.
+```
+
+For the RF chime, use `SpeakerVolumeTarget.RF_CHIME` and pass `2` (Low),
+`1` (Middle), or `0` (High), not a percentage. For a supported doorbell's
+Talk Mode preference, read `reported_doorbell_talk_mode(device_data)` and
+write `set_doorbell_talk_mode(client, serial, DoorbellTalkMode.VOICE_CALL,
+device_data)` (all in `pyezvizapi.devices.audio`). Its enum is not a two-way
+audio transport selector.
 
 ## Chimes, sound effects, and schedules
 

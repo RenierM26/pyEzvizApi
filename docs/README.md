@@ -25,7 +25,8 @@ These guides track `main`. For an installed PyPI version, use the docs at its
 - **Control cameras:** [Camera channels](camera-channels.md),
   [cloud PTZ](ptz-app-controls.md), [point-based PTZ](ptz-point-control.md), [device switches](device-switches.md),
   [AI detection](ai-detection.md), [image controls](image-controls.md), and
-  [recording, patrol, privacy, and audio controls](camera-app-controls.md).
+  [recording, patrol, and privacy](camera-app-controls.md), and
+  [audio controls and alarm sound modes](audio-controls.md).
 - **Use an intercom:** [Intercom inventory, settings, and events](intercom.md)
 - **Develop cloud Talk:** [Explicit experimental Talk routes](talk-routes.md),
   [cloud Talk foundation](cloud-talk.md)

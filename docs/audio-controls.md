@@ -14,7 +14,7 @@ settings families, not a universal model or firmware support matrix.
 | Microphone level | Capability 77 and microphone on; `STATUS.optionals.CustomVoice_Volume.microphone_volume`; 1–100 slider | `microphone_volume_getter` / `set_microphone_volume`; query write preserves sibling speaker fields. The legacy SDK helper still accepts a broader range than the slider. |
 | Microphone adaptive gain | `Video/1/AudioMgr/MicAdaptive` with boolean `gainEnabled` | `CameraAppProperty.MICROPHONE_AUTO_GAIN` |
 | Audio source enhancement | `AudioMgr/AudioSourceEnhancement` with boolean `enabled`; uses the current resource/index, not always Video/1 | Generic IoT property API; no dedicated helper |
-| Detection warning sound | App picker selects `0` prompt/soft, `1` warning/intense, `2` silent, `3` custom, `4` scheduled. Some branches hide options. `PUT /v3/devices/{serial}/alarm/sound`; RN query vs native form | `alarm_sound()` retains its legacy form and 0–2 contract. `set_custom_alarm_sound()` selects a registered recording with the RN query. No dedicated schedule selector. |
+| Detection warning sound | The [global picker](#reported-alarm-sound-modes) defines codes 0–4. Some branches hide options. `PUT /v3/devices/{serial}/alarm/sound`; RevisionSetting query vs native form | `alarm_sound()` retains its legacy form and 0–2 contract. `set_custom_alarm_sound()` selects a registered recording with the RN query. No dedicated schedule selector. |
 | Detection warning volume | Capability 203; `CustomVoice_Volume.volume`, 10–100 slider and no change to the selected mode | `alarm_voice_volume_getter` / `set_alarm_voice_volume`. Zero can be reported as mute; it is not a selection on this slider. |
 | Custom recording list and upload | Voice registration is separate from file upload, selection, renaming and deletion | [Custom alarm sound helpers](camera-app-controls.md#privacy-detection-and-sound) cover these. They do not record or encode audio. |
 | Preview/test a sound on the device | `POST /v3/devconfig/op`, query `request=audition`, `deviceSerial`, `channelNo` and JSON `data` with `index` and `volume` | `client.audition_request(..., "audition", payload)` uses this route. Other operation strings retain legacy form encoding. The caller must know the model's sound index. |
@@ -24,15 +24,58 @@ settings families, not a universal model or firmware support matrix.
 | LAN audio output volume | Separate native LAN configuration surface; not inferred from a cloud property | `HcNetSdkPurePythonClient.audioout_volume()` / `set_audio_output_volume()`; no automatic fallback between LAN and cloud |
 | Live player mute/volume, and two-way Talk | Player/session audio, not persistent camera settings | Use the selected [stream or Talk route](talk-routes.md) and the consumer's player controls; no SDK app-player preference mirror. |
 
-### Unknown alarm modes
+### Reported alarm sound modes
 
-The HP5 in [issue #497](https://github.com/RenierM26/pyEzvizApi/issues/497)
-reports `STATUS.alarmSoundMode = 5`. Neither the traced warning picker nor
-the separate chime pickers establish what **5** means in that field.
+`SoundMode` describes the global `STATUS.alarmSoundMode` field. The native
+`DeviceStatusInfo` constants and `DeviceDefenceWarningToneActivity` picker
+in Android **7.6.9.1104** confirm these values:
+
+| Reported code | Android warning-sound choice | SDK status label |
+| --- | --- | --- |
+| 0 | Prompt (short) tone | `SOFT` |
+| 1 | Warning (long) tone | `INTENSE` |
+| 2 | Silent | `SILENT` |
+| 3 | Custom recording; the selection also uses a voice ID | `CUSTOM` |
+| 4 | Scheduled warning sound | `PLAN` |
+| 5 | Reported by the HP5 in [issue #497](https://github.com/RenierM26/pyEzvizApi/issues/497); no meaning confirmed for this field | `UNKNOWN` |
+
+The picker offers codes according to capabilities: the RevisionSetting
+warning-tone page uses capability 7 for the built-ins (with model
+exceptions), 92 for custom voice, and 222 plus ownership for a scheduled
+sound. A known read label is not a write capability. The legacy
+`alarm_sound()` setter accepts only 0–2. Use the separate custom-sound
+helper for 3; setting 4 also requires configuring a schedule.
+
+#### Unknown alarm modes
+
+The native status refresh copies the server's
+integer from `statusInfos[serial].alarmSoundMode` without a translation.
+The warning-tone picker has five rows, so 5 selects none of them. Some
+summary views use a fallback label or check only whether the value is 2;
+those branches do not define additional codes. The traced Android settings
+surfaces provided no additional named values for the global field.
+
+The similarly named `SoundSetting/AlarmSoundEnabled.soundType` is
+**product-scoped** and uses a different code list:
+
+- The `DeviceDetectorEIB`, `MiniBusiness`, and `MiniRepertory` bundles
+  define `POOR_POSTURE = 5`, shown as **Default** on the posture-reminder
+  picker when the product schema advertises the value. This is a write to
+  the profile-backed property, not the global alarm-sound endpoint.
+- The repository's [EB3 inventory fixture](../tests/fixtures/page_list_response.json)
+  advertises **4 = built-in ringtone** and **5 = recording** for this
+  property on its EB3 profile. Neither label defines those codes in the
+  global field or on the HP5. Sound audition indices and chime ringtone IDs
+  are separate too.
+
 `EzvizCamera.status()` keeps the legacy string key `alarm_sound_mod` and
-reports `"UNKNOWN"` for unrecognized or malformed values. The original
-`STATUS.alarmSoundMode` passes through unchanged. Do not treat an unknown
-value as silent or enable writing it.
+returns `"UNKNOWN"` for unrecognized or malformed values. It preserves the
+raw `STATUS.alarmSoundMode`; do not treat an unknown value as silent or
+write it back. A second read-only sample is available through
+`client.get_devices_status(serial)` if the device returns the field there.
+Confirming a meaning for 5 requires evidence from the HP5 itself, such as
+the app's exact setting label and endpoint correlated with the raw value on
+the same hardware and firmware.
 
 To inspect a snapshot without fetching alarm history, pass the device record
 you already have to `EzvizCamera` and use `refresh=False`:
@@ -100,9 +143,13 @@ audio transport selector.
   **7.0.0.22862990**: `pages/Audio/audioSetting{,ViewModel}`, Talk Mode,
   ringtone/chime, siren and music panels, `pages/chime/chimeRfVolume`,
   `pages/reminders/deviceVoiceReminder`, `actions/{baseAction,chimeAction,IOTFeatureAction}`.
-  These establish picker values, resource keys and request shapes. The native
-  7.4.1 `DeviceApi` also confirms the query-based key/value route, the
-  legacy form-based sound selector, and the older two-field wired-chime form.
+  These establish picker values, resource keys and request shapes. The
+  alarm-mode follow-up scanned all 53 Android JavaScript bundles in the asset
+  split and checked direct references in the matching native bytecode.
+  `DeviceApi`, `DeviceRemoteDataSource.getDevicesStatus`, and
+  `DeviceDefenceWarningToneActivity` distinguish the status read from the
+  form-based native write. The older native 7.4.1 `DeviceApi` also confirms
+  the query-based key/value route and the older two-field wired-chime form.
 - The Android UI check did not include an HP5. Its mode-5 value comes from
   the issue reporter. The implementation and request encoding are verified
   against offline prepared-request fixtures, not live equipment writes.

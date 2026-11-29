@@ -84,6 +84,16 @@ def test_wired_chime_reads_and_writes_selected_channel(device_requests):
     }
 
 
+@pytest.mark.parametrize("sound_type", [4, 5, 6])
+def test_legacy_alarm_sound_does_not_write_plan_or_unknown_modes(device_requests, sound_type):
+    client, sent, _ = device_requests
+
+    with pytest.raises(PyEzvizError, match="Invalid sound_type"):
+        client.alarm_sound("CAM123", sound_type)
+
+    assert not sent
+
+
 def test_audition_action_uses_query(device_requests):
     client, sent, replies = device_requests
     replies.append(_OK)

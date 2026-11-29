@@ -490,7 +490,7 @@ class SupportExt(Enum):
 
 @unique
 class SoundMode(Enum):
-    """Alarm sound level description."""
+    """Global inventory alarm modes, not product-scoped sound or chime IDs."""
 
     SILENT = 2
     SOFT = 0

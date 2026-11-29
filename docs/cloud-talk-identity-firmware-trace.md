@@ -9,12 +9,13 @@ that could implement device certificate provisioning is an opaque
 delegates decryption to components **absent from the archive's member table**.
 This is a precise artifact blocker, not evidence that the camera lacks DTLS.
 
-Investigation started at SDK `b9ec096`. Only this new document is owned by
-this investigation. Inspection was offline, using host parsers/disassemblers,
-not execution/emulation of vendor binaries, flashing, device/account calls,
-or network access. No private-key contents, credentials or device secrets
-were printed or individually extracted. Vendor-only identity remains the
-requirement; no independent enrollment or first-seen pin is substituted.
+Initial investigation started at SDK `b9ec096` and used retained firmware
+only. The public-source continuation below fetched public repository text and
+vendor CDN packages; all binary inspection remained offline with host parsers.
+No vendor binary was executed/emulated, no firmware was flashed, and no device
+or account call was made. No private-key contents, credentials or device
+secrets were printed or individually extracted. Vendor-only identity remains
+the requirement; no independent enrollment or first-seen pin is substituted.
 
 ## 1. Container identity and verified extraction boundary
 
@@ -161,3 +162,79 @@ verifier. Any future implementation must reject absent or mismatched vendor
 identity evidence before export; live Talk remains disabled. This archive adds
 a verified extraction boundary and exact missing artifacts, but does not
 supply the vendor-issued identity solution.
+
+## 5. Public-source artifact search
+
+A continuation from SDK `96aa4dc` searched the retained firmware/scratch paths
+and public source indexes for the named loader components. No matching
+plaintext H9c application or loader was recovered in those searches. This is
+not a claim that no such artifact exists elsewhere.
+
+### Public H9c package is the same retained image
+
+The documented model/version download convention led to an accessible
+[public H9c vendor URL](https://usdownload.ezvizlife.com/device/CS-H9c-R100-8G55WKFL/2.0/CS-H9c-R100-8G55WKFL.dav).
+A fresh HTTPS read returned **19,848,368 bytes** with the exact SHA-256 already
+listed above. The server's `Last-Modified` header was
+`Wed, 12 Jun 2024 02:01:41 GMT`; that is delivery metadata, not proof of the
+newest firmware available to an account. This URL supplies no new loader or
+plaintext application. The decoded DAV header checksum and byte-for-byte
+header re-encoding were additionally verified.
+
+### A newer public HP5 image does not supply the missing plaintext
+
+Public [HP5 research acquisition notes](https://github.com/wyatt303/ezviz-hp5-research/blob/3300a7eb81edfb7f1e187ed5e7eda6a5970e20c7/docs/download-and-unpack.md)
+identify an unauthenticated vendor CDN package for the **HP5 indoor screen**,
+not H9c. Its application analysis is a useful lead, not evidence that the
+published OTA package contains readable application code. The public
+[CDN artifact](https://devupgrade-ali.ys7.com/5fe8f6cd71c601e67d71e2e29f0b28b1/digicap.dav)
+was downloaded without account authentication:
+
+- Reported build: `V1.0.1 build 260417`; **13,031,126 bytes**.
+- MD5 matches the published package identifier:
+  `5fe8f6cd71c601e67d71e2e29f0b28b1`.
+- Independently recorded SHA-256:
+  `9ac5ee0fb2b1d5e1c2c5dd671e0a23d93b07c351e45b66a3c6e165db29a3668e`.
+- A **504-byte, ten-member** DAV container starts at offset zero. Its payloads
+  end at `0x97a1b2`, where a second **328-byte, six-member** DAV begins. Both
+  header checksums, all 16 member checksums, contiguous bounds and header
+  round-trips pass. Only the final **256 bytes** remain unclassified. Treating
+  the entire first container's trailing region as a signature would miss the
+  second package.
+- Both containers have opaque `uImage`, `ramdisk.gz` and
+  `app.tar.xz_secure` members. The files named `ramdisk.gz` do not start with
+  gzip magic; the application members do not start with XZ magic. No readable
+  base filesystem or application was recovered. Names alone do not establish
+  compression, encryption or a recoverable cipher.
+- The second package's plaintext `wifi.tar.xz` decompresses to **2,600,960
+  bytes**. Its **16 tar members** contain Wi-Fi tools/drivers and firmware,
+  not `ezviz_toolbox`, `libeztools.so` or `ezapp`. Only member metadata was
+  inspected; no tar files were extracted or run.
+
+A different product's code would still need explicit compatibility evidence;
+it cannot establish H9c CA issuance semantics merely because the vendor is
+shared. The HP5 device's private flash dump and secrets were neither requested
+nor obtained.
+
+### Other public leads and stopping boundary
+
+- [CP4 firmware research](https://github.com/ptaru/cp4re/blob/9800234e1d57948b7806ad94bed2780bbdec4b30/docs/FIRMWARE.md)
+  names `libeztools.so`, but its inspected repository tree provides no firmware
+  image or loader binary. Its device-impersonating firmware-acquisition flow
+  can rotate device session keys; it was not used. The CP4 observations do not
+  establish H9c behavior.
+- The source-only [EZVIZ firmware parser](https://github.com/Ovi3/ezviz_firmware_parser/blob/22508a06bf54dc092083d237fd6f1b1b3f5c5baa/ezviz_firmware_parser.py)
+  implements header XOR/table unpacking, not decryption of `ezapp_secure`.
+  That container boundary is already recovered. No third-party unpacker
+  binary or downloaded acquisition script was executed.
+
+Reproduction is retained in private scratch
+`../.tmp/openclaw-spikes/ezviz-talk-cloud/identity-public/audit_public_artifacts.py`.
+It pins both package hashes, checks every header/member boundary and checksum,
+limits XZ decompression, and lists only Wi-Fi tar metadata. It uses no network
+or device I/O. `audit-public-artifacts.json` retains its structural report;
+`h9c-download-check.json` records the separate public-download comparison.
+These checks establish reproducibility, not vendor signature verification or
+camera identity. Further firmware investigation needs a matching plaintext
+application/base loader artifact; implementing authentication still requires
+the vendor identity evidence specified in section 4. Live Talk remains disabled.

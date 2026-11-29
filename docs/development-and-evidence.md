@@ -13,6 +13,17 @@ Their recorded runs apply to the stated inputs, versions and commits. A decoded
 sample, host submission or source-review patch is not live frontend/physical
 A/V acceptance. Check each guide's optional dependencies and explicit bounds.
 
+### Trace experimental cloud Talk
+
+- [Cloud Talk foundation and qualification gates](cloud-talk.md)
+- [Ordinary Talk key provenance and scoped metadata](cloud-talk-key-provenance.md)
+- [Ordinary Talk protection and activation](cloud-talk-protection.md)
+- [Ordinary Talk codec units and callback delivery](cloud-talk-media.md)
+- [Ordinary Talk lifecycle and receive ownership](cloud-talk-lifecycle.md)
+- [QoS/BAV protection and native crypto divergence](cloud-talk-qos-protection.md)
+
+These are offline protocol research, not supported camera audio APIs.
+
 ### Diagnose or hand off a live stream
 
 - [Automatic-stream termination and ownership](automatic-stream-outcomes.md)

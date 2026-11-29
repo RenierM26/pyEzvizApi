@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Bounded, offline SRTP wrapper/profile audit; no native crypto or I/O runs."""
+
+from argparse import ArgumentParser
+import base64
+import json
+from pathlib import Path
+from struct import pack, unpack
+import sys
+
+from elftools.elf.elffile import ELFFile
+from unicorn import UC_ARCH_ARM64, UC_HOOK_CODE, UC_MODE_ARM, Uc
+from unicorn.arm64_const import (
+    UC_ARM64_REG_LR,
+    UC_ARM64_REG_PC,
+    UC_ARM64_REG_SP,
+    UC_ARM64_REG_TPIDR_EL0,
+    UC_ARM64_REG_X0,
+    UC_ARM64_REG_X1,
+    UC_ARM64_REG_X2,
+    UC_ARM64_REG_X3,
+    UC_ARM64_REG_X4,
+)
+
+parser = ArgumentParser(description=__doc__)
+parser.add_argument(
+    "library", type=Path, help="Locally retained 7.6.9.1104 ARM64 libezstreamclient.so"
+)
+parser.add_argument("--output", type=Path, help="Optional synthetic JSON report; must not exist")
+args = parser.parse_args()
+if sys.flags.optimize:
+    parser.error("Run without -O: assertions are the native audit controls")
+LIB = args.library
+if args.output is not None and args.output.exists():
+    parser.error("Output already exists")
+BUILD = "300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4"
+RAM, EXIT = 0x1000000, 0x2000000
+THIS, POLICY, CTX, STRING, DATA, FLAG, LENGTH, TLS, STACK = [RAM + i * 0x1000 for i in range(9)]
+REGS = [UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X3, UC_ARM64_REG_X4]
+RANGES = [
+    (0x3EAE60, 0x23C),
+    (0x447170, 0x1C),
+    (0x44718C, 0x1C),
+    (0x62C460, 16),
+    (0x3EB26C, 0x198),
+    (0x3EB404, 0x198),
+]
+NOOPS = {0x189BF0, 0x181170, 0x17E310, 0x17A400}
+SHIMS = NOOPS | {0x182C30, 0x185230, 0x18EDA0, 0x17F410, 0x18AAB0, 0x182AA0}
+with LIB.open("rb") as f:
+    elf = ELFFile(f)
+    assert elf["e_machine"] == "EM_AARCH64" and elf.little_endian
+    assert (
+        next(
+            n["n_desc"]
+            for n in elf.get_section_by_name(".note.gnu.build-id").iter_notes()
+            if n["n_type"] == "NT_GNU_BUILD_ID"
+        )
+        == BUILD
+    )
+    CODE = {}
+    for addr, size in RANGES:
+        (off,) = elf.address_offsets(addr, size)
+        f.seek(off)
+        CODE[addr] = f.read(size)
+        assert len(CODE[addr]) == size
+
+
+def make_cpu():
+    """Map only approved code slices, shims and bounded synthetic memory."""
+    cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    pages = set()
+    for a, b in CODE.items():
+        pages.update(range(a & ~4095, (a + len(b) + 4095) & ~4095, 4096))
+    pages.update(a & ~4095 for a in SHIMS)
+    for p in sorted(pages):
+        cpu.mem_map(p, 4096)
+    for a, b in CODE.items():
+        cpu.mem_write(a, b)
+    cpu.mem_map(RAM, 0x10000)
+    cpu.mem_map(EXIT, 4096)
+    cpu.reg_write(UC_ARM64_REG_SP, STACK + 4096)
+    cpu.reg_write(UC_ARM64_REG_LR, EXIT)
+    cpu.reg_write(UC_ARM64_REG_TPIDR_EL0, TLS)
+    return cpu
+
+
+def prepare(cpu, kind, text, inbound, ready, previous):
+    """Populate synthetic object fields, never account or camera data."""
+    if kind == "init":
+        raw = text.encode("ascii")
+        cpu.mem_write(DATA, raw + b"\0")
+        cpu.mem_write(STRING, pack("<QQQ", len(raw) | 1, len(raw), DATA))
+        args = [THIS, POLICY, CTX, STRING, int(inbound)]
+        start = 0x3EAE60
+    else:
+        args = [THIS, DATA, LENGTH, FLAG, 0]
+        start = 0x3EB404 if inbound else 0x3EB26C
+        cpu.mem_write(THIS + 0x50, bytes([int(ready)]))
+        cpu.mem_write(THIS + (0x58 if inbound else 0x54), pack("<I", previous))
+        cpu.mem_write(DATA, b"synthetic RTP payload")
+        cpu.mem_write(LENGTH, pack("<I", 21))
+        cpu.mem_write(FLAG, b"\xff")
+    for r, v in zip(REGS, args, strict=True):
+        cpu.reg_write(r, v)
+
+    return start
+
+
+def run(kind, *, text="", inbound=False, ready=True, status=0, previous=0):
+    """Execute one finite synthetic branch, rejecting every unknown call."""
+    cpu = make_cpu()
+    observed = {}
+    key_pointers = []
+    calls = []
+    start = prepare(cpu, kind, text, inbound, ready, previous)
+
+    def hook(c, pc, size, _):
+        if pc == EXIT:
+            c.emu_stop()
+            return
+        if pc in SHIMS:
+            a = [c.reg_read(r) for r in REGS]
+            ret = 0
+            if pc in (0x182C30, 0x185230):
+                c.reg_write(UC_ARM64_REG_PC, 0x447170 if pc == 0x182C30 else 0x44718C)
+                return
+            if pc == 0x18EDA0:
+                # Python decode substitutes only base64 conversion, not selection/length checks.
+                decoded = base64.b64decode(bytes(c.mem_read(a[3], a[4])), validate=True)
+                c.mem_write(a[1], decoded)
+                c.mem_write(a[2], pack("<I", len(decoded)))
+                ret = len(decoded)
+                calls.append("base64")
+            elif pc == 0x17F410:
+                p = bytes(c.mem_read(a[1], 128))
+                keyptr = unpack("<Q", p[56:64])[0]
+                key_pointers.append(keyptr)
+                observed.update(
+                    rtp=list(unpack("<6I", p[8:32])),
+                    rtcp=list(unpack("<6I", p[32:56])),
+                    ssrc_type=unpack("<I", p[:4])[0],
+                    window=unpack("<Q", p[88:96])[0],
+                    allow_repeat=unpack("<I", p[96:100])[0],
+                    key_hex=bytes(c.mem_read(keyptr, 30)).hex(),
+                )
+                calls.append("create")
+                ret = status
+            elif pc in (0x18AAB0, 0x182AA0):
+                calls.append("unprotect" if inbound else "protect")
+                ret = status
+            c.reg_write(REGS[0], ret & 0xFFFFFFFF)
+            c.reg_write(UC_ARM64_REG_PC, c.reg_read(UC_ARM64_REG_LR))
+            return
+        if not any(a <= pc < a + size for a, size in RANGES if a != 0x62C460):
+            raise AssertionError(hex(pc))
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(start, EXIT, count=20000)
+    assert cpu.reg_read(UC_ARM64_REG_PC) == EXIT
+    result = cpu.reg_read(REGS[0]) & 0xFFFFFFFF
+    observed.update(result=result, calls=calls)
+    if kind == "init":
+        observed["key_pointer_cleared"] = bytes(cpu.mem_read(POLICY + 56, 8)) == b"\0" * 8
+        observed["created_key_buffer_cleared"] = all(
+            bytes(cpu.mem_read(pointer, 96)) == b"\0" * 96 for pointer in key_pointers
+        )
+    else:
+        observed.update(
+            notify=cpu.mem_read(FLAG, 1)[0],
+            count=unpack("<I", cpu.mem_read(THIS + (0x58 if inbound else 0x54), 4))[0],
+        )
+    return observed
+
+
+if __name__ == "__main__":
+    rows = []
+    for inbound in (False, True):
+        for size in (0, 1, 28, 29, 30, 31, 32, 60):
+            key = base64.b64encode(bytes(range(size))).decode()
+            out = run("init", text=key, inbound=inbound)
+            assert out["result"] == (0 if size == 30 else 1)
+            assert ("create" in out["calls"]) == (size == 30)
+            if size == 30:
+                assert out["rtp"] == [1, 30, 3, 20, 10, 3] and out["rtcp"] == [1, 30, 3, 20, 10, 0]
+                assert out["ssrc_type"] == (2 if inbound else 3)
+                assert out["window"] == 128 and out["allow_repeat"] == 1
+            assert out["key_pointer_cleared"] and out["created_key_buffer_cleared"]
+            rows.append(dict(kind="init", inbound=inbound, decoded_size=size, **out))
+        for status in (1, 7):
+            out = run(
+                "init",
+                text=base64.b64encode(bytes(range(30))).decode(),
+                inbound=inbound,
+                status=status,
+            )
+            assert out["result"] == status and out["calls"] == ["base64", "create"]
+            assert out["key_pointer_cleared"] and out["created_key_buffer_cleared"]
+            rows.append(dict(kind="create_failure", inbound=inbound, status=status, **out))
+        for ready in (False, True):
+            for status in (0, 7, 9):
+                for previous in (0, 1, 998, 999, 1000):
+                    out = run(
+                        "packet", inbound=inbound, ready=ready, status=status, previous=previous
+                    )
+                    failed = not ready or status != 0
+                    assert out["result"] == (0xFFFFFFFF if not ready else status)
+                    assert out["notify"] == int(
+                        failed and (previous == 0 or (previous + 1) % 1000 == 0)
+                    )
+                    assert out["count"] == previous + int(failed)
+                    assert bool(out["calls"]) == ready
+                    rows.append(
+                        dict(
+                            kind="packet",
+                            inbound=inbound,
+                            ready=ready,
+                            status=status,
+                            previous=previous,
+                            **out,
+                        )
+                    )
+    result = {
+        "build_id": BUILD,
+        "scope": "Native policy and wrapper branches; base64 and SRTP calls shimmed; not cryptographic parity or live proof",
+        "cases": rows,
+    }
+    if args.output is not None:
+        with args.output.open("x") as output:
+            output.write(json.dumps(result, indent=2) + "\n")
+    print(f"{len(rows)} isolated native policy/wrapper cases passed")

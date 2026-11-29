@@ -86,6 +86,62 @@ after that cleanup; a codec parsing error must not strand a started call.
 Live format selection, protected media in both directions and acknowledged
 teardown remain unverified.
 
+## Protection, media and lifecycle investigation
+
+The detailed, build-pinned traces are:
+
+- [Ordinary protection and two-session activation](cloud-talk-protection.md):
+  command and device sessions are separate. The private
+  `_tts_protection` model is **offline research**, not a secure transport.
+  Native-compatible CRC-text MAC validation does not establish full-payload
+  authentication or safe directional nonce separation.
+- [Media units and callback delivery](cloud-talk-media.md): ordinary enum
+  selection, app encoder presets, AAC ADTS and Opus record boundaries.
+  A recorder buffer or a 320-byte callback is not a codec-frame clock.
+- [Lifecycle and single-owner receive framing](cloud-talk-lifecycle.md):
+  STOP ignores status/body in the app; local return zero is not remote
+  acknowledgement. The private `_tts_demux` preserves bounded record
+  identity, rejects downgraded/ambiguous kinds, and does not decrypt
+  protected-looking envelopes or treat them as lifecycle success.
+- [QoS/BAV policy and real crypto divergence](cloud-talk-qos-protection.md):
+  the tested native SRTP helpers use a fixed packet index and omit replay
+  enforcement. Standard SRTP is not a drop-in replacement. Do not implement
+  a live compatibility cipher that copies these behaviors.
+
+The private [`_tts_provisioning` helper](cloud-talk-key-provenance.md) selects a camera-scoped key and
+device-scoped relay from one supplied inventory observation. Account epoch,
+channel, key/version, endpoint and explicit freshness checks are local
+consistency policy; they do not authenticate JSON or establish the remote
+device's identity. No helper is imported into the public client or existing
+control-only probe.
+
+### Qualification is not the same as reconstruction
+
+These traces close previously opaque branch/layout questions, not all
+conditions for shipping cloud Talk. Remaining qualification must establish:
+
+1. A selected, authenticated protection mode with adequate payload integrity,
+   nonce/sequence policy and peer/key binding. Matching the native ECDH MAC
+   or fixed-index QoS bytes alone is **not sufficient**.
+2. Eligible-camera codec validation and bounded scheduling. Real G.711,
+   Opus and AAC codec units now have synthetic cross-build/independent
+   decoding evidence; native multi-unit Opus batching loses unit boundaries
+   and must not be copied. These inputs do not qualify every device profile.
+3. Integration of exclusive receive ownership, separate command/device
+   contexts, cancellation, request correlation and local cleanup. The new
+   modules are individually bounded offline building blocks, not a complete
+   session implementation.
+4. An eligible, explicitly authorized camera run demonstrating both media
+   directions, protection of the relevant hops and independently observed
+   remote completion. A relay TLS certificate, local STOP write, synthetic
+   packet test or audible recording alone cannot substitute for these.
+
+The previously inspected camera inventory did not advertise ordinary TLS
+Talk mode 3. That retained observation is not a fresh fleet capability check.
+No new camera, microphone, recording or external-relay test was performed
+for the offline investigation. The draft remains deliberately unavailable
+as a public cloud-Talk API.
+
 ## Offline regression tests
 
 ```sh

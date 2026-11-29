@@ -1,0 +1,324 @@
+"""Private OFFLINE ordinary Talk crypto/state model, not a secure live transport.
+
+Native parity is not authenticity: the native CRC-text MAC can omit ciphertext
+entirely, and the native protocol has no directional key separation. Nothing
+imports this model into a probe or public client. Peer pins are caller inputs;
+this module cannot establish their authenticated provenance.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from dataclasses import dataclass, field
+import hashlib
+import hmac
+import re
+import secrets
+
+from Crypto.Cipher import AES, ChaCha20
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.cloud._tts import TtsStartReply
+from pyezvizapi.streaming.local.ecdh import (
+    _ezviz_local_sdk_ecdh_verification_input,
+    _verify_ezviz_local_sdk_ecdh_packet,
+    decrypt_ezviz_local_sdk_ecdh_data_packet,
+    derive_ezviz_local_sdk_ecdh_chacha20_key,
+    derive_ezviz_local_sdk_ecdh_shared_secret,
+    ezviz_local_sdk_ecdh_chacha20_nonce,
+    parse_ezviz_local_sdk_ecdh_data_packet,
+    parse_ezviz_local_sdk_ecdh_handshake_packet,
+)
+
+MAX_BODY = 65471
+_MAX_EMBEDDED_B64 = 340
+_MAX_SEQUENCE = 0xFFFFFFFF
+_REQUEST_PREFIX = b"$\x01\x00"
+_DATA_PREFIX = b"$\x02\x00"
+_REQUEST_NONCE = b"\x00\x00\x00\x01"
+_DATA_MARKERS = b"\x00\x00"
+_FIELD = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _invalid() -> PyEzvizError:
+    return PyEzvizError("Invalid offline ordinary Talk protection state or record")
+
+
+def _public_der(key: ec.EllipticCurvePrivateKey) -> bytes:
+    return key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+
+def _check_peer(peer: bytes) -> None:
+    try:
+        key = serialization.load_der_public_key(peer)
+    except (ValueError, TypeError) as err:
+        raise _invalid() from err
+    if not (
+        len(peer) == 91
+        and isinstance(key, ec.EllipticCurvePublicKey)
+        and isinstance(key.curve, ec.SECP256R1)
+        and key.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        == peer
+    ):
+        raise _invalid()
+
+
+def _version(version: int) -> None:
+    if type(version) is not int or not 1 <= version <= 255:
+        raise _invalid()
+
+
+def _mac(key: bytes, header: bytes, ciphertext: bytes) -> bytes:
+    """Native wire checksum MAC; deliberately NOT full-ciphertext authentication."""
+    return hmac.digest(
+        key, _ezviz_local_sdk_ecdh_verification_input(header, ciphertext), hashlib.sha256
+    )
+
+
+def _encode_request(
+    private_key: ec.EllipticCurvePrivateKey,
+    peer: bytes,
+    version: int,
+    session_key: bytes,
+    body: bytes,
+) -> bytes:
+    _check_peer(peer)
+    _version(version)
+    if len(session_key) != 32 or len(body) > MAX_BODY:
+        raise _invalid()
+    master = derive_ezviz_local_sdk_ecdh_shared_secret(private_key, peer)
+    header = (
+        b"$\x01\x00"
+        + len(body).to_bytes(2, "big")
+        + bytes((1, version))
+        + (1).to_bytes(4, "big")
+        + AES.new(master, AES.MODE_ECB).encrypt(session_key)
+        + _public_der(private_key)
+    )
+    ciphertext = ChaCha20.new(key=session_key, nonce=b"\x01" + b"\x00" * 11).encrypt(body)
+    return header + ciphertext + _mac(master, header, ciphertext)
+
+
+def _decode_request(
+    private_key: ec.EllipticCurvePrivateKey,
+    peer: bytes,
+    version: int,
+    wire: bytes,
+) -> tuple[bytes, bytes]:
+    _check_peer(peer)
+    _version(version)
+    if not 166 <= len(wire) <= MAX_BODY + 166 or wire[:3] != _REQUEST_PREFIX:
+        raise _invalid()
+    packet = parse_ezviz_local_sdk_ecdh_handshake_packet(wire)
+    if (
+        packet is None
+        or packet.header_length
+        or packet.outer_prefix
+        or packet.subtype != version
+        or packet.nonce_raw != _REQUEST_NONCE
+        or not hmac.compare_digest(packet.peer_public_key_der, peer)
+    ):
+        raise _invalid()
+    master = derive_ezviz_local_sdk_ecdh_shared_secret(private_key, peer)
+    _verify_ezviz_local_sdk_ecdh_packet(
+        master, packet.authenticated_header, packet.ciphertext, packet.trailer
+    )
+    key = derive_ezviz_local_sdk_ecdh_chacha20_key(master, packet.encrypted_key)
+    return key, ChaCha20.new(
+        key=key, nonce=ezviz_local_sdk_ecdh_chacha20_nonce(packet.nonce_raw)
+    ).decrypt(packet.ciphertext)
+
+
+def _encode_data(key: bytes, sequence: int, body: bytes) -> bytes:
+    if (
+        len(key) != 32
+        or type(sequence) is not int
+        or not 1 <= sequence <= _MAX_SEQUENCE
+        or not 1 <= len(body) <= MAX_BODY
+    ):
+        raise _invalid()
+    header = b"$\x02\x00" + len(body).to_bytes(2, "big") + b"\x00\x00" + sequence.to_bytes(4, "big")
+    ciphertext = ChaCha20.new(key=key, nonce=sequence.to_bytes(4, "little") + b"\x00" * 8).encrypt(
+        body
+    )
+    return header + ciphertext + _mac(key, header, ciphertext)
+
+
+def _decode_data(key: bytes, last_sequence: int, wire: bytes) -> tuple[int, bytes]:
+    if not 44 <= len(wire) <= MAX_BODY + 43 or wire[:3] != _DATA_PREFIX:
+        raise _invalid()
+    packet = parse_ezviz_local_sdk_ecdh_data_packet(wire)
+    if packet is None or packet.outer_prefix or packet.header_length or wire[5:7] != _DATA_MARKERS:
+        raise _invalid()
+    sequence = int.from_bytes(packet.nonce_raw, "big")
+    if sequence <= last_sequence:
+        raise _invalid()
+    return sequence, decrypt_ezviz_local_sdk_ecdh_data_packet(key, packet)
+
+
+@dataclass(repr=False)
+class _Context:
+    key: bytes = field(repr=False)
+    # Request consumes nonce 1; native createSession initializes sent to 1.
+    sent: int = 1
+    received: int = 0
+
+    def encode(self, body: bytes) -> bytes:
+        result = _encode_data(self.key, self.sent + 1, body)
+        self.sent += 1
+        return result
+
+    def decode(self, wire: bytes) -> bytes:
+        sequence, body = _decode_data(self.key, self.received, wire)
+        self.received = sequence
+        return body
+
+
+class OfflineTtsProtection:
+    """One-shot synthetic transition with two separate contexts and explicit pins.
+
+    media_active means the offline transition succeeded, NOT secure/live audio.
+    All parse/state failures poison the model. close drops references; immutable
+    Python bytes cannot promise key zeroization. This object is single-owner.
+    """
+
+    def __init__(
+        self,
+        private_key: ec.EllipticCurvePrivateKey,
+        command_peer: bytes,
+        device_peer: bytes,
+        command_version: int,
+        device_version: int,
+    ) -> None:
+        if not isinstance(private_key, ec.EllipticCurvePrivateKey) or not isinstance(
+            private_key.curve, ec.SECP256R1
+        ):
+            raise _invalid()
+        _check_peer(command_peer)
+        _check_peer(device_peer)
+        _version(command_version)
+        _version(device_version)
+        self._private_key: ec.EllipticCurvePrivateKey | None = private_key
+        self._command_peer, self._device_peer = command_peer, device_peer
+        self._command_version, self._device_version = command_version, device_version
+        self._command: _Context | None = None
+        self._device: _Context | None = None
+        self._state = "new"
+
+    @property
+    def media_active(self) -> bool:
+        """Report model activation only; native MAC is not a secure integrity layer."""
+        return self._state == "active" and self._device is not None
+
+    def close(self) -> None:
+        """Drop key references and permanently end this model."""
+        self._command = self._device = None
+        self._private_key = None
+        self._state = "closed"
+
+    def start_request(
+        self, body: bytes, *, session_key: bytes | None = None, selector: int = 4
+    ) -> bytes:
+        """Build an inner request; injected keys are for deterministic offline tests."""
+        try:
+            if (
+                self._state != "new"
+                or self._private_key is None
+                or type(selector) is not int
+                or selector not in (1, 4)
+            ):
+                raise _invalid()
+            key = secrets.token_bytes(32) if session_key is None else session_key
+            wire = _encode_request(
+                self._private_key, self._command_peer, self._command_version, key, body
+            )
+            self._command = _Context(key)
+            self._state = "waiting"
+            return wire
+        except Exception:
+            self.close()
+            raise
+
+    def accept_start(self, reply: TtsStartReply) -> bytes:
+        """Validate native MAC, canonical metadata and pinned device request atomically.
+
+        Returns plain metadata without ecdh. Does NOT label it cryptographically
+        authenticated: the native MAC construction demonstrably misses tampering.
+        """
+        try:
+            if (
+                self._state != "waiting"
+                or self._command is None
+                or self._private_key is None
+                or reply.kind != 6
+                # Extended request selector 4 still expects response selector 1.
+                or reply.selector != 1
+                or reply.status != 0
+            ):
+                raise _invalid()
+            plain = self._command.decode(reply.body)
+            fields = _metadata(plain)
+            encoded = fields.pop(b"ecdh", b"")
+            if not 1 <= len(encoded) <= _MAX_EMBEDDED_B64:
+                raise _invalid()
+            try:
+                embedded = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as err:
+                raise _invalid() from err
+            if base64.b64encode(embedded) != encoded:
+                raise _invalid()
+            key, _ = _decode_request(
+                self._private_key, self._device_peer, self._device_version, embedded
+            )
+            if hmac.compare_digest(key, self._command.key):
+                raise _invalid()
+            self._device = _Context(key, received=1)
+            self._state = "active"
+            return b"".join(k + b"=" + v + b";" for k, v in fields.items())
+        except Exception:
+            self.close()
+            raise
+
+    def encode_device_data(self, body: bytes) -> bytes:
+        """Encode one inner synthetic device record (outer framing is separate)."""
+        try:
+            if not self.media_active or self._device is None:
+                raise _invalid()
+            return self._device.encode(body)
+        except Exception:
+            self.close()
+            raise
+
+    def decode_device_data(self, wire: bytes) -> bytes:
+        """Decode one strictly ordered inner device record, without authenticity claims."""
+        try:
+            if not self.media_active or self._device is None:
+                raise _invalid()
+            return self._device.decode(wire)
+        except Exception:
+            self.close()
+            raise
+
+
+def _metadata(body: bytes) -> dict[bytes, bytes]:
+    if (
+        not body
+        or len(body) > MAX_BODY
+        or not body.endswith(b";")
+        or any(c < 32 or c > 126 for c in body)
+    ):
+        raise _invalid()
+    result: dict[bytes, bytes] = {}
+    for field_bytes in body[:-1].split(b";"):
+        key, separator, value = field_bytes.partition(b"=")
+        if not separator or not _FIELD.fullmatch(key) or key in result:
+            raise _invalid()
+        result[key] = value
+    return result

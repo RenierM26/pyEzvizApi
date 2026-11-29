@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Offline native SRTP divergence audit; synthetic keys only, never network I/O."""
+
+from argparse import ArgumentParser
+import hashlib
+import hmac
+import json
+from pathlib import Path
+import struct
+import sys
+
+from Crypto.Cipher import AES
+from elftools.elf.elffile import ELFFile
+import pylibsrtp
+from unicorn import UC_ARCH_ARM64, UC_HOOK_CODE, UC_MODE_ARM, Uc
+from unicorn.arm64_const import (
+    UC_ARM64_REG_LR,
+    UC_ARM64_REG_PC,
+    UC_ARM64_REG_SP,
+    UC_ARM64_REG_TPIDR_EL0,
+    UC_ARM64_REG_X0,
+    UC_ARM64_REG_X1,
+    UC_ARM64_REG_X2,
+    UC_ARM64_REG_X3,
+    UC_ARM64_REG_X4,
+    UC_ARM64_REG_X5,
+)
+
+BUILD = "300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4"
+RAM, EXIT, HEAP = 0x1000000, 0x2000000, 0x3000000
+REGS = [
+    UC_ARM64_REG_X0,
+    UC_ARM64_REG_X1,
+    UC_ARM64_REG_X2,
+    UC_ARM64_REG_X3,
+    UC_ARM64_REG_X4,
+    UC_ARM64_REG_X5,
+]
+
+
+class Native:
+    """Finite ELF relocation and ARM64 execution; reject all unknown platform calls.
+
+    Crypto and replay functions run unmodified. Only memory/string operations,
+    platform error reporting and synthetic self-test randomness are shimmed.
+    No syscall, socket, filesystem, thread or app entry point is implemented.
+    """
+
+    def __init__(self, library):
+        self.c = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        self.heap = HEAP
+        self.shims = {}
+        self.symbols = {}
+        self.shim_calls = set()
+        self.random = 1
+        c = self.c
+        with library.open("rb") as f:
+            e = ELFFile(f)
+            assert (
+                next(
+                    n["n_desc"]
+                    for n in e.get_section_by_name(".note.gnu.build-id").iter_notes()
+                    if n["n_type"] == "NT_GNU_BUILD_ID"
+                )
+                == BUILD
+            )
+            assert e["e_machine"] == "EM_AARCH64" and e.little_endian
+            segs = [s for s in e.iter_segments() if s["p_type"] == "PT_LOAD"]
+            lo = min(s["p_vaddr"] for s in segs) & ~4095
+            hi = max(s["p_vaddr"] + s["p_memsz"] for s in segs)
+            c.mem_map(lo, ((hi + 4095) & ~4095) - lo)
+            for s in segs:
+                c.mem_write(s["p_vaddr"], s.data())
+            self.ranges = [
+                (s["p_vaddr"], s["p_vaddr"] + s["p_filesz"]) for s in segs if s["p_flags"] & 1
+            ]
+            syms = e.get_section_by_name(".dynsym")
+            self.symbols = {s.name: s["st_value"] for s in syms.iter_symbols() if s["st_value"]}
+            stub = 0x4000000
+            c.mem_map(stub, 0x10000)
+            undef = {}
+            for secname in (".rela.dyn", ".rela.plt"):
+                sec = e.get_section_by_name(secname)
+                for r in sec.iter_relocations():
+                    ty = r["r_info_type"]
+                    addr = r["r_offset"]
+                    add = r["r_addend"]
+                    if ty == 1027:
+                        val = add
+                    elif ty in (257, 1025, 1026):
+                        s = syms.get_symbol(r["r_info_sym"])
+                        val = s["st_value"]
+                        if not val:
+                            if s.name not in undef:
+                                undef[s.name] = stub
+                                self.shims[stub] = s.name
+                                stub += 16
+                            val = undef[s.name]
+                        val += add
+                    else:
+                        raise AssertionError(("relocation", ty))
+                    c.mem_write(addr, struct.pack("<Q", val))
+        c.mem_map(RAM, 0x100000)
+        c.mem_map(EXIT, 4096)
+        c.mem_map(HEAP, 0x800000)
+        c.reg_write(UC_ARM64_REG_TPIDR_EL0, RAM + 0xF0000)
+        # Error reporting is platform I/O only, explicitly replaced.
+        for name in ("srtp_err_report", "srtp_err_reporting_init"):
+            if name in self.symbols:
+                self.shims[self.symbols[name]] = name
+        c.hook_add(UC_HOOK_CODE, self.hook)
+
+    def alloc(self, n):
+        assert 0 <= n <= 0x100000
+        out = self.heap
+        self.heap += (n + 31) & ~15
+        assert self.heap < HEAP + 0x800000
+        return out
+
+    def mem(self, p, n):
+        assert 0 <= n <= 0x100000
+        return bytes(self.c.mem_read(p, n))
+
+    def cstr(self, p):
+        return self.mem(p, 8192).split(b"\0")[0]
+
+    def hook(self, c, pc, size, _):
+        name = self.shims.get(pc)
+        if not name:
+            assert any(a <= pc < b for a, b in self.ranges), hex(pc)
+            return
+        self.shim_calls.add(name)
+        a, b, d, *_ = [c.reg_read(r) for r in REGS]
+        ret = 0
+        if name in ("malloc", "_Znwm"):
+            ret = self.alloc(a)
+        elif name == "calloc":
+            ret = self.alloc(a * b)
+        elif name == "free":
+            pass
+        elif name == "memset":
+            assert 0 <= d <= 0x100000
+            c.mem_write(a, bytes([b & 255]) * d)
+            ret = a
+        elif name in ("memcpy", "memmove", "__memcpy_chk"):
+            c.mem_write(a, self.mem(b, d))
+            ret = a
+        elif name == "memcmp":
+            aa, bb = self.mem(a, d), self.mem(b, d)
+            ret = (aa > bb) - (aa < bb)
+        elif name == "rand":
+            self.random = (self.random * 1103515245 + 12345) & 0x7FFFFFFF
+            ret = self.random
+        elif name == "strlen":
+            ret = len(self.cstr(a))
+        elif name == "strncmp":
+            aa, bb = self.cstr(a)[:d], self.cstr(b)[:d]
+            ret = (aa > bb) - (aa < bb)
+        elif name in ("srtp_err_report", "srtp_err_reporting_init"):
+            pass
+        else:
+            raise AssertionError(("unmodeled", name, hex(pc)))
+        c.reg_write(UC_ARM64_REG_X0, ret & 0xFFFFFFFFFFFFFFFF)
+        c.reg_write(UC_ARM64_REG_PC, c.reg_read(UC_ARM64_REG_LR))
+
+    def call(self, name, *args):
+        c = self.c
+        c.reg_write(UC_ARM64_REG_SP, RAM + 0xE0000)
+        c.reg_write(UC_ARM64_REG_LR, EXIT)
+        assert len(args) <= len(REGS)
+        for r, v in zip(REGS, args, strict=False):
+            c.reg_write(r, v)
+        c.emu_start(self.symbols[name], EXIT, count=10000000, timeout=10000000)
+        assert c.reg_read(UC_ARM64_REG_PC) == EXIT, (
+            "budget",
+            name,
+            hex(c.reg_read(UC_ARM64_REG_PC)),
+        )
+        return c.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF
+
+    def session(self, key, inbound):
+        """Install the wrapper-observed policy using a synthetic 30-byte key."""
+        assert len(key) == 30
+        p, kp, dst = RAM + 0x1000, RAM + 0x2000, RAM + 0x3000
+        c = self.c
+        c.mem_write(p, b"\0" * 128)
+        c.mem_write(kp, key)
+        c.mem_write(p, struct.pack("<II", 2 if inbound else 3, 0))
+        c.mem_write(p + 8, struct.pack("<6I", 1, 30, 3, 20, 10, 3))
+        c.mem_write(p + 32, struct.pack("<6I", 1, 30, 3, 20, 10, 0))
+        c.mem_write(p + 56, struct.pack("<Q", kp))
+        c.mem_write(p + 88, struct.pack("<Q", 128))
+        c.mem_write(p + 96, struct.pack("<I", 1))
+        assert self.call("srtp_create", dst, p) == 0
+        return struct.unpack("<Q", self.mem(dst, 8))[0]
+
+    def packet(self, ctx, packet, inbound):
+        assert len(packet) < 65000
+        buf, sz = RAM + 0x10000, RAM + 0x4000
+        self.c.mem_write(buf, packet + b"\0" * 64)
+        self.c.mem_write(sz, struct.pack("<I", len(packet)))
+        status = self.call("srtp_unprotect" if inbound else "srtp_protect", ctx, buf, sz)
+        length = struct.unpack("<I", self.mem(sz, 4))[0]
+        return status, self.mem(buf, length) if status == 0 else None
+
+
+def fixed_index_packet(key, plain, index=0):
+    """Analytical AES-CM/HMAC reference for these fixed 12-byte RTP headers only.
+
+    Not an SRTP implementation for use outside this audit. Index zero reproduces
+    the pinned native divergence; it is not a safe replacement library policy.
+    """
+    master, salt = key[:16], key[16:]
+
+    def derive(label, length):
+        x = bytearray(salt + b"\0\0")
+        x[7] ^= label
+        aes = AES.new(master, AES.MODE_ECB)
+        iv = int.from_bytes(x, "big")
+        return b"".join(
+            aes.encrypt((iv + i).to_bytes(16, "big")) for i in range((length + 15) // 16)
+        )[:length]
+
+    enc, auth, saltkey = derive(0, 16), derive(1, 20), derive(2, 14)
+    ssrc = int.from_bytes(plain[8:12], "big")
+    iv = (int.from_bytes(saltkey, "big") << 16) ^ (ssrc << 64) ^ (index << 16)
+    out = plain[:12] + AES.new(enc, AES.MODE_CTR, nonce=b"", initial_value=iv).encrypt(plain[12:])
+    return out + hmac.new(auth, out + (index >> 16).to_bytes(4, "big"), hashlib.sha1).digest()[:10]
+
+
+def reference(key, inbound):
+    """Standard maintained SRTP, including its real replay check."""
+    policy = pylibsrtp.Policy(key=key, ssrc_type=2 if inbound else 3)
+    policy.window_size = 128
+    policy.allow_repeat_tx = True
+    return pylibsrtp.Session(policy)
+
+
+def verify_tamper(n, key):
+    # New SSRC/new contexts avoid replay-check precedence obscuring authentication.
+    tamper_rows = []
+    for position in (1, 12, -1):
+        plain = struct.pack("!BBHII", 0x80, 96, 0, 160, 0x50607080) + bytes(range(160))
+        protected = reference(key, False).protect(plain)
+        altered = bytearray(protected)
+        altered[position] ^= 1
+        native_in = n.session(key, True)
+        status, clear = n.packet(native_in, bytes(altered), True)
+        assert status != 0 and clear is None
+        reference_in = reference(key, True)
+        try:
+            reference_in.unprotect(bytes(altered))
+        except pylibsrtp.Error:
+            pass
+        else:
+            raise AssertionError("reference accepted tamper")
+        assert n.packet(native_in, protected, True) == (0, plain)
+        assert reference_in.unprotect(protected) == plain
+        tamper_rows.append({"position": position, "native_status": status})
+    return tamper_rows
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("library", type=Path)
+    parser.add_argument("--output", type=Path, help="New synthetic JSON report; refuses overwrite")
+    args = parser.parse_args()
+    if sys.flags.optimize:
+        parser.error("Run without -O: assertions are audit controls")
+    if args.output is not None and args.output.exists():
+        parser.error("Output already exists")
+    n = Native(args.library)
+    assert n.call("srtp_init") == 0
+    key = bytes(range(30))
+    out = n.session(key, False)
+    inc = n.session(key, True)
+
+    po, pi = reference(key, False), reference(key, True)
+    rows = []
+    for i, size in enumerate((0, 1, 19, 160, 320, 1024)):
+        plain = struct.pack("!BBHII", 0x80, 96, i, 8000 * i, 0x10203040) + bytes(
+            j % 256 for j in range(size)
+        )
+        expected = po.protect(plain)
+        status, actual = n.packet(out, plain, False)
+        assert fixed_index_packet(key, plain, i) == expected, ("independent/reference", i)
+        assert status == 0 and actual == fixed_index_packet(key, plain), (
+            "native fixed index",
+            i,
+            status,
+        )
+        reference_restored = pi.unprotect(actual)
+        assert (reference_restored == plain) == (i == 0 or size == 0)
+        status, restored = n.packet(inc, actual, True)
+        assert status == 0 and restored == plain
+        replay_status, _ = n.packet(inc, actual, True)
+        assert replay_status == 0, ("native replay behavior changed", i, replay_status)
+        try:
+            pi.unprotect(actual)
+        except pylibsrtp.Error:
+            pass
+        else:
+            raise AssertionError("reference accepted replay")
+        rows.append(
+            {
+                "seq": i,
+                "plain_hex": plain.hex(),
+                "native_protected_hex": actual.hex(),
+                "standard_protected_hex": expected.hex(),
+            }
+        )
+    tamper_rows = verify_tamper(n, key)
+    print(
+        "6 real native fixed-index packets match independent crypto; standard comparison exposes sequence-dependent payload divergence; native accepts duplicates; 3 tamper controls reject and recover"
+    )
+
+    report = {
+        "build_id": BUILD,
+        "reference": pylibsrtp.__version__,
+        "synthetic_key_hex": key.hex(),
+        "scope": "Pinned native crypto with platform memory/string/random/log shims; no transport or peer authentication. Frozen synthetic outputs, not a live capture.",
+        "rows": rows,
+        "tamper": tamper_rows,
+        "native_duplicate": "accepted",
+        "reference_duplicate": "rejected",
+        "shim_calls": sorted(n.shim_calls),
+    }
+    if args.output is not None:
+        with args.output.open("x") as out:
+            out.write(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

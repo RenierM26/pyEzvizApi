@@ -326,7 +326,8 @@ def test_native_metadata_control_only_start_and_stop(account, monkeypatch):
         assert outcome is not None
         assert outcome.start_response_accepted and outcome.stop_write_completed
         assert outcome.local_closed
-        assert server["finished"].wait(1)
+        wait_completed = server["finished"].wait(1)
+        assert wait_completed
     assert len(server["commands"]) == 1
     assert not server["audio"]
 
@@ -344,7 +345,8 @@ def test_native_reply_without_device_negotiation_never_falls_back(account, monke
         assert outcome is not None and outcome.local_closed
         assert not outcome.start_response_accepted
         assert not outcome.stop_attempted
-        assert server["finished"].wait(1)
+        wait_completed = server["finished"].wait(1)
+        assert wait_completed
     assert not server["audio"] and not server["commands"]
 
 
@@ -403,7 +405,8 @@ def test_end_to_end_real_tcp_two_contexts_pacing_and_cleanup(account, monkeypatc
         with session:
             assert session.audio_format is not None
             assert session.audio_format.codec in {"pcm_mulaw", "pcm_alaw"}
-            assert session.receive_audio() == b"R" * 160
+            received_audio = session.receive_audio()
+            assert received_audio == b"R" * 160
             session.send_audio(b"A" * 160)
             session.send_audio(b"B" * 160)
         finished = server["finished"].wait(2)
@@ -415,7 +418,8 @@ def test_end_to_end_real_tcp_two_contexts_pacing_and_cleanup(account, monkeypatc
     assert outcome.finalized and outcome.local_closed
     assert outcome.start_response_accepted and outcome.stop_write_completed
     assert outcome.terminal_record is None  # Never claim STOP ACK.
-    assert session.close() is outcome
+    closed_outcome = session.close()
+    assert closed_outcome is outcome
     assert len(http["calls"]) == 2
     with pytest.raises(PyEzvizError):
         session.__enter__()
@@ -470,7 +474,8 @@ def test_start_header_survives_refusal_without_body_read_or_retry(account, monke
         assert not outcome.stop_attempted
         assert session.start_response_header is observed
         assert session._io is None and session._engine is None and session._receipt is None
-        assert server["finished"].wait(1)
+        wait_completed = server["finished"].wait(1)
+        assert wait_completed
     assert len(server["dialed"]) == 1 and len(http["calls"]) == 2
     assert not server["audio"] and not server["commands"]
 
@@ -495,7 +500,8 @@ def test_success_header_not_replaced_by_media_or_failure(account, monkeypatch):
         assert observed is not None
         assert (observed.kind, observed.selector, observed.status) == (6, 1, 0)
         assert observed.body_length > 0
-        assert session.receive_audio() == b"R" * 160
+        received_audio = session.receive_audio()
+        assert received_audio == b"R" * 160
         with pytest.raises(PyEzvizError):
             session.receive_audio()
         assert session.start_response_header is observed
@@ -509,7 +515,8 @@ def test_invalid_media_closes_without_delivery_or_retry(account, monkeypatch, be
     session = _prepare(client)
     with peer(monkeypatch, behavior=behavior) as server, session:
         if behavior == "replay":
-            assert session.receive_audio() == b"R" * 160
+            received_audio = session.receive_audio()
+            assert received_audio == b"R" * 160
         with pytest.raises(PyEzvizError):
             session.receive_audio()
     assert not server["audio"]
@@ -521,7 +528,8 @@ def test_unbound_device_key_is_not_a_pin_or_identity_claim(account, monkeypatch)
     with peer(monkeypatch), _prepare(client) as session:
         # DEVICE != COMMAND; peer-provided key accepted only on legacy path.
         assert session.route.protection == "legacy_weak_integrity_unbound_device_key"
-        assert session.receive_audio() == b"R" * 160
+        received_audio = session.receive_audio()
+        assert received_audio == b"R" * 160
 
 
 def test_invalid_outbound_unit_never_sent(account, monkeypatch):
@@ -559,7 +567,8 @@ def test_cancel_blocked_receive_has_no_leaked_owner(account, monkeypatch):
 
         worker = Thread(target=receive)
         worker.start()
-        assert ready.wait(1) and server["accepted"].wait(1)
+        wait_completed = ready.wait(1) and server["accepted"].wait(1)
+        assert wait_completed
         session.cancel()
         worker.join(2)
         assert not worker.is_alive()
@@ -651,7 +660,8 @@ def test_opus_receive_is_opaque_and_send_is_explicitly_unavailable(account, monk
         peer(monkeypatch, codec=codec, inbound=b"opaque-opus") as server,
         _prepare(client) as session,
     ):
-        assert session.receive_audio() == b"opaque-opus"
+        received_audio = session.receive_audio()
+        assert received_audio == b"opaque-opus"
         with pytest.raises(PyEzvizError, match="packet-duration"):
             session.send_audio(b"not-verified-opus")
     assert not server["audio"]
@@ -681,7 +691,8 @@ def test_real_aac_preservation_and_final_unit_wait(account, monkeypatch):
         peer(monkeypatch, codec=7, inbound=units[-1].payload) as server,
         _prepare(client) as session,
     ):
-        assert session.receive_audio() == units[-1].payload
+        received_audio = session.receive_audio()
+        assert received_audio == units[-1].payload
         for unit in units:
             session.send_audio(unit.payload)
         sent = time.monotonic()
@@ -701,7 +712,8 @@ def test_real_aac_preservation_and_final_unit_wait(account, monkeypatch):
 def test_nonempty_legacy_terminal_control_is_not_ack(account, monkeypatch, behavior):
     client, _ = account
     with peer(monkeypatch, behavior=behavior) as server, _prepare(client) as session:
-        assert session.receive_audio() is None
+        received_audio = session.receive_audio()
+        assert received_audio is None
     outcome = session.close_outcome
     assert outcome.local_closed and not outcome.stop_attempted
     assert outcome.terminal_record.mode == "legacy_compatibility"
@@ -799,7 +811,8 @@ def test_close_cancels_other_owner_then_collects_outcome(account, monkeypatch):
 
         worker = Thread(target=receive)
         worker.start()
-        assert entered.wait(1)
+        wait_completed = entered.wait(1)
+        assert wait_completed
         with pytest.raises(PyEzvizError, match="owner is busy"):
             session.send_audio(b"A" * 160)
         outcome = session.close()
@@ -844,7 +857,8 @@ def test_interrupted_final_pacing_closes_and_preserves_failure(
             assert outcome.primary_failure == "failed" and outcome.stop_write_completed
             assert session._io is session._engine is session._receipt is None
             assert tcp.fileno() == -1 and protection._private_key is None
-            assert session.close() is outcome
+            closed_outcome = session.close()
+            assert closed_outcome is outcome
             finished = server["finished"].wait(1)
             assert finished
         finally:

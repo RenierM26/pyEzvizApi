@@ -1,0 +1,172 @@
+# Explicit Talk routes (experimental)
+
+`pyezvizapi.streaming.talk.open_talk()` prepares exactly one requested route.
+Construction performs no network I/O; entering the context starts the call.
+There is no automatic route detection, fallback, reconnect, microphone access,
+audio playback on the host, or PCM conversion. These changes are unreleased.
+
+| Route | Implementation | Protection | Qualification |
+| --- | --- | --- | --- |
+| `local-direct` | Existing HCNetSDK command-port AAC session | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c AAC profile; not every model/channel |
+| `relay` | Experimental ordinary TTS legacy session, explicit opt-in required | Weak native ECDH envelopes, **not secure media authentication** | Offline tests only; no hardware-qualified relay profile |
+| `p2p-dtls` | **Incomplete**, refused before network access | Vendor-issued selected-device identity binding unresolved | Not enabled |
+
+`talk_route_status(route)` returns separate `implementation`, `protection`,
+and `hardware_qualification` fields. It does not inspect a device, report
+entitlement, or guarantee compatibility. Local-direct/relay **preview** traces
+motivated these route choices; preview success does not qualify Talk on those
+cameras. Switching to an owner account may change entitlement, but is not a
+substitute for the missing P2P identity contract.
+
+## Route selection
+
+- **Local-direct:** pass an existing `HcNetSdkPurePythonClient`. Its LAN endpoint
+  selects the device, so do not supply `serial`. `channel` maps to its one-based
+  `voice_channel`, not necessarily a video lens. This delegates the existing
+  [LAN Talk API](streaming.md#lan-two-way-talk), preserving its profile checks,
+  caller-owned pacing and receive-timeout semantics. Use camera LAN credentials,
+  not the cloud account password. No new Husky Talk qualification is claimed.
+- **Relay:** pass a signed-in `EzvizClient`, exact `serial`, one-based `channel`
+  and **`allow_legacy_relay=True`**. Alternatively construct
+  `LegacyRelayTalkSession` with those same arguments. Missing consent fails
+  before metadata requests or socket creation. There is no automatic login.
+- **P2P/DTLS:** raises `TalkRouteIncompleteError` before using the client or
+  network. It never falls back to either implemented route. The
+  [vendor-issued identity requirement](cloud-talk-peer-identity.md) is unchanged;
+  no manual enrollment, TOFU, certificate verifier or DTLS live adapter is added.
+
+## Legacy relay security boundary
+
+This is a deliberately separate compatibility policy, **not a secure mode**:
+
+1. A fresh, serial-scoped, verified HTTPS request selects the channel's VTM
+   public key/version and the same observation's device TTS host/ordinary port.
+   Missing, contradictory or stale metadata is refused. DNS results must be
+   public unicast addresses on the validated vendor relay hostname.
+2. One separate streaming token comes from the current account's regional
+   HTTPS origin. Requests use certificate verification, no environment proxy or
+   netrc credentials, no redirects and bounded response sizes. Account tokens
+   are never sent as relay credentials. Account-epoch checks precede START and
+   each media operation, including after send pacing. They are point-in-time
+   checks, not an atomic lease preventing concurrent account changes or remote
+   revocation. A caller-known logout/revocation must cancel and close the call.
+3. The relay socket is ordinary TCP, **not TLS**. START is command-ECDH wrapped;
+   the command response must contain an independently keyed device request.
+   Its embedded public key is accepted **without a vendor-authenticated mapping
+   to the selected camera**. It is never persisted as a trusted pin. Metadata
+   consistency is not proof of relay possession or selected-camera identity.
+4. Media uses the separate device context; STOP uses the original command
+   context. Clear START/media/control records, unsupported transitions,
+   replay/out-of-order records, missing device negotiation and identical
+   command/device session keys are refused. There is no clear-record fallback.
+5. Native compatibility still inherits the demonstrated CRC-text MAC defect
+   and lack of directional key separation. The MAC can omit ciphertext, so
+   passing it **does not reject all tampering**. Neither the public header nor
+   the decrypted body is authenticated camera evidence. See the
+   [primitive evidence](cloud-talk-protection.md). No confidentiality or
+   end-to-end integrity guarantee is made for this compatibility route.
+
+Explicit consent only authorizes this implementation policy. It does not
+qualify a device, authorize recording the surroundings, or prove audibility.
+
+## Relay media and lifecycle contract
+
+- `timeout` and `duration_seconds` must be finite, positive and at most 60 seconds.
+  Startup has one timeout budget spanning metadata, connection, token and START.
+  The duration clock starts after accepted startup. Each later operation is
+  bounded by both its timeout and the remaining duration. Expiry is enforced on
+  subsequent I/O/close; no background timer closes an abandoned session. Always
+  use a context manager.
+- `audio_format` is `None` until an explicit, recognized START codec is parsed.
+  It exposes the app's codec, sample rate, bitrate and samples per unit; it is
+  not a measurement of the peer's codec fidelity. Unknown/missing formats fail,
+  with cleanup, rather than defaulting to G.711.
+- `send_audio(bytes)` accepts exactly one pre-encoded G.711 mu-law/A-law unit
+  (160 bytes, 8 kHz mono, 20 ms) or one MPEG-4 AAC-LC ADTS frame (16 kHz mono,
+  1,024 samples, 64 ms). AAC syntax/boundaries are checked, not bitrate or CRC.
+  Prepare audio before entering the call; arbitrary PCM/WAV is not accepted.
+- Sends are spaced by at least the preceding unit's duration; lateness stretches
+  the schedule rather than causing catch-up bursts, dropped units or replay.
+  Normal close waits through the final nominal unit duration within the remaining
+  budget. That wait is not proof of remote playback, delivery or drain.
+- Opus presets 19/20/21 may be received as opaque original records. **Opus sending
+  is unavailable** until packet-duration validation is implemented. Recognition
+  of a preset is not an Opus encoder or decoder.
+- `receive_audio(timeout=...)` returns one encoded body, with nonzero media
+  status refused. It does not decode, play, save or verify codec syntax.
+  `None` means terminal/closed, **not idle**. A timeout or partial EOF is terminal
+  and closes the call; do not use tiny-timeout polling as with the LAN API.
+- One caller owns each operation; calls are synchronous and caller-interleaved.
+  A blocked receive prevents a simultaneous send. This is **not an independently
+  progressing real-time duplex pump**. No worker, callback queue or unbounded
+  receive backlog is created. At most one decoded record is buffered, with
+  independent limits of 10,000 received raw records and 16 MiB including START,
+  headers and envelope overhead; post-start raw bodies are capped at 11,264 bytes.
+- `cancel()` is thread-safe and sticky. Socket waits observe it at bounded polling
+  points. Account HTTP/system DNS cannot be forcibly interrupted; elapsed budgets
+  are checked afterwards. `close()` can cancel another owner and wait a bounded
+  time; `owner_busy` is nonfinal, not evidence that the owner has stopped.
+- Cleanup attempts one command STOP only after accepted startup with intact
+  outbound framing and an available transport, then releases local resources.
+  Uncertain partial writes close without appending a STOP. Receive failures can
+  already have closed the adapter, in which case best-effort STOP cannot succeed.
+  `close_outcome` preserves the primary failure and separate local-close/START/
+  STOP-write observations. No STOP result is labelled acknowledgement or remote
+  camera release. Repeated close is idempotent; a closed session cannot be reused.
+
+### Bounded encoded-clip example
+
+This function sends caller-prepared G.711 units and does not read or record
+incoming audio. Calling it activates the selected camera's Talk path; use only
+with an authorized, attended camera. Pass the expected codec explicitly so an
+unexpected AAC/Opus negotiation cannot misinterpret the supplied bytes.
+
+```python
+from collections.abc import Iterable
+
+from pyezvizapi import EzvizClient
+from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.talk import LegacyRelayTalkSession
+
+
+def send_legacy_g711_clip(
+    client: EzvizClient, serial: str, frames: Iterable[bytes], *, codec: str
+):
+    if codec not in {"pcm_mulaw", "pcm_alaw"}:
+        raise ValueError("Prepare mu-law or A-law units explicitly")
+    call = LegacyRelayTalkSession(
+        client, serial, channel=1, allow_legacy_relay=True,
+        timeout=5.0, duration_seconds=10.0,
+    )
+    with call:
+        if call.audio_format is None or call.audio_format.codec != codec:
+            raise PyEzvizError("Prepared audio does not match the negotiated codec")
+        for frame in frames:
+            call.send_audio(frame)  # One 160-byte unit; built-in minimum spacing.
+    return call.close_outcome  # Local observations, never remote acknowledgement.
+```
+
+## Evidence and qualification
+
+The adapter composes existing source-backed primitives, not a newly inferred
+protocol from preview route names. In retained Android 7.6.9.1104 ARM64
+`libezstreamclient.so` (Build ID
+`300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4`), `MakeStartMsgEx`
+`0x229aa8` appends `&devecdh=1&tls=0` to its JSON URL copy
+(`0x229cf4–0x229d2c`); `MakeStopMsg` `0x22a6f8` wraps the original
+active URL. The app's `TALK_FULL_DUPLEX` value is 1. The adapter does not
+substitute the unrelated preview transport parameters or QoS/V2 codec enums.
+
+Offline tests use real loopback TCP, synthetic independent command/device keys,
+fragmented envelopes and mocked account HTTPS. They cover explicit consent,
+route refusal, native START/STOP shapes, codec limits, different media in each
+direction, real AAC encoding/decoding, pacing, cancellation, duration, account
+changes, record/byte budgets, malformed records and cleanup. These are not camera
+captures. No microphone, device speaker, live account, private key dump or relay
+hardware qualification is exercised by these tests.
+
+Keep the PR draft and do not release general cloud Talk support. The
+[release matrix](cloud-talk-release.md) still requires separately authorized
+hardware negotiation, both media directions, audibility and independent
+remote-release observations. Secure relay/P2P qualification remains distinct
+from this explicitly weak compatibility implementation.

@@ -271,6 +271,31 @@ class TtsMetadataSource:
             self._revoke(generation)
             raise _invalid() from None
 
+    def streaming_token(self, receipt: TtsKeySnapshot) -> str:
+        """Get one token from the same account epoch, never from a relay URL.
+
+        This does not establish relay/device identity. Callers must choose and
+        enforce their explicit transport policy before sending the token.
+        """
+        from pyezvizapi.streaming.cloud._tts_smoke import (  # noqa: PLC0415 - lazy token helper
+            _login_destination,
+            _single_tts_token,
+        )
+
+        try:
+            with (
+                request_deadline(time.monotonic() + _HTTP_TIMEOUT),
+                request_budget_lock(self._client._token_lock),  # noqa: SLF001
+            ):
+                self.require_current(receipt)
+                login = self._login()
+                token = _single_tts_token(login, _login_destination(login), _HTTP_TIMEOUT)
+                self.require_current(receipt)
+                return token
+        except Exception:
+            self.invalidate()
+            raise _invalid() from None
+
     def invalidate(self) -> None:
         """Discard receipts on an application-known logout or revocation.
 

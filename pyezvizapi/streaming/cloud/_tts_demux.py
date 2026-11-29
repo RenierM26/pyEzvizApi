@@ -1,9 +1,10 @@
-"""Bounded offline post-start ordinary Talk demux; no transport or crypto.
+"""Bounded post-start ordinary Talk demux; no transport or crypto.
 
-Create one owner only after the synchronous start reader has relinquished the
-stream. TLS mode requires caller-established verified TLS. ECDH mode only
-returns opaque envelopes for separately authenticated command/device sessions;
-it never decrypts, authenticates, delivers media or establishes STOP completion.
+Create one owner after the synchronous start reader relinquishes the stream.
+TLS mode requires caller-established verified TLS. ECDH-envelope mode returns
+opaque envelopes for separate command/device processing. Legacy mode accepts
+only an upstream legacy adapter\'s decoded records, without authentication
+claims. This parser never decrypts or establishes remote STOP completion.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from pyezvizapi.exceptions import PyEzvizError
 
 _HEADER = struct.Struct("!IIII")
 _MAX_BODY = 0x2C00
-TtsReceiveMode = Literal["tls_plain", "device_ecdh_envelopes"]
+TtsReceiveMode = Literal["tls_plain", "device_ecdh_envelopes", "legacy_compatibility"]
 TtsRecordEvent = Literal[
     "audio",
     "notification",
@@ -59,10 +60,12 @@ def _classify(mode: TtsReceiveMode, kind: int, selector: int, size: int) -> TtsR
         if not size:
             raise PyEzvizError("Empty ordinary Talk audio record")
         return "audio"
-    return _classify_plain_control(kind, selector, size)
+    return _classify_plain_control(kind, selector, size, legacy=mode == "legacy_compatibility")
 
 
-def _classify_plain_control(kind: int, selector: int, size: int) -> TtsRecordEvent:
+def _classify_plain_control(
+    kind: int, selector: int, size: int, *, legacy: bool = False
+) -> TtsRecordEvent:
     if kind not in {2, 4}:
         raise PyEzvizError("Unexpected or wrapped ordinary Talk TLS record")
     if kind == 4 or selector == 3:
@@ -73,13 +76,13 @@ def _classify_plain_control(kind: int, selector: int, size: int) -> TtsRecordEve
         event = "microphone_response"
     else:
         raise PyEzvizError("Unexpected post-start ordinary Talk control selector")
-    if event != "microphone_response" and size:
+    if event != "microphone_response" and size and not legacy:
         raise PyEzvizError("Nonempty terminal ordinary Talk control record")
     return event
 
 
 class TtsRecordDemux:
-    """Single-reader, finite post-start record owner for offline input.
+    """Single-reader, finite post-start record owner for injected input.
 
     The caller chooses a fixed protection profile and explicit record/wire-byte
     budgets, bounds each recv call in time, and never reads the same stream
@@ -90,7 +93,8 @@ class TtsRecordDemux:
     device_ecdh_envelopes requires BOTH device-media and command-envelope
     processing downstream. It rejects clear records, including plain controls,
     and returns ciphertext only. Neither a protected-looking header nor status
-    zero is authenticated success. Mixed TLS/ECDH modes are deliberately absent.
+    zero is authenticated success. legacy_compatibility preserves a distinct
+    label on decoded records; it must not be mistaken for verified TLS.
     """
 
     def __init__(
@@ -101,7 +105,7 @@ class TtsRecordDemux:
         max_records: int,
         max_wire_bytes: int,
     ) -> None:
-        if mode not in {"tls_plain", "device_ecdh_envelopes"}:
+        if mode not in {"tls_plain", "device_ecdh_envelopes", "legacy_compatibility"}:
             raise ValueError("Explicit ordinary Talk receive protection profile required")
         if type(max_records) is not int or max_records < 1:
             raise ValueError("Positive ordinary Talk record budget required")

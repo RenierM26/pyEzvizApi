@@ -1,8 +1,9 @@
-"""Private offline ordinary Talk session pump with caller-owned, injected I/O.
+"""Private ordinary Talk lifecycle engine with caller-owned, injected I/O.
 
-No sockets, workers, credential acquisition, public API or live enabling. This
-plain-profile exercise requires independently verified TLS outside fixtures.
-It deliberately excludes wrapped controls and microphone requests.
+No sockets, workers or credential acquisition live here. The default profile
+requires independently verified TLS outside fixtures. The explicitly selected
+legacy adapter translates native envelopes without claiming authentication.
+Microphone requests and automatic transport fallback are not implemented.
 """
 
 from __future__ import annotations
@@ -97,7 +98,7 @@ def _deadline(timeout: float) -> float:
 
 
 class TtsSession:
-    """Single-use synchronous start/active/stop engine for offline adapters.
+    """Single-use synchronous start/active/stop engine for exclusive adapters.
 
     start and read_next are exclusive operations; overlapping/reentrant calls
     fail without doing I/O. One lock spans the startup parser and post-start
@@ -121,16 +122,21 @@ class TtsSession:
         max_records: int,
         max_wire_bytes: int,
         cleanup_timeout: float = 1.0,
+        legacy_compatibility: bool = False,
+        cancelled: Event | None = None,
     ) -> None:
         _deadline(cleanup_timeout)
+        # Native MakeStartMsgEx appends offers to its JSON URL copy; STOP
+        # retains the original active URL (MakeStopMsg). Do not modify both.
+        start_url = f"{url}&devecdh=1&tls=0" if legacy_compatibility else url
         self._start = build_tts_extended_start(
-            url, timestamp=parameters.timestamp, uuid=parameters.uuid
+            start_url, timestamp=parameters.timestamp, uuid=parameters.uuid
         )
         self._stop = build_tts_stop(url)
         self._io = io
         self._cleanup_timeout = cleanup_timeout
         self._owner = Lock()
-        self._cancelled = Event()
+        self._cancelled = cancelled if cancelled is not None else Event()
         self._closing = Event()
         self._state: TtsSessionState = "new"
         self._deadline = 0.0
@@ -141,7 +147,7 @@ class TtsSession:
         self._outcome: TtsCloseOutcome | None = None
         self._demux = TtsRecordDemux(
             self._receive,
-            mode="tls_plain",
+            mode="legacy_compatibility" if legacy_compatibility else "tls_plain",
             max_records=max_records,
             max_wire_bytes=max_wire_bytes,
         )

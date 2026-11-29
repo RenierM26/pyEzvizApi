@@ -1,12 +1,20 @@
-# Cloud two-way Talk: experimental SDK foundation
+# Cloud two-way Talk: experimental routes and protocol foundation
 
-This draft adds private building blocks, not a supported Cloud Talk API.
-It does not change the existing LAN Talk path, CLI, or Home Assistant
-behavior. There is no automatic route selection or fallback.
+This draft now includes an [explicit route API](talk-routes.md): existing
+local-direct AAC, experimental **opt-in legacy relay**, and an explicitly
+**incomplete P2P/DTLS route**. Relay is not hardware-qualified or a supported
+secure Cloud Talk API. Existing LAN behavior, CLI and Home Assistant behavior
+are unchanged. There is no automatic route selection or fallback.
 
 ## What is implemented
 
-- Ordinary cloud Talk: parse the selected device's advertised relay metadata
+- Explicit ordinary legacy relay: fresh account-scoped metadata/token acquisition,
+  separate command/device envelopes, encoded G.711/AAC sends, encoded receives,
+  finite budgets and local cleanup. `allow_legacy_relay=True` is mandatory.
+  Native weak MAC/directional separation and unbound device-key limitations are
+  exposed, not repaired or represented as secure camera authentication. See
+  [the exact route contract and limitations](talk-routes.md).
+- Ordinary TLS control probe: parse the selected device's advertised relay metadata
   and encode bounded control and audio records. The private control-only
   probe requires the device to advertise ordinary TLS Talk mode and a TLS
   port. It verifies the relay certificate and hostname before requesting a
@@ -30,10 +38,11 @@ mode. No SDK Talk call was opened on that camera. A valid relay certificate
 does not show that the camera supports Talk on that relay, or that the
 working stock-app route protects audio in both directions.
 
-Before exposing a cloud Talk API, verify authenticated startup, protected
-media in both directions, the negotiated codec, and clean teardown on an
-eligible camera. Do not treat a listening TLS port as capability or fall
-back to unprotected transport.
+Before promoting supported secure cloud Talk, verify authenticated startup,
+protected media in both directions, the negotiated codec, and clean teardown
+on an eligible camera. The opt-in legacy API has different, explicitly weak
+protection; it does not satisfy that gate. Do not treat a listening TLS port
+as capability or fall back from a requested secure transport.
 
 ## Ordinary Talk codec metadata
 
@@ -92,7 +101,8 @@ The detailed, build-pinned traces are:
 
 - [Ordinary protection and two-session activation](cloud-talk-protection.md):
   command and device sessions are separate. The private
-  `_tts_protection` model is **offline research**, not a secure transport.
+  `_tts_protection` primitives also serve the opt-in legacy adapter, but
+  **are not a secure transport**.
   Native-compatible CRC-text MAC validation does not establish full-payload
   authentication or safe directional nonce separation.
 - [Media units and callback delivery](cloud-talk-media.md): ordinary enum
@@ -105,7 +115,8 @@ The detailed, build-pinned traces are:
   protected-looking envelopes or treat them as lifecycle success.
 - [Injected-I/O session engine](cloud-talk-session.md): startup/receive
   ownership, encoded writes, cooperative cancellation and local cleanup now
-  compose offline. This is not a live transport or concurrent-duplex API.
+  compose under injected I/O. The legacy route now supplies its own adapter;
+  the engine itself is not a transport or concurrent-duplex API.
 - [Verified TLS I/O adapter](cloud-talk-tls-io.md): adopts a caller-owned
   connected socket and performs chain/hostname verification with bounded
   nonblocking I/O. Local TLS tests do not qualify the relay's inner-command
@@ -156,8 +167,8 @@ The private [`_tts_provisioning` helper](cloud-talk-key-provenance.md) selects a
 device-scoped relay from one supplied inventory observation. Account epoch,
 channel, key/version, endpoint and explicit freshness checks are local
 consistency policy; they do not authenticate JSON or establish the remote
-device's identity. No helper is imported into the public client or existing
-control-only probe.
+device's identity. The explicit legacy route now consumes the trusted-account
+adapter; the general public client and existing control-only probe are unchanged.
 
 ### Qualification is not the same as reconstruction
 
@@ -174,8 +185,9 @@ conditions for shipping cloud Talk. Remaining qualification must establish:
 3. Integration of exclusive receive ownership, separate command/device
    contexts, cancellation, request correlation and local cleanup. The new
    finite paced helper now composes START, G.711 duplex and STOP offline;
-   streaming production/consumption, device/profile binding and a supported
-   public session interface still need integration and qualification.
+   the explicit legacy wrapper composes a caller-interleaved session. Independent
+   real-time duplex, device/profile binding and hardware qualification remain
+   open; an experimental interface is not a supported secure call.
 4. An eligible, explicitly authorized camera run demonstrating both media
    directions, protection of the relevant hops and independently observed
    remote completion. A relay TLS certificate, local STOP write, synthetic
@@ -184,13 +196,14 @@ conditions for shipping cloud Talk. Remaining qualification must establish:
 The previously inspected camera inventory did not advertise ordinary TLS
 Talk mode 3. That retained observation is not a fresh fleet capability check.
 No new camera, microphone, recording or external-relay test was performed
-for the offline investigation. The draft remains deliberately unavailable
-as a public cloud-Talk API.
+for the offline investigation or route implementation. Only the explicitly
+weak legacy interface is available experimentally; secure cloud Talk and
+P2P/DTLS are not enabled.
 
 ## Compatibility and release testing
 
 [Compatibility contract and release matrix](cloud-talk-release.md) describes
-how to turn the private protocol pieces into a small capability-driven API,
+the remaining promotion requirements for the experimental interface,
 without silently substituting LAN or insecure fallback routes. It includes
 attended speaker/receive tests, cancellation and repeat-call qualification.
 The private `_tts_media` assembler preserves encoded-unit boundaries across

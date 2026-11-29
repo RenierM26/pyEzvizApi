@@ -1,9 +1,10 @@
-"""Private OFFLINE ordinary Talk crypto/state model, not a secure live transport.
+"""Private native-compatible ordinary Talk envelopes, NOT secure authentication.
 
-Native parity is not authenticity: the native CRC-text MAC can omit ciphertext
-entirely, and the native protocol has no directional key separation. Nothing
-imports this model into a probe or public client. Peer pins are caller inputs;
-this module cannot establish their authenticated provenance.
+The CRC-text MAC can omit ciphertext and keys lack directional separation.
+The opt-in legacy route uses these bytes for compatibility, not secure media.
+Offline callers may require explicit peer keys. Legacy negotiation may accept
+an unbound device public key only when explicitly requested; it never pins it,
+infers vendor identity, or enables the unrelated P2P/DTLS route.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ _FIELD = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _invalid() -> PyEzvizError:
-    return PyEzvizError("Invalid offline ordinary Talk protection state or record")
+    return PyEzvizError("Invalid ordinary Talk legacy protection state or record")
 
 
 def _public_der(key: ec.EllipticCurvePrivateKey) -> bytes:
@@ -181,10 +182,12 @@ class _Context:
         return body
 
 
-class OfflineTtsProtection:
-    """One-shot synthetic transition with two separate contexts and explicit pins.
+class TtsLegacyProtection:
+    """One-shot native transition with separate command and device contexts.
 
-    media_active means the offline transition succeeded, NOT secure/live audio.
+    Default callers supply expected peer keys; only explicit legacy policy may
+    accept an unbound peer-provided device key. Neither is vendor identity proof.
+    media_active means negotiation succeeded, NOT secure or audible media.
     All parse/state failures poison the model. close drops references; immutable
     Python bytes cannot promise key zeroization. This object is single-owner.
     """
@@ -193,16 +196,22 @@ class OfflineTtsProtection:
         self,
         private_key: ec.EllipticCurvePrivateKey,
         command_peer: bytes,
-        device_peer: bytes,
+        device_peer: bytes | None,
         command_version: int,
         device_version: int,
+        *,
+        allow_unbound_device_key: bool = False,
     ) -> None:
         if not isinstance(private_key, ec.EllipticCurvePrivateKey) or not isinstance(
             private_key.curve, ec.SECP256R1
         ):
             raise _invalid()
         _check_peer(command_peer)
-        _check_peer(device_peer)
+        if device_peer is None:
+            if allow_unbound_device_key is not True:
+                raise _invalid()
+        else:
+            _check_peer(device_peer)
         _version(command_version)
         _version(device_version)
         self._private_key: ec.EllipticCurvePrivateKey | None = private_key
@@ -247,7 +256,7 @@ class OfflineTtsProtection:
             raise
 
     def accept_start(self, reply: TtsStartReply) -> bytes:
-        """Validate native MAC, canonical metadata and pinned device request atomically.
+        """Check native MAC, canonical metadata and the selected device-key policy.
 
         Returns plain metadata without ecdh. Does NOT label it cryptographically
         authenticated: the native MAC construction demonstrably misses tampering.
@@ -274,9 +283,15 @@ class OfflineTtsProtection:
                 raise _invalid() from err
             if base64.b64encode(embedded) != encoded:
                 raise _invalid()
-            key, _ = _decode_request(
-                self._private_key, self._device_peer, self._device_version, embedded
-            )
+            peer, version = self._device_peer, self._device_version
+            if peer is None:
+                # Legacy compatibility ONLY: this key is peer-provided, not an
+                # authenticated mapping to the selected camera. Never persist it.
+                packet = parse_ezviz_local_sdk_ecdh_handshake_packet(embedded)
+                if packet is None:
+                    raise _invalid()
+                peer, version = packet.peer_public_key_der, packet.subtype
+            key, _ = _decode_request(self._private_key, peer, version, embedded)
             if hmac.compare_digest(key, self._command.key):
                 raise _invalid()
             self._device = _Context(key, received=1)
@@ -286,8 +301,28 @@ class OfflineTtsProtection:
             self.close()
             raise
 
+    def encode_command_data(self, body: bytes) -> bytes:
+        """Wrap a command under the original command session, never the device key."""
+        try:
+            if self._state != "active" or self._command is None:
+                raise _invalid()
+            return self._command.encode(body)
+        except Exception:
+            self.close()
+            raise
+
+    def decode_command_data(self, wire: bytes) -> bytes:
+        """Check native compatibility and ordering, not full-payload authenticity."""
+        try:
+            if self._state != "active" or self._command is None:
+                raise _invalid()
+            return self._command.decode(wire)
+        except Exception:
+            self.close()
+            raise
+
     def encode_device_data(self, body: bytes) -> bytes:
-        """Encode one inner synthetic device record (outer framing is separate)."""
+        """Encode one inner device record (outer framing is separate)."""
         try:
             if not self.media_active or self._device is None:
                 raise _invalid()
@@ -305,6 +340,10 @@ class OfflineTtsProtection:
         except Exception:
             self.close()
             raise
+
+
+# Retain the existing private research import; its default still requires a key.
+OfflineTtsProtection = TtsLegacyProtection
 
 
 def _metadata(body: bytes) -> dict[bytes, bytes]:

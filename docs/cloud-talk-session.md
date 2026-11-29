@@ -1,11 +1,14 @@
-# Private offline ordinary Talk session engine
+# Private injected-I/O ordinary Talk session engine
 
 `pyezvizapi.streaming.cloud._tts_session.TtsSession` connects the existing
 start builder/parser, strict codec parser, bounded demux and source-backed media
 preset lookup using **injected I/O only**. It does not open connections, obtain
 credentials, change public exports or wire into the control-only probe. Outside
-synthetic fixtures, the plain profile would require independently verified TLS;
-constructing this object is not verification or permission for live use.
+synthetic fixtures, the default plain profile requires independently verified
+TLS. The [opt-in legacy route](talk-routes.md) supplies a separate envelope
+adapter and labels decoded records `legacy_compatibility`, never verified TLS.
+Its START-only negotiation flags are not appended to the STOP URL. Constructing
+the engine alone is neither verification nor permission for live use.
 
 ## Ownership and state
 

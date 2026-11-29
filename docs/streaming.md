@@ -15,6 +15,7 @@ Use canonical module owners for new imports:
 | Local SDK/HCNetSDK sessions, plans and sockets | `pyezvizapi.streaming.local.session` and `local.transport` |
 | Local MPEG/IDMX routing, windows and remux | `pyezvizapi.streaming.local.media` |
 | ECDH handshake and packet source | `pyezvizapi.streaming.local.ecdh` |
+| Explicit experimental Talk routes | `pyezvizapi.streaming.talk` ([scope and opt-in](talk-routes.md)) |
 | LAN two-way talk | `HcNetSdkPurePythonClient.open_talk()` and `pyezvizapi.streaming.local.hcnetsdk.talk` |
 | Transport-neutral packets, capture/decode/mux values | `pyezvizapi.streaming.media.models` |
 | FFmpeg process construction and cleanup | `pyezvizapi.streaming.media.remux` |

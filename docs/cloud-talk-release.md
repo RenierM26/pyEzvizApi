@@ -1,6 +1,9 @@
 # Cloud Talk compatibility and release qualification
 
-This is the target contract and test plan for the draft, **not a released API**.
+This is the release qualification target, **not a released API**. The
+[experimental route API](talk-routes.md) now implements local-direct delegation
+and explicit opt-in legacy relay; it marks P2P/DTLS incomplete. The weak legacy
+exception below is not a secure or hardware-qualified profile.
 See [current scope](cloud-talk.md), [media contracts](cloud-talk-media.md),
 [protection](cloud-talk-protection.md) and [lifecycle](cloud-talk-lifecycle.md).
 
@@ -13,13 +16,14 @@ request a separate Talk token, interpret native codec integers or send STOP.
 Keep one session object with context-manager cleanup and one receive owner.
 Expose the selected route, actual audio format and cleanup result.
 
-This interface is not implemented by the private research helpers. The
+The explicit route interface now owns legacy negotiation/cleanup and encoded
+units, but not independent real-time duplex or automatic selection. The
 [offline preflight](cloud-talk-preflight.md) now supplies sanitized observations
 for exact device/channel selection, online/offline/unknown state, ambiguous
 metadata and advertised ordinary TLS candidates. It cannot report ready,
 authenticate caller-supplied inventory, or authorize any connection. Missing
 capability evidence remains unknown, not a device-wide unsupported claim.
-Before exposing the session interface:
+Before promoting a generally supported session interface:
 
 - Provide a read-only preflight that distinguishes unsupported, missing
   metadata, authentication required, offline, unqualified and ready. Do not
@@ -53,15 +57,19 @@ Broad compatibility is a capability-driven architecture and a growing tested
 matrix, **not permission to copy every insecure fallback**. The native
 ordinary integrity defect and fixed-index QoS SRTP behavior cannot be repaired
 unilaterally by changing SDK packet bytes: the remote endpoint must support
-the replacement. Keep unsupported protection modes unavailable.
+the replacement. Keep unsupported secure protection modes unavailable. The
+operator-selected legacy exception permits only ordinary native ECDH behind
+`allow_legacy_relay=True`, with no secure identity/integrity claim and no silent
+fallback. It does not enable fixed-index QoS SRTP, legacy V2 or P2P/DTLS.
 
 A verified TLS link authenticates the relay and protects the client-to-relay
 hop. It is not automatically end-to-end camera authentication or proof about
 the relay-to-camera hop. The release documentation must state the actual
 trust model and qualify every hop it claims protected.
 
-Selected-camera identity remains an explicit blocker, not an implemented
-verifier. The [identity investigation](cloud-talk-peer-identity.md) requires
+Selected-camera identity remains an explicit **secure-route/P2P blocker**, not
+an implemented verifier. Legacy compatibility accepts its unbound peer key
+without claiming to resolve that blocker. The [identity investigation](cloud-talk-peer-identity.md) requires
 vendor-issued evidence: a vendor-authenticated device-to-leaf/SPKI mapping or
 a vendor CA issuance contract with device/hub/channel semantics. Manual pin
 enrollment and TOFU are excluded. Account KMS inputs, routing records and the
@@ -155,15 +163,18 @@ Do not repeat inventory or touch cameras just because offline tests passed.
 5. With explicit consent, verify the receive direction and both-way use.
 6. Run the failure/repeated-call matrix before promoting that specific profile.
 
-If no eligible protected route exists on available hardware, the honest next
-step is eligible firmware/hardware or vendor protocol support—not a TLS-port
-override, disabled verification or an insecure compatibility switch.
+If no eligible protected route exists, secure qualification needs eligible
+firmware/hardware or vendor protocol support—not a TLS-port override or disabled
+verification. A separately authorized legacy compatibility experiment must be
+labelled weak and unqualified; it cannot supply secure qualification evidence.
+The opt-in alone does not authorize a device test or account switch.
 
 ## Release gate
 
-Keep the PR draft and the cloud session unexported until at least one complete
-profile passes the matrix and the public interface has its own end-to-end
-tests. Add other profiles only after their own qualification. Publish a clear
+Keep the PR draft and do not promote general cloud Talk support until at least
+one complete profile passes the matrix. The experimental legacy interface has
+loopback end-to-end tests, not a passed hardware matrix. Add qualified profiles
+only after their own evidence. Publish a clear
 supported/experimental/unsupported matrix and preserve existing LAN behavior.
 No package release, camera test or remote-completion claim follows merely
-from adding these private helpers.
+from implementing the explicit legacy compatibility route or private helpers.

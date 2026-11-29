@@ -10,8 +10,11 @@ No proprietary binary, disassembly, captured traffic, or real key is included he
 can omit the ciphertext entirely. Both native decoders accept a synthetic
 ciphertext bit flip with an unchanged trailer and release changed plaintext.
 A successful native MAC check must not be described as full packet
-authentication. The new Python model is offline-only and is not integrated
-with the control probe or a public Talk API.
+authentication. The original strict model was offline-only. Its primitives now
+also power the [explicit opt-in legacy route](talk-routes.md), with an unbound
+peer-key policy that makes **no secure identity or integrity claim**. The TLS
+control probe is unchanged. The security ledger below remains unresolved;
+compatibility wiring does not close it.
 
 ## Evidence scope
 
@@ -370,12 +373,15 @@ that layer for the device hop. No live exploitation or traffic test occurred.
 ## Offline two-session transition (G3)
 
 `pyezvizapi.streaming.cloud._tts_protection.OfflineTtsProtection` is an
-**unwired synthetic model**, not a live transport or security decision API.
+private strict-peer research alias for `TtsLegacyProtection`, not itself a
+transport or a security decision API. Its default still requires explicit peer
+keys. Only the legacy route explicitly permits a peer-provided device key,
+without persisting it or treating it as vendor-issued identity.
 It reuses narrowly scoped local ECDH helpers and independently tested outbound
 request/data serialization. Its `media_active` property means the model
 transition completed, **not** that media is securely authenticated.
 
-The tested transition requires:
+The original strict-peer transition requires:
 
 1. Valid P-256 caller keys and explicit command/device public-key pins and
    nonzero byte versions; the caller must establish their provenance elsewhere.
@@ -400,8 +406,10 @@ pre-activation media, repeated activation, setup failure and counter/size limits
 One explicit regression preserves the fact that a ciphertext mutation passes
 the native MAC: **fail-closed parsing is not a claim to reject all tampering**.
 No symmetric MAC of a self-supplied public key establishes identity provenance.
-Outer media demux, transport/lifecycle integration and live pin provisioning
-are outside this model. Existing probes and public entry points are unchanged.
+The [legacy adapter](talk-routes.md) now supplies outer framing and lifecycle
+integration using these primitives. Its unbound-device-key exception is explicit;
+it is not live pin provisioning or a secure variant of the original model.
+The existing control-only probe is unchanged.
 
 ## Finite remaining-gap ledger
 
@@ -412,7 +420,7 @@ live gates remain open. Do not conflate implementation parity with security.
 | --- | --- | --- |
 | G1: key provenance and endpoint binding | [Java/DEX/JNI provenance](cloud-talk-key-provenance.md) and account API selection are traced; private snapshot checks reject stale/mismatched metadata | Source/local-policy subgoal complete. Obtain a fresh authenticated observation and establish the remote device pin/protection boundary; same-observation consistency is not a signed relay/device key binding |
 | G2: real primitive parity | Real algorithms executed in both builds; 162 roundtrips agree, plus adversarial/boundary and formatter evidence | Synthetic primitive parity complete for these inputs; app entropy, concurrency and live rekey remain unqualified. Native MAC demonstrably fails ciphertext integrity, so secure packet authentication is blocked on a different independently authenticated layer/mode, not more shim tests |
-| G3: command-to-device state transition | Offline two-context model and strict transition implemented/tested; inner request pin/version checked before installation | Model subgoal complete; cannot call the reply authenticated solely from this MAC. Integrate only with independently established key provenance and protection boundary; no live wiring authorized here |
+| G3: command-to-device state transition | Offline two-context model and strict transition implemented/tested; inner request pin/version checked before installation | Model subgoal complete; cannot call the reply authenticated solely from this MAC. Integrate only with independently established key provenance and protection boundary; legacy opt-in wiring is not a secure-profile qualification |
 | G4: protected media policy in both directions | Bounded [post-start demux](cloud-talk-lifecycle.md), strict profile selection, no-downgrade tests and a synthetic binding/activation/media chain are implemented | Offline framing subgoal complete; production dispatcher, verified command/session binding and mixed TLS/ECDH qualification remain unavailable. Do not deliver ECDH bodies as authenticated media when the native MAC fails integrity |
 | G5: authenticated live protection boundary | Native TLS media transport exists; ECDH device path exists separately | On an explicitly eligible, authorized camera, establish the actually selected path and security properties of each hop; relay TLS alone does not establish protected relay-to-device or end-to-end audio |
 | G6: complete call lifecycle | Protection/session points are now address-backed; codec work is documented separately | Integrate negotiated codec, bounded media, stop/error/disconnect cleanup and session-key destruction; demonstrate accepted teardown and actual bidirectional audio, separately from synthetic records |
@@ -423,8 +431,8 @@ metadata selection, explicit synthetic peer pins, the two-context transition,
 codec metadata and bounded demux; they also demonstrate explicit key-owner
 cleanup after a downgrade refusal. This is not a production dispatcher or
 real peer authentication. Wire-compatible code alone cannot close the
-demonstrated integrity defect; live integration remains gated on independently
-established protection rather than copying permissive native behavior.
+demonstrated integrity defect; secure integration remains gated on independently
+established protection. The opt-in weak legacy adapter does not meet that gate.
 G5 and the hardware part of G6 require a separately authorized bounded live
 qualification and were deliberately not attempted. This document neither
 authorizes that test nor enables a public cloud-Talk API.

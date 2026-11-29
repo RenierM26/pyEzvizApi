@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add explicit experimental Talk route selection: existing local-direct AAC,
+  opt-in ordinary legacy relay with documented weak protection and no hardware
+  qualification, and an explicit incomplete P2P/DTLS route. No automatic
+  fallback, microphone capture or secure camera-identity claim.
 - Add pure-Python LAN two-way talk for the supported H9c AAC profile, with
   caller-supplied encoded audio and no vendor SDK or media-tool dependency.
 

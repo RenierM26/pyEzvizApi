@@ -2,7 +2,11 @@
 
 This is an **offline-tested implementation**, not a captured live account
 receipt, proof of current entitlement, relay-key authentication, or permission
-to run Talk. No existing CLI, public API, smoke probe or transport imports it.
+to run Talk. The [explicit legacy route](talk-routes.md) now consumes it;
+existing CLI and TLS smoke-probe behavior are unchanged. Its `streaming_token`
+method obtains one separate HTTPS token only for a still-current receipt,
+checking the account before and after the request. It reuses the smoke probe's
+bounded, non-redirecting token request, not its caller-supplied inventory path.
 
 ## Gaps identified before implementation
 

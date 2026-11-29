@@ -224,6 +224,18 @@ def build_tts_tls_url(relay: TtsRelay, parameters: TtsStartParameters, token: st
     )
 
 
+def build_tts_legacy_url(relay: TtsRelay, parameters: TtsStartParameters, token: str) -> str:
+    """Baseline ordinary endpoint URL; START adds its separate legacy offers."""
+    hostname, port = _relay_hostname(relay.hostname), _port(relay.ordinary_port)
+    if hostname is None or port is None or not _TTS_DEVICE_SERIAL.fullmatch(relay.serial):
+        raise PyEzvizError("Device does not advertise an ordinary Talk relay endpoint")
+    return (
+        f"tts://{hostname}:{port}/talk?dev={relay.serial}&chann={parameters.channel}"
+        f"&encodetype={parameters.encode_type}&authssn={_check_tts_token(token)}"
+        f"&cln=1&talktype={parameters.talk_type}"
+    )
+
+
 @dataclass(frozen=True)
 class TtsStartReply:
     """Decoded header and opaque body; no status, codec or redirect processing."""

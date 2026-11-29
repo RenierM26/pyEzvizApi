@@ -27,7 +27,8 @@ These guides track `main`. For an installed PyPI version, use the docs at its
   [AI detection](ai-detection.md), [image controls](image-controls.md), and
   [recording, patrol, privacy, and audio controls](camera-app-controls.md).
 - **Use an intercom:** [Intercom inventory, settings, and events](intercom.md)
-- **Develop cloud Talk:** [Experimental cloud Talk foundation](cloud-talk.md)
+- **Develop cloud Talk:** [Explicit experimental Talk routes](talk-routes.md),
+  [cloud Talk foundation](cloud-talk.md)
   and [HPD7 door/gate routing](hpd7-unlock-routing.md).
 
 ## Integration and maintainer references

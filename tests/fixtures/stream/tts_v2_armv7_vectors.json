@@ -1,0 +1,138 @@
+[
+  {
+    "operation": "start",
+    "identity": "tts://fixtures.invalid/demo-0",
+    "sequence": 0,
+    "stamp": 0,
+    "client_info": "",
+    "descriptor": 1,
+    "media": "<audio/>",
+    "wire": "2400002d000001f40a1d7474733a2f2f66697874757265732e696e76616c69642f64656d6f2d30180122083c617564696f2f3e2800"
+  },
+  {
+    "operation": "start",
+    "identity": "tts://fixtures.invalid/demo-1",
+    "sequence": 1,
+    "stamp": 127,
+    "client_info": "probe",
+    "descriptor": 1,
+    "media": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "wire": "240000ad000101f40a1d7474733a2f2f66697874757265732e696e76616c69642f64656d6f2d31120570726f626518012280017878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878287f"
+  },
+  {
+    "operation": "start",
+    "identity": "tts://fixtures.invalid/demo-2",
+    "sequence": 128,
+    "stamp": 128,
+    "client_info": "ezstream sdk v1.0.0",
+    "descriptor": 128,
+    "media": "other offer",
+    "wire": "24000047008001f40a1d7474733a2f2f66697874757265732e696e76616c69642f64656d6f2d321213657a73747265616d2073646b2076312e302e30188001220b6f74686572206f66666572288001"
+  },
+  {
+    "operation": "start",
+    "identity": "tts://fixtures.invalid/demo-3",
+    "sequence": 65535,
+    "stamp": 4294967295,
+    "client_info": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "descriptor": 7,
+    "media": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "wire": "240001daffff01f40a1d7474733a2f2f66697874757265732e696e76616c69642f64656d6f2d33128101787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878180722ac0278787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787828ffffffff0f"
+  },
+  {
+    "operation": "ack",
+    "identity": "fake-0",
+    "sequence": 0,
+    "delay": 0,
+    "wire": "2400000a000001f70a0666616b652d301000"
+  },
+  {
+    "operation": "ack",
+    "identity": "fake-1",
+    "sequence": 1,
+    "delay": 127,
+    "wire": "2400000a000101f70a0666616b652d31107f"
+  },
+  {
+    "operation": "ack",
+    "identity": "fake-2",
+    "sequence": 128,
+    "delay": 128,
+    "wire": "2400000b008001f70a0666616b652d32108001"
+  },
+  {
+    "operation": "ack",
+    "identity": "fake-3",
+    "sequence": 65535,
+    "delay": 4294967295,
+    "wire": "2400000effff01f70a0666616b652d3310ffffffff0f"
+  },
+  {
+    "operation": "keepalive",
+    "identity": "fake-0",
+    "sequence": 0,
+    "stamp": 0,
+    "client_info": "",
+    "wire": "2400000a000001960a0666616b652d301800"
+  },
+  {
+    "operation": "keepalive",
+    "identity": "fake-1",
+    "sequence": 1,
+    "stamp": 127,
+    "client_info": "probe",
+    "wire": "24000011000101960a0666616b652d31120570726f6265187f"
+  },
+  {
+    "operation": "keepalive",
+    "identity": "fake-2",
+    "sequence": 128,
+    "stamp": 128,
+    "client_info": "ezstream sdk v1.0.0",
+    "wire": "24000020008001960a0666616b652d321213657a73747265616d2073646b2076312e302e30188001"
+  },
+  {
+    "operation": "keepalive",
+    "identity": "fake-3",
+    "sequence": 65535,
+    "stamp": 4294967295,
+    "client_info": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "wire": "24000092ffff01960a0666616b652d3312810178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787818ffffffff0f"
+  },
+  {
+    "operation": "stop",
+    "identity": "fake-0",
+    "sequence": 0,
+    "stamp": 0,
+    "client_info": "",
+    "reason": 0,
+    "wire": "2400000c000001940a0666616b652d3018002000"
+  },
+  {
+    "operation": "stop",
+    "identity": "fake-1",
+    "sequence": 1,
+    "stamp": 127,
+    "client_info": "probe",
+    "reason": 1,
+    "wire": "24000013000101940a0666616b652d31120570726f62651801207f"
+  },
+  {
+    "operation": "stop",
+    "identity": "fake-2",
+    "sequence": 128,
+    "stamp": 128,
+    "client_info": "ezstream sdk v1.0.0",
+    "reason": 127,
+    "wire": "24000022008001940a0666616b652d321213657a73747265616d2073646b2076312e302e30187f208001"
+  },
+  {
+    "operation": "stop",
+    "identity": "fake-3",
+    "sequence": 65535,
+    "stamp": 4294967295,
+    "client_info": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "reason": 128,
+    "wire": "24000095ffff01940a0666616b652d3312810178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787818800120ffffffff0f"
+  }
+]

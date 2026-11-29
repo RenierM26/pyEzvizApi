@@ -1,0 +1,2445 @@
+{
+  "build_ids": [
+    "300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4",
+    "b9b0bd9d70621334ef6e6ab356f217a1b8657ab8"
+  ],
+  "checks": [
+    {
+      "case": "direction-0-tamper-byte-0",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-0",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-1",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-1",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-2",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-2",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-3",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-3",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-4",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-4",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-5",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-5",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-6",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-6",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-7",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-7",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-8",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-8",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-9",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-9",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-10",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-10",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-11",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-11",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-12",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-12",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-13",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-13",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-14",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-14",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-15",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-15",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-16",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-16",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-17",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-17",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-18",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-18",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-19",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-19",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-20",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-20",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-21",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-21",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-22",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-22",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-23",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-23",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-24",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-24",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-25",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-25",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-26",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-26",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-27",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-27",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-28",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-28",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-29",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-29",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-30",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-30",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-31",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-31",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-32",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-32",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-33",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-33",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-34",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-34",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-35",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-35",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-36",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-36",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-37",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-37",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-38",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-38",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-39",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-39",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-40",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-40",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-41",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-41",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-42",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-42",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-43",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-43",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-44",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-44",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-45",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-45",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-46",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-46",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-47",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-47",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-48",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-48",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-49",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-49",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-50",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-50",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-51",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-51",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-52",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-52",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-53",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-53",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-54",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-54",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-55",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-55",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-56",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-56",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-57",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-57",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-58",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-58",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-59",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-59",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-60",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-60",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-61",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-61",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-62",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-62",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-63",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-63",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-64",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-64",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-65",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-65",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-66",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-66",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-67",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-67",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-68",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-68",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-69",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-69",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-70",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-70",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-71",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-71",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-72",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-72",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-73",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-73",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-74",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-74",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-75",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-75",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-76",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-76",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-77",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-77",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-78",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-78",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-79",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-79",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-80",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-80",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-81",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-81",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-82",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-82",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-83",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-83",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-84",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-84",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-85",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-85",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-86",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-86",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-87",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-87",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-88",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-88",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-89",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-89",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-90",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-90",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-91",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-91",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-tamper-byte-92",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-valid-after-tamper-92",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-wrong-key",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-wrong-direction",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-short-0",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-0-short-1",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-0-short-11",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-0-short-12",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-0-short-27",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-0-truncated-tag",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-trailing-byte",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-small-capacity",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-0-seal-small-capacity",
+      "send_counter_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-0-replay-counter-100",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-replay-counter-100",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-replay-counter-37",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-replay-counter-37",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-replay-counter-36",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-replay-counter-101",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-replay-counter-100",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-replay-counter-38",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-replay-counter-37",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-replay-counter-200",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-replay-counter-136",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-replay-counter-137",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-1",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-2",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-3",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-4",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-5",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-6",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-7",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-8",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-1-before-eviction",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-forged-ninth-salt",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-salt-1-after-forgery",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-salt-9-authenticated",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-salt-1-after-eviction",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-counter-wrap-reuses-nonce-and-ciphertext",
+      "observed": true
+    },
+    {
+      "case": "direction-0-max-counter",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-wrapped-counter",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-0-old-record-fresh-same-key",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-0-old-record-new-key",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-0-new-record-new-key",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-0",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-0",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-1",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-1",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-2",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-2",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-3",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-3",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-4",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-4",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-5",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-5",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-6",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-6",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-7",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-7",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-8",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-8",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-9",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-9",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-10",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-10",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-11",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-11",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-12",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-12",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-13",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-13",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-14",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-14",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-15",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-15",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-16",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-16",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-17",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-17",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-18",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-18",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-19",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-19",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-20",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-20",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-21",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-21",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-22",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-22",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-23",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-23",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-24",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-24",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-25",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-25",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-26",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-26",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-27",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-27",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-28",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-28",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-29",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-29",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-30",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-30",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-31",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-31",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-32",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-32",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-33",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-33",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-34",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-34",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-35",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-35",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-36",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-36",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-37",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-37",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-38",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-38",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-39",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-39",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-40",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-40",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-41",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-41",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-42",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-42",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-43",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-43",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-44",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-44",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-45",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-45",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-46",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-46",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-47",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-47",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-48",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-48",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-49",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-49",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-50",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-50",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-51",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-51",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-52",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-52",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-53",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-53",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-54",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-54",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-55",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-55",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-56",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-56",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-57",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-57",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-58",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-58",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-59",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-59",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-60",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-60",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-61",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-61",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-62",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-62",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-63",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-63",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-64",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-64",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-65",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-65",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-66",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-66",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-67",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-67",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-68",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-68",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-69",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-69",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-70",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-70",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-71",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-71",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-72",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-72",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-73",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-73",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-74",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-74",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-75",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-75",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-76",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-76",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-77",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-77",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-78",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-78",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-79",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-79",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-80",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-80",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-81",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-81",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-82",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-82",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-83",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-83",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-84",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-84",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-85",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-85",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-86",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-86",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-87",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-87",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-88",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-88",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-89",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-89",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-90",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-90",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-91",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-91",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-tamper-byte-92",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-valid-after-tamper-92",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-wrong-key",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-wrong-direction",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-short-0",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-1-short-1",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-1-short-11",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-1-short-12",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-1-short-27",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-1-truncated-tag",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-trailing-byte",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-small-capacity",
+      "failure_replay_state_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-1-seal-small-capacity",
+      "send_counter_unchanged": true,
+      "status": -3
+    },
+    {
+      "case": "direction-1-replay-counter-100",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-replay-counter-100",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-replay-counter-37",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-replay-counter-37",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-replay-counter-36",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-replay-counter-101",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-replay-counter-100",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-replay-counter-38",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-replay-counter-37",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-replay-counter-200",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-replay-counter-136",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-replay-counter-137",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-1",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-2",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-3",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-4",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-5",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-6",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-7",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-8",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-1-before-eviction",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-forged-ninth-salt",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-salt-1-after-forgery",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-salt-9-authenticated",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-salt-1-after-eviction",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-counter-wrap-reuses-nonce-and-ciphertext",
+      "observed": true
+    },
+    {
+      "case": "direction-1-max-counter",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-wrapped-counter",
+      "failure_replay_state_unchanged": true,
+      "status": -5
+    },
+    {
+      "case": "direction-1-old-record-fresh-same-key",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    },
+    {
+      "case": "direction-1-old-record-new-key",
+      "failure_replay_state_unchanged": true,
+      "status": -4
+    },
+    {
+      "case": "direction-1-new-record-new-key",
+      "failure_replay_state_unchanged": false,
+      "status": 0
+    }
+  ],
+  "native_functions_executed": [
+    "mbedtls_chacha20_update",
+    "mbedtls_chachapoly_auth_decrypt",
+    "mbedtls_chachapoly_encrypt_and_tag",
+    "mbedtls_chachapoly_init",
+    "mbedtls_chachapoly_setkey",
+    "mbedtls_poly1305_update"
+  ],
+  "rows": [
+    {
+      "counter": 0,
+      "next_counter": 1,
+      "plain_hex": "",
+      "role": 0,
+      "salt": 0,
+      "wire_hex": "000000000000000000000000e8989f1737718f68b9b520955a69b0ad"
+    },
+    {
+      "counter": 1,
+      "next_counter": 2,
+      "plain_hex": "00",
+      "role": 0,
+      "salt": 0,
+      "wire_hex": "0000000000000000000000016917b18c69393888a48035a80104365310"
+    },
+    {
+      "counter": 361984551142689548,
+      "next_counter": 361984551142689549,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e",
+      "role": 0,
+      "salt": 16909060,
+      "wire_hex": "0102030405060708090a0b0c648946690d57a2b440e04f4cd8ac8201aeed818d529ca95c63c4b6d25af2f12a389aab8bbc1707dd6f9f60f34a97bb1ff776d1d94f040acc894d0d232c013bdf99870cf76e9b7d62879c999ddb3779"
+    },
+    {
+      "counter": 255,
+      "next_counter": 256,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "role": 0,
+      "salt": 7,
+      "wire_hex": "0000000700000000000000ff1c8407be62ecc9f23b54d6f7e63042a065f325c45503c5baa1e50d5e1ca4934af2047e6d773b98d49d054619f852ca9abafd5a793d579363a26c8f50ce9ba5570ff8e3d044e0ed53ef7d56445cf460b7"
+    },
+    {
+      "counter": 256,
+      "next_counter": 257,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+      "role": 0,
+      "salt": 7,
+      "wire_hex": "00000007000000000000010075b621e8361acda85dfb9e5cc63e94ff19a02c5953dce006e2e344dc4741b574012ba3a7dd3698e0e6d4eec5c2873d73e84af81c3e90b0c7d81fd502b83692c2255359e3713340562d5c317b97764e9058"
+    },
+    {
+      "counter": 4294967295,
+      "next_counter": 4294967296,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405",
+      "role": 0,
+      "salt": 7,
+      "wire_hex": "0000000700000000ffffffff33ad16c7af223fde5d981d8f0fee9e0edb890a056846036eaaff512d3ea7f27b6fb4230dfc3206fe1daee4f9ece8f0e5e0de372f8f6811cda007272440389980f0bbd94c647fb46afb359c9a66e7b64075961a012d4ea2c11602deb4cb8711aca68397fb93d9e23f8f9030a0478d28f401a1f665c7a12b568861a56862b7ab96d1278dd1ec212f586b5598a033b1e4b6375ac985679251a7746099fc207bf933be4fbc89edfa77040788acbeb036270eb1d42d7e53c03aecec7d4836dec4808e8c26bda667c575c20414bd264c1f718275e531e3eb683d08554422a10e9785c5c5fa99412b265912432881fce6c481cec13592ad440501fb9ac8b12c2e77db2b7df23eb473f08f1ab72d4b56bccf49bd13"
+    },
+    {
+      "counter": 4294967296,
+      "next_counter": 4294967297,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d",
+      "role": 0,
+      "salt": 7,
+      "wire_hex": "00000007000000010000000040a030f41cad64be5aaf54aa6b4653df64937fdabd2862503fec7a0a62f38a42462c312ffa2ed25986543d153f9144b37e509df14d5a2972c986c9d234192ce39d5fcd5d51b64b0bcf03b2b3e0559e49a6646c50350acdbdbcaec63ab6c94105dca2c5e8210fa69568b64d65a4ad6251100621d29832bec5f57d9705683ce5945fcf0c0398a10120b156c7252fd41309823502d2eb3de4a8e3e7640375705619343b28c08dccf38d2f9f63b3c753532fb3997385631f7c6658624deae2b18447093addf08b338f793e43e5a500c4b0443883e605f14d8e0312bf8d597dcb6afb92cf35736afaa809b0d93a6b9df471e6d6a198c494ddc39542f758d62e8bbfa51f6d944c7111392114a7c370f0f43679395ec4a0b1ec7b01271e62635e65d09ea7a9ff31625143bab8a7bea0de766f5d8a2308b0e3a545be4d528ec6c4cef892e4d76058f64455f414526837f36553ef65ac2c753eea0a7fdbff01201a8265ecbb64ba2a95f58885f6e9c494067853ebc94799f1292e64d08916b805dd3e11dd549b3759a55112ea28f6be584c130cb3a27edb535012409ae1c80e3feffb95afd123971bfb1cd47b790ff520c9458c83e4c2631b37abfb50bf06a787c2c403b4de87f179ab9441c3621f367040cf8d7591b52d042016433c5affff5c445354874ed7a4219756c85d0b7e5c478b82349a1bb6265c3229cff688a43165712226a87e80b0a2284942bef93c027213930aaa247e1c93933b71fd5fed9e42474853e1cc501ac67790ba47989ac6ffe0a730fd3983cebbc2b555b25e88f931d99a5fc1cee091e009b1100fc0db90a6cbe286cb9df79626900c615b5c28fbaa31e16f801f7444bc4e99ba6aa077ef19965307eadd8a005c357b38b2b0173f69830eaad53b4a3aaa389593715ad68173fb6f45c90cbc00c42f445661e140e401b9204b7327e620e7700ff365a93b528fd359f88104c97cf2c09a243eeb29e6137b1fb229a5ef4ab345134068cec6409cecf9d7926785dc90ddbc1a238621b0ccfe7a3bd7757845baa10347093ec65b74be2e6e6be69c1592f755e36882b39377d7e44ac3085497e64aeb74af1df0a64b0db600605ebc6c20821b38f440181453d80aca65794199b6d2aecae6719030964ee46606d35a641637b6f2bbcae5f41790c3a3077d452d41244b76f2a25e42607eafafe5fa85e74e5edb50e78ecd88a48b1d5b6e83158267b4f9eb414345ef31228f215430640bb79ff9714fcf74f2db9d1183d42fbae55f1badafd326732a949b7302cbc8e2be03b94d916cc65c9371009d9fe09aa1d6509d4ba3b799aa9ea99bc5d51064a64bf1db2260fe589605c14f91d1fce2e8fc929d863dac1cff44800da2a0b0247d30e0d0324d69f74be482f90d8571f7bcb45681b859eb0e0c383cd42b9fc11dc3608112053b28862d22e02439eb1f0fe26772a331243d93e38fdef642ef99f05481b1a4e99784fa4c219062cbb7db889fb8ff3819d4d0b3015d87631b314450bde418babf9b4a454b89eea615d115ad074e231b700ec28fc359f764108009f9d628820a7b477a9709f5a9e13299eb921debab10cc2b01f46302ecd044dfa9b8170df43edc0dcbfc692b629f24a35c73afe70a2ef4d253edeca624feded9d399b55f8a811a7cdea091e248856b79a839cd1abab5565bc5b37e2f8cb98760a96890c5ef11a80db060acdb211498343c9fe64c6647d7a18d218dac14b8c5150fa01990e1705576c102f6ef925737ba5ff191879fba84becceebbbc7e22914f5172fb1d7b6cab77a161d7f4544a1fe1d8e2dd6d8fd6b925a1cd4b6787f2c6ab62d8c5b76c48cd4c3d9c4fd7a50441ae445ccb6ed76e9d65dbb3b868e28b5107aed01ad885785144ad676bd8c5f846e6eae74e3006429e8b6dbc2d28b9b1fcfcbac5ea37cd76c0d58440f222fb259755d722105218078b9d6da89bad19feafc53ad126769dbd72d507528096783343b702b5b2b25a79cb1e7b6a4c12be3cd0a135f90f354f5f00bc18958fda9e09da65f735e85a6a94a5119bbb6e078508ac81f139f38d813fab13a621d21e6a863604bda3b0768ebeca04a2aa76a746c0c6988d19f0c4c4c28e6144f5b86e210acce61253cd18173247d4c9cb019bda677a94102a668c4362fb200ce085af87045dd47d35669c684d104c3257fe6fa66611ee6cb9ea92764cd375f14b925b401db02ec5fc7d73ec7419a61b6f784acf4693d233b64998efdc184dc8837b02805b02eafba4ce990d2a397536c655b103c69d3e79"
+    },
+    {
+      "counter": 18446744073709551615,
+      "next_counter": 0,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "role": 0,
+      "salt": 7,
+      "wire_hex": "00000007ffffffffffffffffc7391532d9b81593916ca5efe2e063c1a8b7f20da2de29a32de7c1fd7b7cc3ba3e848eebf96c0e823483a62e576f1eaa"
+    },
+    {
+      "counter": 0,
+      "next_counter": 1,
+      "plain_hex": "",
+      "role": 1,
+      "salt": 0,
+      "wire_hex": "000000000000000000000000ad47207d3fd1e9198b3df6bc865469b4"
+    },
+    {
+      "counter": 1,
+      "next_counter": 2,
+      "plain_hex": "00",
+      "role": 1,
+      "salt": 0,
+      "wire_hex": "000000000000000000000001539f231c1722f1bfecce68aeef65fa029a"
+    },
+    {
+      "counter": 361984551142689548,
+      "next_counter": 361984551142689549,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e",
+      "role": 1,
+      "salt": 16909060,
+      "wire_hex": "0102030405060708090a0b0c7c86890c6da41e5aef4affdeedb2f504fe4f4a6ea4afabea48c42207cebf89985bbe9ddb0970f99028061bcf78739911a6a095d594074b8597d20761a4de198e4ee2f3208ddd1736e7866c2d91774e"
+    },
+    {
+      "counter": 255,
+      "next_counter": 256,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "role": 1,
+      "salt": 7,
+      "wire_hex": "0000000700000000000000ffc3783a3fa90ee49c3c717f54328296065c2b15f2a80103d645522075d2ac1fa42a2c525dc3b6983a4c4567fa4d09b95afb95d1b31c383f86734a04ff60c85210d56f1689c23567413b37a90cf160399b"
+    },
+    {
+      "counter": 256,
+      "next_counter": 257,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+      "role": 1,
+      "salt": 7,
+      "wire_hex": "000000070000000000000100fe080a541c6d8fcbe489d61fb489dc96987c23ae2ffb6cda29fb2d95fc1af466c876b0c094d29e2536612b6ebb1d8317220fef73d9edcd8764982bbfc13f461ce0917632e11de1a7f680f6d460a653b18d"
+    },
+    {
+      "counter": 4294967295,
+      "next_counter": 4294967296,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405",
+      "role": 1,
+      "salt": 7,
+      "wire_hex": "0000000700000000ffffffff5b63d2ac8612b9396ccb29cb867384a2d113999e80fa10a32c7d8078eeed4f52e77a0d2938f81e277415199744dd3c16b37f1a0090bdbe863e14bca45b5ea73332c828460cd0340550f8083879359a176931638014529bf21778eaa7bf09ad9275b769cd1316583a2544d7f710b4dafc73b6eba43c3423bb457a71ea5787047843874a9e15675563286a538ed09c984abdd7eeb44adade6cd459f01b2252546bace3da87512383ae6b65e5c96f310095e3443020c590823f414cbd83302551233451e2893ece159afa7dd9d9b8b78945eacc4ad157c9e6b1defddd355d2a62094167f4eae20e39e5e7fa53fa63ab23851b3872769e79bcd2dd120ac3b5a641174a45005d018ca31152600c7b552b8e9cca"
+    },
+    {
+      "counter": 4294967296,
+      "next_counter": 4294967297,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fa000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d",
+      "role": 1,
+      "salt": 7,
+      "wire_hex": "0000000700000001000000004ab93fe5021cdeabd13d6959fa5ee36789805bc708caa3ff6ca44d7819fa93f82a37725f6f9a839cd1dbc109df39c898f3908b3ec70ecc921d2db706c308d5c1e39709f8aa75705732e6a6bd31e2202a3bb21390499af83211b1b4587429f497b5c85c96e4c0705fe929de67366b2a8ca3b29db941e9d650af7f7c881da6e3d1fabadd5c3e38db9cce9465216507d1ff6ff4b0490952d895de9bc13c96930dc06426fde16266a88b1bf8b751cb46da4f15b78255ddead4984cc6bf87eebdef74405ec88d7ff7fdd09db62348c1e1c759d4c802c83e1dd52d07c90b174a480ca651a14b099305e79a2acefcb9f97686ca83216f61e4b98ad47e7e2c839d8960e59071b2c3712c0e63aac0a0f50a59d01d9b29d6830ce2e1ede0400141ff900a1c769eda56e609d6a6f0355aef55118e956c2e58ce4dc8a9264c15b533a769d853282c63cb0cbd9059cec511bfb175e7002ef3f312e167939d07ec42d84384da0b6bd0d2b84a008daf6cd5a7c0ae1789bba17d973d838848c2fca797e920b322d2478a26a01e638727602a9c63d8d0366b5e925bc882d0d1d904509177d386eb3d7f1c69595adb0ab60bf1d55b4515532ad3a3aac1379d271001d2fac6ebf191565367c4a80c6d17980f8d5e38f9938bb5aff961d624064f185657a61cd6a35efc2b964795913aeafc11197ee79491929ed1b7fd4eb50f76361c5603f4dd24e5ad0f80cca3c3966b0ba78bd6d9f3ab7bbffe04ac223d1af9c9c12691218451a62805ad28e792fc4bbb23ee59a428f5d0e60a90ac20a71945be5beab684e9886920da91dac0ba97a217510cf46cf8d3bb8c155fd590ec07268e3868f12fef764e54171eb179d2832f296d25a03f03d87f6f8330ee4e4422d03ad6cdd74ac2abd421482291fb5d58340b8cf67a33072fbbc566395d05ad2ce321d913fea7023ff095c4d4968cbd5bee40e1e768916bba5036dc4bd9bab13de624072eab7d2d92ed99d901abfca6680c81a42c3e4bc0f33fa077aa63d05cdb25776fa706c2b53e1bc29fa9a0fb56470fa844529c200aa2090d2bed1a457ce9d2a9a21ad4d08b02844e088b904b6edf6867b7f98bfb2e7aa44e918c67d16362ab90d6eaf35678dfcfb876af9264b5f8f47ed7cacf7334e6437b1e244d3d876df08907e92d1f853803c462c561a1f94ad0092ced8c5bd7fd33ca7e133163e016d03933b67f94cb22db57f9011737ff7b78f5c4a793b9d0deb5d5f5a67086d15b22fba8cef7cf45e46cdee575c29d8e850b8966e8897e5a89162a4fe85fe8f2d9839e191d3b35e8d9af304f7faf41fa64fc76247adbf555e0a5031c4b9265c5dc78ad6d446ced08d695509af1b6ed3990159b4d8e9afa96a3f05ea5df30be0a3771f73c18627d8f38f624ca54f6c5843fc0106422751825531686dd7031b2f7ec485af126bfbf5bf16eac9cae0b105594e326153e5b3822d039b40da003daa26f68fd83b8b30324852f163d32b44cafab5febd37adaa2b8c6c99474a43c56256bfced9b8ab69142b54ed01aa456271af3d27e26012999abb35a67584f56eaa11ae56769e7aa6d8ae1cafdf1113f9ccacef0beb7b5d404e35f411e4357ca90a2188e076fca8b46b51c59a5246640e13e277679f3a08baa20e32b2f29a25a3ebb90b13ed30fdb08ae2053a29bcd6e205919baf0b41b89b833ff30c81db63098524c1189b385ee817f0e4ad315ef0697e500f5504f4ef7e05620a60644188a09cb422500b5e7f2dfdcb39e6e9ad33634c3f8feef8e4b92fc09ef3444cc5b86bc0784fb722f1ebafbf4124d49ef3b84d933ca52f6b4db0eaaf8c231eff54480e4b39d1050a381bfb50e8b9feff07dd710465fdf0a702ce761537d9b73f0d52be393e6491032930492b9afa0ed94d025e4bd3b77b3341d1498b0a18bdff434d11dcc387ca155f0b7d67f740fd0f4a7445c56450ab8afc6b05639fb5605fc97dfcba2896518f70606340becd27a2fbe5490a21b02b7706965f7e722bf2582e37082e04d01c2f576c8cb9c57b9599a5c98b127a12f296edbc49ff8e0bd22b3bf8865354d11ffc9101a94e1f01ff062104435eb56e2de5ddde75ec9422ced7aa1f9ad7c27a9f2e92ffc7fb5e8296347ac1f451538f8b2ad84164d10060c0194efa7a203aaea9b6d849f891e76a787ad315b93dd69cd2d29cc3354b993c4cd6bd1df1e7293ad94151dca8c7db6bf0f3ef3b2df9eec4897adf27d4fda48dc4fbb31e1bff3a970a9d3af38bc2d06fa487cc29a15ee6ab99928ace816cdb205b9"
+    },
+    {
+      "counter": 18446744073709551615,
+      "next_counter": 0,
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "role": 1,
+      "salt": 7,
+      "wire_hex": "00000007fffffffffffffffffa5c25fa746ffb910d37604b5973198bd60284ebb9aa04b03e4bb51526dd149978554846f9b2a5f30d1400551e9b5573"
+    }
+  ],
+  "scope": "offline real native CDtlsAead/mbedTLS; no handshake or transport",
+  "shims": [
+    "DebugString",
+    "getpid",
+    "memcpy",
+    "memset"
+  ],
+  "synthetic_exporter_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "tamper_bases": [
+    {
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+      "role": 0,
+      "wire_hex": "12345678000000000000007bdaa87b8c287b959bc716fcd335da4bc7cf9988bb888a46bd33b659d0fe24b9d4b9a0671ef68ee52358472c845f546a7ba9ae508e9bf92abaa10d82546a4fb754b86671c463862540d016c96c7951234843"
+    },
+    {
+      "plain_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+      "role": 1,
+      "wire_hex": "12345678000000000000007b150c0baad9983b9e6f4414071e529c1badc9964602f7cd606ab7d65ce059d34703895f1b104bc01fbeb95c94c5f0468bb9dc881906c78dfe81b4c6a4140113400ebbaa980de0f0a99fcab4f8cc8a407403"
+    }
+  ],
+  "uninitialized_and_short_key_checks": 6
+}

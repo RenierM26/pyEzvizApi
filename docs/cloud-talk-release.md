@@ -1,0 +1,136 @@
+# Cloud Talk compatibility and release qualification
+
+This is the target contract and test plan for the draft, **not a released API**.
+See [current scope](cloud-talk.md), [media contracts](cloud-talk-media.md),
+[protection](cloud-talk-protection.md) and [lifecycle](cloud-talk-lifecycle.md).
+
+## A small user interface, separate protocol adapters
+
+The intended supported interface should take an existing signed-in client,
+an exact device/channel, a route preference and a finite call duration.
+Callers should not need to construct relay URLs, choose crypto handles,
+request a separate Talk token, interpret native codec integers or send STOP.
+Keep one session object with context-manager cleanup and one receive owner.
+Expose the selected route, actual audio format and cleanup result.
+
+This interface is not implemented by the private research helpers.
+Before exposing it:
+
+- Provide a read-only preflight that distinguishes unsupported, missing
+  metadata, authentication required, offline, unqualified and ready. Do not
+  collapse every failure into “device does not support Talk.” Capability
+  evidence and hardware qualification are separate fields.
+- Select by the exact channel's advertised capability and successful explicit
+  negotiation, not a model-name whitelist or a listening port. Record model
+  and firmware for regression evidence, not as substitutes for negotiation.
+- Keep ordinary Talk, QoS and legacy V2 adapters separate; their codec enums,
+  framing, keys and transport selection are not interchangeable.
+- Never silently change the route after credentials or START were sent.
+  A failed call needs explicit cleanup and a new negotiation. Do not replay
+  queued speech automatically on reconnect.
+- Do not replace requested cloud Talk with LAN Talk. LAN can be a separately
+  requested option, with its trusted-local-network assumptions stated.
+- Keep core account operations usable without optional audio dependencies.
+  Discover missing encoders/decoders before a call is opened. Make PCM/WAV
+  convenience conversion optional, using maintained codecs, not bundled
+  proprietary Android libraries.
+- Support explicit encoded units for advanced callers and a later simple PCM
+  interface. PCM rate/layout/sample format must be explicit. Resampling,
+  encoder delay, final padding, latency and half/full-duplex semantics must
+  be tested rather than hidden.
+- A two-way session must provide independent bounded send and receive
+  progress; slow callbacks must not accumulate unlimited audio. Cancellation
+  must wake the I/O owner and retain an inspectable cleanup outcome.
+
+## What compatibility means here
+
+Broad compatibility is a capability-driven architecture and a growing tested
+matrix, **not permission to copy every insecure fallback**. The native
+ordinary integrity defect and fixed-index QoS SRTP behavior cannot be repaired
+unilaterally by changing SDK packet bytes: the remote endpoint must support
+the replacement. Keep unsupported protection modes unavailable.
+
+A verified TLS link authenticates the relay and protects the client-to-relay
+hop. It is not automatically end-to-end camera authentication or proof about
+the relay-to-camera hop. The release documentation must state the actual
+trust model and qualify every hop it claims protected.
+
+Known app media presets cover G.711 mu-law/A-law, AAC-LC 16 kHz mono, and
+Opus 8/16/48 kHz mono. They are not negotiated device guarantees.
+Unknown codec values must produce an actionable unsupported-format result,
+never silent G.711 fallback.
+
+The private `_tts_media` assembler now handles G.711 160-byte units and
+incremental MPEG-4 ADTS (including CRC-bearing headers), and preserves original
+Opus record boundaries. It refuses incomplete final units instead of silently
+padding or dropping data. It does not check AAC CRC, authenticate audio, decode
+Opus packet syntax, encode PCM or pace live media. Encoder-produced PyAV
+fixtures test byte preservation and compare independent decoding before/after
+assembly; synthetic header tests alone are not decodability evidence.
+Decoder output delay/rate and encoder padding remain codec-layer concerns.
+
+## Required qualification matrix
+
+Record one row per **route × device firmware × channel × codec × duplex
+mode × network condition**, including deliberate unsupported cases.
+Do not mark a whole model family supported from a single successful channel.
+
+Every row needs:
+
+1. SDK commit, dependency versions, OS/Python version, reference app build,
+   device model/firmware and an anonymized channel identity.
+2. Fresh account/device/resource selection, exact capability evidence and
+   selected route. Keep raw tokens, keys, serials and audio out of public logs.
+3. Authentication evidence and the protection scope of each network hop.
+   Test wrong hostname, untrusted certificate, changed key/epoch, replay,
+   malformed packets, expired credentials and refused redirects.
+4. Explicit accepted START and actual codec/profile. Verify encoded packets
+   with an independent decoder and preserve unit boundaries. A parsed codec
+   label or native success integer is insufficient.
+5. Outbound sample/packet counts and an attended audibility result for the
+   synthetic test clip. A socket write alone is not speaker playback.
+6. Inbound protected-media counts, decoding success and the agreed test
+   stimulus. Save/listen to incoming audio only with explicit permission.
+7. Stop request/write status, observed control response, local socket/worker
+   cleanup and a separate remote-completion observation. Reopening alone is
+   not proof that the prior call was released rather than replaced.
+8. Bounded failure results: cancel while connecting, awaiting START, reading,
+   writing and stopping; disconnect, EOF mid-header/body, stalled peer,
+   repeated close, device busy, network loss and key/session changes.
+9. Repeat-call leak checks, resident-memory bounds, pacing/backpressure and
+   no background capture after cancellation. Test async cancellation with a
+   single-slot executor if an async wrapper is offered.
+
+Run offline tests on supported Python versions and common operating systems.
+A passed Linux Python run is not Windows/macOS or all-Python qualification.
+Full-suite coverage, lint, type checks, packaging and installed-wheel smoke
+tests must run on the exact release commit; skipped GitHub checks are not passes.
+
+## Attended hardware progression
+
+Do not repeat inventory or touch cameras just because offline tests passed.
+
+1. Choose a candidate whose firmware/capability differs meaningfully from
+   the previously unqualified fleet, or establish a newly traced eligible
+   route. Read-only discovery does not authorize audio capture.
+2. Verify the selected protected transport without credentials/media leakage.
+3. Run one finite control-only START/STOP experiment, with an independent
+   remote-state observation where available. Stop on an ambiguous result.
+4. Obtain fresh readiness at the selected camera, then send a short fixed
+   synthetic clip once. Bound duration and volume; do not open the microphone
+   or record the surroundings by default.
+5. With explicit consent, verify the receive direction and both-way use.
+6. Run the failure/repeated-call matrix before promoting that specific profile.
+
+If no eligible protected route exists on available hardware, the honest next
+step is eligible firmware/hardware or vendor protocol support—not a TLS-port
+override, disabled verification or an insecure compatibility switch.
+
+## Release gate
+
+Keep the PR draft and the cloud session unexported until at least one complete
+profile passes the matrix and the public interface has its own end-to-end
+tests. Add other profiles only after their own qualification. Publish a clear
+supported/experimental/unsupported matrix and preserve existing LAN behavior.
+No package release, camera test or remote-completion claim follows merely
+from adding these private helpers.

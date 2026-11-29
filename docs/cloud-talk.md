@@ -103,10 +103,24 @@ The detailed, build-pinned traces are:
   acknowledgement. The private `_tts_demux` preserves bounded record
   identity, rejects downgraded/ambiguous kinds, and does not decrypt
   protected-looking envelopes or treat them as lifecycle success.
+- [Injected-I/O session engine](cloud-talk-session.md): startup/receive
+  ownership, encoded writes, cooperative cancellation and local cleanup now
+  compose offline. This is not a live transport or concurrent-duplex API.
+- [Strict P2P AEAD packet subset](cloud-talk-p2p-aead.md): directional keys,
+  authenticated packets, a fixed peer salt and non-evicting replay policy
+  form an offline candidate, not a verified DTLS/camera binding.
+- [Protected route alternatives](cloud-talk-protection-options.md): actual BAV
+  DTLS media and modern P2P v3 AEAD paths offer alternatives to the weak
+  profiles, but endpoint/device binding and live qualification remain open.
 - [QoS/BAV policy and real crypto divergence](cloud-talk-qos-protection.md):
   the tested native SRTP helpers use a fixed packet index and omit replay
   enforcement. Standard SRTP is not a drop-in replacement. Do not implement
   a live compatibility cipher that copies these behaviors.
+
+The private [trusted-account metadata adapter](cloud-talk-metadata.md) now
+owns a verified, non-redirecting, serial-scoped HTTPS acquisition and issues
+process-local expiring receipts. It is offline-tested with synthetic HTTP;
+it does not prove current server acceptance or authenticate the remote camera.
 
 The private [`_tts_provisioning` helper](cloud-talk-key-provenance.md) selects a camera-scoped key and
 device-scoped relay from one supplied inventory observation. Account epoch,
@@ -141,6 +155,15 @@ Talk mode 3. That retained observation is not a fresh fleet capability check.
 No new camera, microphone, recording or external-relay test was performed
 for the offline investigation. The draft remains deliberately unavailable
 as a public cloud-Talk API.
+
+## Compatibility and release testing
+
+[Compatibility contract and release matrix](cloud-talk-release.md) describes
+how to turn the private protocol pieces into a small capability-driven API,
+without silently substituting LAN or insecure fallback routes. It includes
+attended speaker/receive tests, cancellation and repeat-call qualification.
+The private `_tts_media` assembler preserves encoded-unit boundaries across
+fragmented callbacks; it is not a live encoder, decoder or scheduler.
 
 ## Offline regression tests
 

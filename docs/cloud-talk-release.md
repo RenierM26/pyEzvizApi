@@ -68,6 +68,12 @@ Opus packet syntax, encode PCM or pace live media. Encoder-produced PyAV
 fixtures test byte preservation and compare independent decoding before/after
 assembly; synthetic header tests alone are not decodability evidence.
 Decoder output delay/rate and encoder padding remain codec-layer concerns.
+The separate private [PCM encoder](cloud-talk-encoding.md) now supports only
+finite, delay-free G.711 mu-law/A-law using optional PyAV. AAC/Opus are refused
+rather than silently adding or losing priming/trailing samples. The private
+[TLS adapter](cloud-talk-tls-io.md) and sequential loopback pipeline tests join
+real encoding, verified TLS, framing, decoding and local cleanup; they do not
+qualify concurrent duplex, media pacing, a camera or its inner-control profile.
 
 ## Required qualification matrix
 

@@ -106,12 +106,24 @@ The detailed, build-pinned traces are:
 - [Injected-I/O session engine](cloud-talk-session.md): startup/receive
   ownership, encoded writes, cooperative cancellation and local cleanup now
   compose offline. This is not a live transport or concurrent-duplex API.
+- [Verified TLS I/O adapter](cloud-talk-tls-io.md): adopts a caller-owned
+  connected socket and performs chain/hostname verification with bounded
+  nonblocking I/O. Local TLS tests do not qualify the relay's inner-command
+  profile, account/token binding or the onward camera hop.
+- [Finite PCM encoding](cloud-talk-encoding.md): optional PyAV converts exact
+  mono PCM16LE units into G.711 mu-law/A-law without resampling or padding.
+  AAC/Opus encoding is explicitly unavailable until delay/trim semantics are
+  qualified; recognition of their enums is not encoding support.
 - [Strict P2P AEAD packet subset](cloud-talk-p2p-aead.md): directional keys,
   authenticated packets, a fixed peer salt and non-evicting replay policy
   form an offline candidate, not a verified DTLS/camera binding.
 - [Protected route alternatives](cloud-talk-protection-options.md): actual BAV
   DTLS media and modern P2P v3 AEAD paths offer alternatives to the weak
   profiles, but endpoint/device binding and live qualification remain open.
+- [Selected-camera identity trace](cloud-talk-peer-identity.md): locates the
+  device leaf's lifetime and pre-export verification boundary. The APK CA
+  bundle is not a camera pin; an independently authenticated device-to-leaf
+  association remains necessary.
 - [QoS/BAV policy and real crypto divergence](cloud-talk-qos-protection.md):
   the tested native SRTP helpers use a fixed packet index and omit replay
   enforcement. Standard SRTP is not a drop-in replacement. Do not implement

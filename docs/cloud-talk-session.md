@@ -89,7 +89,12 @@ close, the transport owner remains responsible for any external remediation.
 - `start_write_completed` / `start_response_accepted`: distinct observations;
 - `stop_attempted` / `stop_write_completed`: a normal write is not peer receipt;
 - `outbound_intact`: a callback write failure leaves framing uncertain;
-- `terminal_record`, discard count, safe reason, and cleanup deadline overrun.
+- `terminal_record`, discard count, safe reason, and cleanup deadline overrun;
+- `primary_failure`: the operation's sanitized `timeout`, `cancelled` or
+  `failed` cause, preserved even if STOP or local-close failure changes the
+  final `reason`. Explicit close without a failed operation leaves it unset.
+  In particular, TLS invalidation after read timeout/cancellation can make
+  best-effort STOP fail; that secondary failure must not erase the cause.
 
 A successful START write followed by a malformed/truncated/missing reply leaves
 remote start state unknown. Even `start_response_accepted=False` cannot prove
@@ -106,9 +111,20 @@ cancellation, exclusive ownership, noncooperative-owner reporting, cleanup
 overruns/failures and idempotence. A real local socketpair exercises a
 bidirectional byte exchange; it is **not** TLS or eligible-camera qualification.
 
-Remaining work includes qualified deadline/cancellation-aware verified transport,
-protection/session binding and authenticated wrapped controls, encoder/decoder
-configuration and negotiation, actual concurrent bidirectional scheduling,
+The separate private [TLS adapter](cloud-talk-tls-io.md) now implements
+chain/hostname-verified nonblocking I/O and cancellation over an already
+connected TCP socket. The [PCM encoder](cloud-talk-encoding.md) implements the
+delay-free G.711 subset. Joint loopback tests negotiate each G.711 enum, encode
+synthetic PCM, send and echo five complete units over real TLS, assemble/decode
+the received units, and check exact unit/sample counts and bounded companding
+error. Every unit has different PCM content; a persisted first-unit-replay
+mutation confirms the test detects duplicated/reordered content. They also check START/STOP wire bytes and local closure. The echo peer
+is synthetic; this is sequential send/receive, not concurrent duplex or
+physical audibility. A STOP-shaped reply is still not remote acknowledgement.
+
+Remaining work includes production route/account/token/session binding,
+qualified plain versus wrapped TLS controls, AAC/Opus encoding delay/trim
+semantics and actual codec negotiation, actual concurrent bidirectional scheduling,
 bounded backpressure/queues, pacing, token/session ownership and physical
 playback/resource-release tests. The single-owner synchronous pump cannot read
 while a write owns its lock; this is not a production full-duplex architecture.

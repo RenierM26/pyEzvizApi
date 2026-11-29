@@ -213,8 +213,26 @@ They do not prove camera capability, relay-to-camera protection, end-to-end
 device authentication, or successful live teardown.
 The app's key-setup call precedes TLS establishment; the setup-time
 TLS guard is not evidence that command wrapping was later cleared.
-The mixed command-ECDH/TLS combination remains an explicit qualification
-case, not an inferred supported mode.
+A follow-through into the actual builders confirms that TLS-active does not
+choose the command envelope: `MakeStartMsgEx` reads command-enabled
+`+0x102d81` at `0x229c74–0x229c80`, selecting kind 5 at `0x229c84`
+or kind 1 at `0x229e84`. `MakeStopMsg` makes the same selection at
+`0x22a744–0x22a754`, with its plain branch at `0x22a7b8`.
+Eight isolated native branch-slice executions (START/STOP × TLS-active
+0/1 × command-enabled 0/1) reproduce this independence. They execute
+only the selector and kind assignment, not the complete builders, TLS or
+cryptography. The full builder disassembly separately reaches command
+request encryption at `0x22a020` and command data encryption at `0x22a798`.
+`HandleStartMsgEx` calls the shared builder at `0x224230`; TLS setup
+calls that handler at `0x22c6b0`.
+
+Consequently, a TLS-only adapter must not assume its START/STOP bodies are
+always plain merely because TLS verification succeeded. The current session
+engine explicitly supports only the plain-inner profile; mixed wrapped-control
+startup remains unimplemented and must not be silently downgraded. The native
+branch evidence does not establish whether a live relay requires wrapping,
+accepts either profile, or authenticates the camera hop. Qualify the advertised
+and actually selected inner-control profile separately before live wiring.
 
 No conclusion about the completeness of the app's certificate/hostname
 policy is based on symbol names alone. The SDK's existing verified TLS
@@ -422,6 +440,9 @@ Private evidence remains under
   `protection-new-selector64.txt`, `protection-new-starttls64.txt`,
   `protection-new-tls64.txt`.
 - `protection-new-native.py` and `protection-new-native-results.json`.
+- `tls-command-start-full.txt`, `tls-command-builders.txt`,
+  `check_tls_command_selection.py` and `tls-command-selection.json`: bounded
+  A64 START/STOP envelope-selector checks, with no transport or crypto execution.
 
 The original `protection-new-digest64.txt` miss is superseded by matching
 `libmbedcrypto` inspection and real execution. Additional private evidence:

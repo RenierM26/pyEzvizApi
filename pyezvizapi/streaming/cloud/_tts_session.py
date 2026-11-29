@@ -68,6 +68,9 @@ class TtsCloseOutcome:
     terminal_record is only a wire shape observed in this phase, not a
     correlated reply: ordinary Talk exposes no transaction ID here. Fields on
     a nonfinal outcome are a provisional snapshot, not completed cleanup facts.
+    primary_failure preserves a failed operation's sanitized cause even when
+    reason is replaced by a STOP/local-close cleanup failure. Neither contains
+    raw exception messages, and normal explicit close has no primary_failure.
     """
 
     finalized: bool
@@ -81,6 +84,7 @@ class TtsCloseOutcome:
     start_write_completed: bool = False
     start_response_accepted: bool = False
     outbound_intact: bool = True
+    primary_failure: str | None = None
 
 
 def _deadline(timeout: float) -> float:
@@ -214,6 +218,7 @@ class TtsSession:
                     reason,
                     _deadline(self._cleanup_timeout),
                     send_stop=self._accepted and self._outbound_intact,
+                    primary_failure=reason,
                 )
                 raise
         finally:
@@ -328,6 +333,7 @@ class TtsSession:
         send_stop: bool = False,
         wait_stop: bool = False,
         terminal: TtsReceivedRecord | None = None,
+        primary_failure: str | None = None,
     ) -> TtsCloseOutcome:
         if self._outcome is not None:
             return self._outcome
@@ -384,5 +390,6 @@ class TtsSession:
                     start_write_completed=self._start_written,
                     start_response_accepted=self._accepted,
                     outbound_intact=self._outbound_intact,
+                    primary_failure=primary_failure,
                 )
         return self._outcome

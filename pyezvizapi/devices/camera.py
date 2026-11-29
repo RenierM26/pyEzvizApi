@@ -13,10 +13,10 @@ from pyezvizapi._shared.utils import (
     parse_timezone_value,
     string_to_list,
 )
-from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType, SoundMode
+from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
-from pyezvizapi.devices.payload import local_ip_address, switch_values
+from pyezvizapi.devices.payload import local_ip_address, reported_alarm_sound_mode, switch_values
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.models import EzvizChimeMusic, EzvizDeviceChimeInfo, EzvizDeviceRecord
 
@@ -419,7 +419,7 @@ class EzvizCamera:
             "latest_firmware_info": self.fetch_key(["UPGRADE", "upgradePackageInfo"]),
             "alarm_notify": bool(self.fetch_key(["STATUS", "globalStatus"])),
             "alarm_schedules_enabled": self._is_alarm_schedules_enabled(),
-            "alarm_sound_mod": SoundMode(self.fetch_key(["STATUS", "alarmSoundMode"], -1)).name,
+            "alarm_sound_mod": reported_alarm_sound_mode(self._device).name,
             "encrypted": bool(self.fetch_key(["STATUS", "isEncrypt"])),
             "encrypted_pwd_hash": self.fetch_key(["STATUS", "encryptPwd"]),
             "local_ip": self._local_ip(),

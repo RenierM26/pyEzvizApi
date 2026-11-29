@@ -218,6 +218,7 @@ class SupportExt(Enum):
     SupportAlarmInterval = 406
     SupportAlarmLight = 113
     SupportAlarmVoice = 7
+    SupportBaseStationSiren = 436
     SupportAlertDelaySetup = 383
     SupportAlertTone = 215
     SupportAntiOpen = 213
@@ -490,7 +491,7 @@ class SupportExt(Enum):
 
 @unique
 class SoundMode(Enum):
-    """Alarm sound level description."""
+    """Global inventory alarm modes, not product-scoped sound or chime IDs."""
 
     SILENT = 2
     SOFT = 0

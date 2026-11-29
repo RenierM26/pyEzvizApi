@@ -13,9 +13,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from pyezvizapi.constants import SupportExt
-from pyezvizapi.devices.audio import alarm_volume_max, volume_config
+from pyezvizapi.devices.audio import _write_audio_config, alarm_volume_max, volume_config
 from pyezvizapi.devices.capabilities import SupportExtView
-from pyezvizapi.devices.features import resolve_channel
 from pyezvizapi.devices.metadata import coerce_bool
 from pyezvizapi.exceptions import PyEzvizError
 
@@ -155,7 +154,7 @@ def set_intercom_chime(
     config = deepcopy(volume_config(data, "ChimeMusic"))
     assert config is not None
     config[field] = encoded
-    client.set_dev_config_kv(serial, resolve_channel(data), "ChimeMusic", config)
+    _write_audio_config(client, serial, data, "ChimeMusic", config)
     return True
 
 

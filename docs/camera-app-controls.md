@@ -86,6 +86,9 @@ part of a routine validation run.
 
 ## Privacy, detection and sound
 
+See [Android audio controls](audio-controls.md) for the separate microphone,
+speaker, chime, alarm-mode and prompt-volume contracts.
+
 - `get_privacy_mask` reads the legacy `pri_cover_area` devconfig object.
   `set_privacy_mask` replaces the mask with up to four rectangles, specified
   as `(left, top, right, bottom)` on the app's integer 0–1000 grid. An empty

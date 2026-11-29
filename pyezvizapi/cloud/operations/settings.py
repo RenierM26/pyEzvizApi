@@ -993,7 +993,12 @@ def set_device_chime_info(
     _owner: _ModuleType,
 ) -> _owner_types.JsonDict:
     """Update chime type and duration for a channel."""
-    data = {"type": sound_type, "duration": duration}
+    data = {
+        "deviceSerial": serial,
+        "deviceChannel": channel,
+        "type": sound_type,
+        "duration": duration,
+    }
     json_output = self._request_json(
         "POST",
         f"{_owner.API_ENDPOINT_ALARM_DEVICE_CHIME}{serial}/{channel}",

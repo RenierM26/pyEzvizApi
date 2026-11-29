@@ -848,6 +848,7 @@ class EzvizClient:
         self._smart_plugs: dict[str, Any] = {}
         self._detectors: dict[str, Any] = {}
         self._inventory_lock = RLock()
+        self._audio_config_lock = RLock()
         self._device_snapshot: DeviceSnapshot | None = None
         self.mqtt_client: MQTTClient | None = None
         self._debug_request_counters: dict[str, int] = {}
@@ -1058,7 +1059,7 @@ class EzvizClient:
         *,
         params: JsonDict | None = None,
         data: JsonDict | str | None = None,
-        json_body: JsonDict | None = None,
+        json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
         max_retries: int = 0,
     ) -> requests.Response:
@@ -1230,7 +1231,7 @@ class EzvizClient:
         *,
         params: JsonDict | None = None,
         data: JsonDict | str | None = None,
-        json_body: JsonDict | None = None,
+        json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
         max_retries: int = 0,
     ) -> JsonDict:

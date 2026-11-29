@@ -971,6 +971,7 @@ def test_legacy_io_constructor_and_sticky_close_failure():
 def test_documented_clip_function_with_real_sdk_and_mocked_http(account, monkeypatch, codec):
     content = (Path(__file__).resolve().parents[2] / "docs" / "talk-routes.md").read_text()
     snippets = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    snippets = [snippet for snippet in snippets if "def send_legacy_g711_clip(" in snippet]
     assert len(snippets) == 1
     namespace: dict[str, Any] = {}
     exec(compile(snippets[0], "docs/talk-routes.md", "exec"), namespace)

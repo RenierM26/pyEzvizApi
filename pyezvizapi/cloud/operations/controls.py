@@ -482,9 +482,16 @@ def audition_request(
     _owner: _ModuleType,
 ) -> _owner_types.JsonDict:
     """Send an audition request via /v3/devconfig/op."""
-    data = {"deviceSerial": serial, "channelNo": channel, "request": request, "data": payload}
+    fields = {"deviceSerial": serial, "channelNo": channel, "request": request, "data": payload}
+    # The Android audition action puts its inputs in the query. Keep form
+    # encoding for other legacy operations exposed through this generic API.
+    arguments = {"params": fields} if request == "audition" else {"data": fields}
     json_output = self._request_json(
-        "POST", _owner.API_ENDPOINT_DEVCONFIG_OP, data=data, retry_401=True, max_retries=max_retries
+        "POST",
+        _owner.API_ENDPOINT_DEVCONFIG_OP,
+        **arguments,
+        retry_401=True,
+        max_retries=max_retries,
     )
     self._ensure_ok(json_output, "Could not send audition request")
     return json_output

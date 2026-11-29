@@ -42,9 +42,9 @@ def test_writes_preserve_siblings_and_input(encoded, setter, field, value):
     before = deepcopy(payload)
     client = MagicMock()
     setter(client, "CAM", value, payload)
-    args = client.set_dev_config_kv.call_args.args
+    args = client.set_device_key_value.call_args.args
     assert args[:2] == ("CAM", 2)
-    assert args[3] == {**config, field: value}
+    assert json.loads(args[3]) == {**config, field: value}
     assert payload == before
 
 
@@ -56,13 +56,13 @@ def test_invalid_writes_do_no_io(setter, value):
     client = MagicMock()
     with pytest.raises(PyEzvizError):
         setter(client, "CAM", value, data({"volume": 50, "microphone_volume": 15}))
-    client.set_dev_config_kv.assert_not_called()
+    client.set_device_key_value.assert_not_called()
 
 
 def test_microphone_does_not_invent_speaker_volume():
     client = MagicMock()
     audio.set_microphone_volume(client, "CAM", 30, data({"microphone_volume": 10, "opaque": 4}))
-    assert client.set_dev_config_kv.call_args.args[3] == {"microphone_volume": 30, "opaque": 4}
+    assert json.loads(client.set_device_key_value.call_args.args[3]) == {"microphone_volume": 30, "opaque": 4}
 
 
 @pytest.mark.parametrize(

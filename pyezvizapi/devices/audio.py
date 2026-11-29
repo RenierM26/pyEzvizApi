@@ -12,10 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from pyezvizapi._shared.coercion import coerce_int, decode_json
 from pyezvizapi.constants import SoundMode, SupportExt
-from pyezvizapi.devices.audio_schedules import (
-    get_alarm_sound_plan_enabled as get_alarm_sound_plan_enabled,  # noqa: PLC0414 - public re-export
-    set_alarm_sound_plan_enabled as set_alarm_sound_plan_enabled,  # noqa: PLC0414 - public re-export
-)
+from pyezvizapi.devices import audio_schedules, payload as device_payload
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.features import (
     optionals_mapping,
@@ -25,6 +22,11 @@ from pyezvizapi.exceptions import PyEzvizError
 
 if TYPE_CHECKING:
     from pyezvizapi.client import EzvizClient
+
+# Preserve the SDK's audio helper entry points while sharing the implementation.
+get_alarm_sound_plan_enabled = audio_schedules.get_alarm_sound_plan_enabled
+set_alarm_sound_plan_enabled = audio_schedules.set_alarm_sound_plan_enabled
+reported_alarm_sound_mode = device_payload.reported_alarm_sound_mode
 
 
 def volume_capability(camera_data: dict[str, Any], key: SupportExt) -> bool:
@@ -348,28 +350,6 @@ def set_speaker_volume(
         raise PyEzvizError("Device does not advertise the requested speaker volume")
     value = [{**item, "volume": volume} if item is row else item for item in rows]
     client.set_iot_feature(serial, "Video", "1", "SoundSetting", "VolumeCfgList", {"value": value})
-
-
-def reported_alarm_sound_mode(camera_data: Mapping[str, Any]) -> SoundMode:
-    """Interpret global inventory status without a network call."""
-    status = camera_data.get("STATUS")
-    return _decode_alarm_sound_mode(
-        status.get("alarmSoundMode") if isinstance(status, Mapping) else None
-    )
-
-
-def _decode_alarm_sound_mode(value: object) -> SoundMode:
-    """Accept reported integer codes without guessing an unknown mode's meaning."""
-    if isinstance(value, str):
-        value = value.strip()
-        if value.isascii() and value.isdecimal() and len(value) <= 10:
-            value = int(value)
-    if type(value) is int:
-        try:
-            return SoundMode(value)
-        except ValueError:
-            pass
-    return SoundMode.UNKNOWN
 
 
 _BASIC_ALARM_SOUND_MODES = (SoundMode.SOFT, SoundMode.INTENSE, SoundMode.SILENT)

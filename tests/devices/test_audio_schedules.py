@@ -124,7 +124,8 @@ def test_legacy_plan_read_save_and_activation_are_distinct_requests(device_reque
     assert urlsplit(put.url).path == _TIMER and not urlsplit(put.url).query
     assert put.headers["Content-Type"] == "application/x-www-form-urlencoded"
     form = parse_qs(put.body)
-    assert json.loads(form.pop("timingPlanQos")[0]) == [row]
+    plan_rows = json.loads(form.pop("timingPlanQos")[0])
+    assert plan_rows == [row]
     assert form == {**fields, "enable": ["1"]}
     assert urlsplit(get.url).path == _TIMER
     assert parse_qs(urlsplit(get.url).query) == fields

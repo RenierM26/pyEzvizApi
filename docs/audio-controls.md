@@ -286,7 +286,9 @@ if selected_rule_id in {rule.rule_id for rule in current_rules}:
 ```
 
 The initial pair has press on, motion off, and the first tone on each.
-Read back after saving rather than guessing rule IDs. Use
+Editing a tone or toggle preserves the selected rule's reported action delay.
+If the delay is present in an unsupported format, the SDK refuses the edit
+rather than resetting it. Read back after saving rather than guessing rule IDs. Use
 `unlink_wireless_chime(client, serial, chime_serial)` to delete only an
 unambiguous pair for that doorbell and chime. Rule creation, deletion, and
 edits use JSON array bodies, not an inventory key/value or device command.

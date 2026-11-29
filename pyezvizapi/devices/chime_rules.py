@@ -396,7 +396,7 @@ def _trigger_qo(
 
 
 def _action_qo(
-    target: str, params: Mapping[str, Any], reported: Mapping[str, Any]
+    target: str, params: Mapping[str, Any], reported: Mapping[str, Any], *, delay: str = ""
 ) -> dict[str, Any]:
     return {
         "identifier": _ACTION,
@@ -415,7 +415,7 @@ def _action_qo(
         "resourceCategory": reported.get("resourceCategory", "global"),
         "exist": 1,
         "groupName": reported.get("groupName", ""),
-        "delay": "",
+        "delay": delay,
         "online": reported.get("online", True),
         "id": 1,
         "showIcon": reported.get("showIcon", ""),
@@ -507,6 +507,9 @@ def set_wireless_chime_rule(
     sound_index = rule.sound_index if sound_index is None else sound_index
     if enabled == rule.enabled and sound_index == rule.sound_index:
         return
+    delay = parsed.action.get("delay", "")
+    if not isinstance(delay, str):
+        raise PyEzvizError("Cannot edit a wireless chime rule with an unsupported action delay")
     _update_scenes(
         client,
         [
@@ -514,7 +517,10 @@ def set_wireless_chime_rule(
                 _rule_base(rule.event, rule_id=rule.rule_id, enabled=enabled, reported=matches[0]),
                 _trigger_qo(serial, rule.event, reported=parsed.trigger),
                 _action_qo(
-                    rule.target_serial, {**parsed.params, "index": sound_index}, parsed.action
+                    rule.target_serial,
+                    {**parsed.params, "index": sound_index},
+                    parsed.action,
+                    delay=delay,
                 ),
             )
         ],

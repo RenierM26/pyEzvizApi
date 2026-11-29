@@ -14,10 +14,9 @@ from pyezvizapi._shared.utils import (
     string_to_list,
 )
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
-from pyezvizapi.devices.audio import reported_alarm_sound_mode
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
-from pyezvizapi.devices.payload import local_ip_address, switch_values
+from pyezvizapi.devices.payload import local_ip_address, reported_alarm_sound_mode, switch_values
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.models import EzvizChimeMusic, EzvizDeviceChimeInfo, EzvizDeviceRecord
 

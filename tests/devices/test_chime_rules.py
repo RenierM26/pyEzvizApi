@@ -367,7 +367,46 @@ def test_update_keeps_schedule_target_and_other_scene(device_requests):
     (action,) = row["thenInfoQos"]
     assert action["actionTarget"] == _CHIME and action["localIndex"] == "0"
     assert action["actionParams"] == {"playSoundType": "alarm", "index": 19, "extension": "keep"}
+    assert action["delay"] == ""
     assert row["onInfoQo"]["eventSource"] == _DOORBELL
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected_enabled", "expected_index"),
+    [
+        ({"sound_index": 7}, 1, 7),
+        ({"enabled": False}, 0, 3),
+    ],
+)
+def test_rule_edits_preserve_reported_action_delay(
+    device_requests, changes, expected_enabled, expected_index
+):
+    client, sent, replies = device_requests
+    call = _scene()
+    call["autoRulePageThens"][0]["delay"] = "5"
+    replies.extend([{**_OK, "autoRules": [call, _scene(12, event="alarm")]}, _OK])
+
+    rules.set_wireless_chime_rule(client, _DOORBELL, 11, **changes)
+
+    _assert_paths(sent, ("GET", "/manager/device/scenes"), ("POST", "/manager/batch/create/rule"))
+    (row,) = json.loads(sent[1].body)
+    assert row["ruleBaseInfoQo"]["ruleId"] == 11
+    assert row["ruleBaseInfoQo"]["enableSwitch"] == expected_enabled
+    (action,) = row["thenInfoQos"]
+    assert action["delay"] == "5"
+    assert action["actionParams"]["index"] == expected_index
+
+
+def test_rule_edit_rejects_unknown_delay_shape_without_writing(device_requests):
+    client, sent, replies = device_requests
+    call = _scene()
+    call["autoRulePageThens"][0]["delay"] = {"unexpected": True}
+    replies.append({**_OK, "autoRules": [call]})
+
+    with pytest.raises(PyEzvizError, match="unsupported action delay"):
+        rules.set_wireless_chime_rule(client, _DOORBELL, 11, enabled=False)
+
+    _assert_paths(sent, ("GET", "/manager/device/scenes"))
 
 
 @pytest.mark.parametrize(

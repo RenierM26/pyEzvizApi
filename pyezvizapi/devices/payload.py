@@ -3,7 +3,30 @@
 from collections.abc import Mapping
 from typing import Any
 
+from pyezvizapi.constants import SoundMode
 from pyezvizapi.devices.firmware import integer_code
+
+
+def reported_alarm_sound_mode(camera_data: Mapping[str, Any]) -> SoundMode:
+    """Interpret global inventory status without a network call."""
+    status = camera_data.get("STATUS")
+    return _decode_alarm_sound_mode(
+        status.get("alarmSoundMode") if isinstance(status, Mapping) else None
+    )
+
+
+def _decode_alarm_sound_mode(value: object) -> SoundMode:
+    """Accept reported integer codes without guessing an unknown mode's meaning."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isascii() and value.isdecimal() and len(value) <= 10:
+            value = int(value)
+    if type(value) is int:
+        try:
+            return SoundMode(value)
+        except ValueError:
+            pass
+    return SoundMode.UNKNOWN
 
 
 def switch_rows(value: Any, *, channel_no: int = 0) -> dict[int, Mapping[str, Any]]:

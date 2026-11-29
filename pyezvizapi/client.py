@@ -848,6 +848,7 @@ class EzvizClient:
         self._smart_plugs: dict[str, Any] = {}
         self._detectors: dict[str, Any] = {}
         self._inventory_lock = RLock()
+        self._audio_config_lock = RLock()
         self._device_snapshot: DeviceSnapshot | None = None
         self.mqtt_client: MQTTClient | None = None
         self._debug_request_counters: dict[str, int] = {}

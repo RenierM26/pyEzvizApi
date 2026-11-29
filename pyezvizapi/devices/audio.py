@@ -308,20 +308,36 @@ def _valid_speaker_volume(target: SpeakerVolumeTarget, volume: object) -> bool:
     return 0 <= volume <= 2
 
 
-def _speaker_volume_config(
-    client: EzvizClient, serial: str, target: SpeakerVolumeTarget
-) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+def _speaker_volume_rows(client: EzvizClient, serial: str) -> list[dict[str, Any]]:
     response = client.get_device_feature_value(
         serial, "Video", "SoundSetting", "VolumeCfgList", local_index="1"
     )
     rows = response.get("data")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise PyEzvizError("Invalid speaker volume configuration list")
+    return rows
+
+
+def _speaker_volume_row(
+    rows: list[dict[str, Any]], target: SpeakerVolumeTarget
+) -> dict[str, Any] | None:
     matches = [row for row in rows if row.get("audioType") == target.value]
     if len(matches) > 1:
         raise PyEzvizError("Ambiguous speaker volume configuration")
     row = matches[0] if matches else None
-    return rows, row if row is not None and row.get("bSupport") is True else None
+    return row if row is not None and row.get("bSupport") is True else None
+
+
+def _speaker_volume_value(rows: list[dict[str, Any]], target: SpeakerVolumeTarget) -> int | None:
+    row = _speaker_volume_row(rows, target)
+    value = row.get("volume") if row is not None else None
+    return value if _valid_speaker_volume(target, value) else None
+
+
+def get_speaker_volumes(client: EzvizClient, serial: str) -> dict[SpeakerVolumeTarget, int | None]:
+    """Read both speaker volumes in one request; unknown readings are None."""
+    rows = _speaker_volume_rows(client, serial)
+    return {target: _speaker_volume_value(rows, target) for target in SpeakerVolumeTarget}
 
 
 def get_speaker_volume(client: EzvizClient, serial: str, target: SpeakerVolumeTarget) -> int | None:
@@ -332,9 +348,7 @@ def get_speaker_volume(client: EzvizClient, serial: str, target: SpeakerVolumeTa
     """
     if not isinstance(target, SpeakerVolumeTarget):
         raise ValueError("target must be a SpeakerVolumeTarget")
-    _, row = _speaker_volume_config(client, serial, target)
-    value = row.get("volume") if row is not None else None
-    return value if _valid_speaker_volume(target, value) else None
+    return _speaker_volume_value(_speaker_volume_rows(client, serial), target)
 
 
 def set_speaker_volume(
@@ -345,11 +359,17 @@ def set_speaker_volume(
         raise ValueError("target must be a SpeakerVolumeTarget")
     if not _valid_speaker_volume(target, volume):
         raise ValueError(f"Invalid volume for {target.name}")
-    rows, row = _speaker_volume_config(client, serial, target)
-    if row is None:
-        raise PyEzvizError("Device does not advertise the requested speaker volume")
-    value = [{**item, "volume": volume} if item is row else item for item in rows]
-    client.set_iot_feature(serial, "Video", "1", "SoundSetting", "VolumeCfgList", {"value": value})
+    with client._audio_config_lock:  # noqa: SLF001 - serialize whole-list writes
+        rows = _speaker_volume_rows(client, serial)
+        row = _speaker_volume_row(rows, target)
+        if row is None:
+            raise PyEzvizError("Device does not advertise the requested speaker volume")
+        if type(row.get("volume")) is int and row["volume"] == volume:
+            return
+        value = [{**item, "volume": volume} if item is row else item for item in rows]
+        client.set_iot_feature(
+            serial, "Video", "1", "SoundSetting", "VolumeCfgList", {"value": value}
+        )
 
 
 _BASIC_ALARM_SOUND_MODES = (SoundMode.SOFT, SoundMode.INTENSE, SoundMode.SILENT)
@@ -412,19 +432,42 @@ def set_base_station_siren(
     enabled: bool | None = None,
     duration: int | None = None,
 ) -> None:
-    """Update siren settings from a fresh inventory snapshot, preserving relations."""
+    """Refresh siren settings before writing, preserving current relations."""
     if enabled is None and duration is None:
         raise ValueError("Specify enabled or duration")
     if enabled is not None and type(enabled) is not bool:
         raise ValueError("enabled must be a bool")
     if duration is not None and (type(duration) is not int or duration not in range(5, 61, 5)):
         raise ValueError("duration must be 5-60 seconds in five-second steps")
-    config = _base_station_siren_config(camera_data)
-    if enabled is not None:
-        config["enable"] = int(enabled)
-    if duration is not None:
-        config["duration"] = duration
-    _write_audio_config(client, serial, camera_data, "alarm_whistle_info", config)
+    _require_station_identity(serial, camera_data)
+    with client._audio_config_lock:  # noqa: SLF001 - serialize whole-object writes
+        config = _fresh_siren_config(client, serial)
+        _siren_relation_rows(config)  # Refuse to write a partial status object.
+        changes = {}
+        if enabled is not None:
+            changes["enable"] = int(enabled)
+        if duration is not None:
+            changes["duration"] = duration
+        _write_audio_config(
+            client, serial, camera_data, "alarm_whistle_info", {**config, **changes}
+        )
+
+
+def _require_station_identity(serial: str, camera_data: Mapping[str, Any]) -> None:
+    info = camera_data.get("deviceInfos", camera_data)
+    if isinstance(info, Mapping) and info.get("deviceSerial", serial) != serial:
+        raise ValueError("Station inventory must match the requested serial")
+
+
+def _fresh_siren_config(client: EzvizClient, serial: str) -> dict[str, Any]:
+    station = client.get_device_infos(serial)
+    if not station:
+        raise PyEzvizError("Missing or invalid base-station inventory")
+    _require_station_identity(serial, station)
+    config = _base_station_siren_config(station)
+    if type(config.get("duration")) is not int or config["duration"] < 0:
+        raise PyEzvizError("Missing or invalid base-station siren duration")
+    return config
 
 
 def _base_station_siren_config(camera_data: dict[str, Any]) -> dict[str, Any]:
@@ -526,21 +569,17 @@ def set_base_station_siren_cameras(
 ) -> None:
     """Replace only the relation list; pass an empty sequence to unlink all.
 
-    Use fresh station status and full account resources. This does not enable
+    Use full account resources to resolve child IDs. Station status is re-read. This does not enable
     or sound the siren. Only uniquely matched children can be selected.
     """
     if isinstance(camera_serials, str) or any(
         not isinstance(child, str) or not child for child in camera_serials
     ):
         raise ValueError("Pass a sequence of camera serials")
-    info = camera_data.get("deviceInfos")
-    if isinstance(info, Mapping) and info.get("deviceSerial", serial) != serial:
-        raise ValueError("Station inventory must match the requested serial")
+    _require_station_identity(serial, camera_data)
     selected = set(camera_serials)
     if len(selected) != len(camera_serials):
         raise ValueError("Do not select the same camera twice")
-    config = _base_station_siren_config(camera_data)
-    existing = _siren_relation_rows(config)
     options = {
         option.serial: option.relation_id
         for option in base_station_siren_camera_options(serial, resource_infos)
@@ -548,8 +587,11 @@ def set_base_station_siren_cameras(
     if not selected <= options.keys():
         raise PyEzvizError("Selected camera is not an unambiguous child of this base station")
     ids = {options[child] for child in selected}
-    if ids != existing.keys():
-        config["relation"] = [
-            existing.get(relation, {"dev_serial": relation}) for relation in sorted(ids)
-        ]
-        _write_audio_config(client, serial, camera_data, "alarm_whistle_info", config)
+    with client._audio_config_lock:  # noqa: SLF001 - serialize whole-object writes
+        config = _fresh_siren_config(client, serial)
+        existing = _siren_relation_rows(config)
+        if ids != existing.keys():
+            config["relation"] = [
+                existing.get(relation, {"dev_serial": relation}) for relation in sorted(ids)
+            ]
+            _write_audio_config(client, serial, camera_data, "alarm_whistle_info", config)

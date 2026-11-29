@@ -32,8 +32,10 @@ not its proprietary DSP. `ORIGINAL` passes through exactly and does not
 require PyAV. Shifted modes require `pyezvizapi[streaming]`.
 
 Feed mono signed 16-bit little-endian PCM at 8, 16, or 48 kHz, using the
-same rate as the downstream encoder, up to one second per call. Use one
-processor per outgoing stream. `process()` may return no samples yet;
+same rate as the downstream encoder. For live Talk, start with 20 ms
+chunks (320, 640, or 1,920 bytes at 8, 16, or 48 kHz respectively). The
+one-second limit per call is not a recommended chunk size: larger chunks
+can delay the first output. Use one processor per outgoing stream. `process()` may return no samples yet;
 `finish()` drains pending samples and closes the processor. The shift
 has filter latency and approximate duration. Reframe and encode its PCM
 output before handing it to Talk; don't pass it directly to

@@ -171,6 +171,35 @@ def test_speaker_volume_updates_only_selected_entry(device_requests, target, new
     assert json.loads(sent[-1].body) == {"value": expected}
 
 
+@pytest.mark.parametrize("rf_supported", [True, False])
+def test_combined_speaker_read_uses_one_request(device_requests, rf_supported):
+    client, sent, replies = device_requests
+    replies.append(
+        {
+            **_OK,
+            "data": [
+                {"audioType": "talk", "volume": 45, "bSupport": True},
+                {"audioType": "CH2", "volume": 0, "bSupport": rf_supported},
+            ],
+        }
+    )
+    assert audio.get_speaker_volumes(client, "CAM123") == {
+        audio.SpeakerVolumeTarget.INTERCOM: 45,
+        audio.SpeakerVolumeTarget.RF_CHIME: 0 if rf_supported else None,
+    }
+    assert [request.method for request in sent] == ["GET"]
+
+
+@pytest.mark.parametrize(("current", "methods"), [(1, ["GET"]), (True, ["GET", "PUT"])])
+def test_speaker_write_skips_only_matching_valid_values(device_requests, current, methods):
+    client, sent, replies = device_requests
+    replies.extend(
+        [{**_OK, "data": [{"audioType": "CH2", "volume": current, "bSupport": True}]}, _OK]
+    )
+    audio.set_speaker_volume(client, "CAM123", audio.SpeakerVolumeTarget.RF_CHIME, 1)
+    assert [request.method for request in sent] == methods
+
+
 @pytest.mark.parametrize("value", [True, 0, 101, 32.5, "20"])
 def test_invalid_intercom_volume_does_not_send_requests(device_requests, value):
     client, sent, _ = device_requests
@@ -302,13 +331,24 @@ def test_warning_schedule_does_not_write_empty_or_invalid_plan(device_requests, 
     assert [r.method for r in sent] == ["GET"]
 
 
+def _siren_inventory(serial, config):
+    return {
+        **_OK,
+        "deviceInfos": [{"deviceSerial": serial, "supportExt": {"436": "1"}}],
+        "resourceInfos": [{"deviceSerial": serial, "resourceId": f"{serial}:1"}],
+        "STATUS": {serial: {"optionals": {"alarm_whistle_info": config}}},
+    }
+
+
 def test_base_station_siren_preserves_linked_cameras(device_requests):
     client, sent, replies = device_requests
     config = {"enable": 0, "duration": 15, "relation": [{"dev_serial": "LINKED"}]}
     snapshot = {"supportExt": {"436": "1"}, "STATUS": {"optionals": {"alarm_whistle_info": config}}}
-    replies.append(_OK)
+    replies.extend([_siren_inventory("CAM123", config), _OK])
     audio.set_base_station_siren(client, "CAM123", snapshot, enabled=True, duration=20)
-    (request,) = sent
+    read, request = sent
+    assert read.method == "GET"
+    assert urlsplit(read.url).path == "/v3/userdevices/v1/resources/CAM123"
     assert request.method == "PUT"
     params = parse_qs(urlsplit(request.url).query)
     assert params["key"] == ["alarm_whistle_info"]
@@ -316,11 +356,13 @@ def test_base_station_siren_preserves_linked_cameras(device_requests):
     assert config["enable"] == 0
 
 
-def test_siren_refuses_to_invent_missing_configuration(device_requests):
-    client, sent, _ = device_requests
+@pytest.mark.parametrize("config", [{}, {"enable": 1}, {"enable": 1, "duration": 15}])
+def test_siren_refuses_to_invent_missing_configuration(device_requests, config):
+    client, sent, replies = device_requests
+    replies.append(_siren_inventory("CAM123", config))
     with pytest.raises(PyEzvizError, match="Missing or invalid"):
         audio.set_base_station_siren(client, "CAM123", {"supportExt": {"436": 1}}, enabled=True)
-    assert not sent
+    assert [request.method for request in sent] == ["GET"]
 
 
 _SIREN_RESOURCES: list[dict[str, Any]] = [
@@ -349,16 +391,16 @@ def test_siren_links_only_resolved_children_preserving_configuration(device_requ
         audio.SirenCamera("CHILD-B", "CHILD-B", "INDEX-B"),
     )
     assert audio.reported_base_station_siren_relation_ids(data) == ("INDEX-A", "OLD-ID")
-    replies.extend([_OK, _OK])
+    replies.extend([_siren_inventory("BASE123", config), _OK] * 2)
     audio.set_base_station_siren_cameras(
         client, "BASE123", ["CHILD-B", "CHILD-A"], data, resource_infos=_SIREN_RESOURCES
     )
     audio.set_base_station_siren_cameras(
         client, "BASE123", [], data, resource_infos=_SIREN_RESOURCES
     )
-    assert len(sent) == 2
+    assert [request.method for request in sent] == ["GET", "PUT", "GET", "PUT"]
     for request, relation in zip(
-        sent,
+        sent[1::2],
         [
             [{"dev_serial": "INDEX-A", "preserve": True}, {"dev_serial": "INDEX-B"}],
             [],
@@ -375,7 +417,7 @@ def test_siren_links_only_resolved_children_preserving_configuration(device_requ
 
 
 def test_siren_rejects_unrelated_or_ambiguous_child_resources(device_requests):
-    client, sent, _ = device_requests
+    client, sent, replies = device_requests
     data = {
         "supportExt": {"436": "1"},
         "optionals": {
@@ -399,7 +441,52 @@ def test_siren_rejects_unrelated_or_ambiguous_child_resources(device_requests):
         audio.set_base_station_siren_cameras(
             client, "BASE123", ["CHILD-A", "CHILD-A"], data, resource_infos=_SIREN_RESOURCES
         )
+    assert not sent
+    replies.append(_siren_inventory("BASE123", data["optionals"]["alarm_whistle_info"]))
     audio.set_base_station_siren_cameras(
         client, "BASE123", ["CHILD-A"], data, resource_infos=_SIREN_RESOURCES
     )
+    assert [request.method for request in sent] == ["GET"]
+
+
+@pytest.mark.parametrize("links_first", [True, False])
+def test_siren_back_to_back_edits_rebase_on_current_inventory(device_requests, links_first):
+    client, sent, replies = device_requests
+    before = {"enable": 1, "duration": 15, "relation": [{"dev_serial": "INDEX-A"}]}
+    link_update = {"relation": [{"dev_serial": "INDEX-B"}]}
+    duration_update = {"duration": 30}
+    first = {**before, **(link_update if links_first else duration_update)}
+    final = {**before, **link_update, **duration_update}
+    stale = {
+        "deviceInfos": {"deviceSerial": "BASE123"},
+        "STATUS": {
+            "optionals": {"alarm_whistle_info": before},
+        },
+    }
+    replies.extend(
+        [_siren_inventory("BASE123", before), _OK, _siren_inventory("BASE123", first), _OK]
+    )
+
+    def set_links():
+        audio.set_base_station_siren_cameras(
+            client, "BASE123", ["CHILD-B"], stale, resource_infos=_SIREN_RESOURCES
+        )
+
+    def set_duration():
+        audio.set_base_station_siren(client, "BASE123", stale, duration=30)
+
+    for update in (set_links, set_duration) if links_first else (set_duration, set_links):
+        update()
+    assert [request.method for request in sent] == ["GET", "PUT", "GET", "PUT"]
+    assert [
+        json.loads(parse_qs(urlsplit(request.url).query)["value"][0]) for request in sent[1::2]
+    ] == [first, final]
+
+
+def test_siren_settings_reject_a_different_station_snapshot(device_requests):
+    client, sent, _ = device_requests
+    with pytest.raises(ValueError, match="requested serial"):
+        audio.set_base_station_siren(
+            client, "BASE123", {"deviceInfos": {"deviceSerial": "OTHER"}}, duration=30
+        )
     assert not sent

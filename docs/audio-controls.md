@@ -106,8 +106,11 @@ Use `pyezvizapi.devices.audio` and an `EzvizClient`. Confirm that the
 target model exposes `Video/1/SoundSetting/VolumeCfgList` in its product
 profile before calling these helpers. The reader uses
 `GET /v3/iot-feature/feature/{serial}/Video/1/SoundSetting/VolumeCfgList`.
-A write re-reads the list, changes just the requested enabled row and
-sends the full array as `{"value": [...]}` in a PUT to the same path.
+Use `get_speaker_volumes(client, serial)` for both readings in one GET. It
+returns a mapping keyed by `SpeakerVolumeTarget`, with `None` for unavailable
+readings. A write re-reads the list and skips the PUT if the requested value
+already matches. Otherwise it patches just that row and sends the full array
+as `{"value": [...]}` to the same path.
 Unsupported rows and invalid values are not guessed. A service error or
 ambiguous list prevents a write; the SDK won't synthesize a replacement
 list or change another speaker.
@@ -145,7 +148,7 @@ audio transport selector.
 | Nighttime prompts | `global/0/SoundSetting/PromptParam`, `{"enabled": bool, "mode": "nighttime"}` | Existing `NIGHTTIME_PROMPT` app switch |
 | Mute schedule | `SoundSetting/MutePlan` on the current resource/index when present | `devices.settings.set_mute_plan_enabled` and `set_mute_plan_schedule` for the supported video route |
 | Scheduled detection sound | Legacy base timing plan type 7 (up to four entries and a separate alarm-mode write); newer decoupled settings use `Video/1/SoundSetting/SoundPlan` | [Read and edit either warning-sound schedule](#edit-a-warning-sound-schedule). Legacy activation is explicit. |
-| Base-station siren setup | Capability 436. `alarm_whistle_info` stores enable, duration (5-second steps, 5–60), and camera relations. This screen uses `CustomVoice_Volume` for its separate 0–100 siren slider, and auditions index 300. | Existing device/channel whistle and manual alarm commands are separate routes. `set_base_station_siren` changes enable or duration using a fresh snapshot and preserves relations. [Select linked cameras](#choose-the-cameras-linked-to-a-base-station-siren) without changing enable or duration. |
+| Base-station siren setup | Capability 436. `alarm_whistle_info` stores enable, duration (5-second steps, 5–60), and camera relations. This screen uses `CustomVoice_Volume` for its separate 0–100 siren slider, and auditions index 300. | Existing device/channel whistle and manual alarm commands are separate routes. `set_base_station_siren` re-reads station inventory before changing enable or duration, preserving relations. [Select linked cameras](#choose-the-cameras-linked-to-a-base-station-siren) without changing enable or duration. |
 | Keypad sound and touch sound | `Video/1/KeypadMgr/KeypadLinkageParam` and `Video/1/DisplayScreen/TouchEnableCfg`, respectively; distinct from switch 39 | Generic IoT property access; no dedicated setters or forced defaults |
 | Soothing music | Capability 602; music choice and volume are cached by the Android app, with a separate device audition | Not a persistent cloud setting; generic audition only |
 
@@ -227,9 +230,11 @@ station-only lookup. The Android bridge's `getBaseStationCameras` selects
 children via `superDeviceSerial` and prefers each child's global resource.
 Despite its name, the write field `relation[].dev_serial` uses that row's
 `localIndex`, not a camera serial or channel. The SDK maps displayed cameras
-to their wire IDs and refuses ambiguous children. Setters take a fresh
-station snapshot, and changing links preserves enable, duration, and
-unrelated fields. The link helper replaces the entire relation list
+to their wire IDs and refuses ambiguous children. Both setters re-read
+station inventory before patching the complete configuration; changing links
+preserves enable, duration, and unrelated fields from that read. A failed or
+incomplete read prevents the write. The SDK serializes these writes on one
+client, but does not lock other clients or the app. The link helper replaces the entire relation list
 (`[]` unlinks all); it never sounds the siren.
 
 ```python

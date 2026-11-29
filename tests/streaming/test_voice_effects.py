@@ -82,6 +82,19 @@ def test_streaming_pitch_shifts_in_the_expected_direction_at_the_original_sample
         processor.process(b"\x00\x00")
 
 
+@pytest.mark.parametrize("effect", [TalkVoiceEffect.LOWER, TalkVoiceEffect.HIGHER])
+def test_live_sized_chunks_yield_audio_before_draining(effect):
+    pytest.importorskip("av")
+    rate = 16000
+    samples_per_chunk = rate // 50
+    chunk = b"\x00\x01" * samples_per_chunk
+    processor = TalkVoiceProcessor(rate, effect)
+    # Budget input samples, not runtime; leave headroom for FFmpeg versions.
+    outputs = [processor.process(chunk) for _ in range(10)]
+    processor.finish()
+    assert any(outputs), "No output in the first 200 ms of 20 ms chunks"
+
+
 def test_empty_shifted_processor_can_close_without_audio():
     pytest.importorskip("av")
     processor = TalkVoiceProcessor(16000, TalkVoiceEffect.HIGHER)

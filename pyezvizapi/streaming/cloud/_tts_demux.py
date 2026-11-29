@@ -108,7 +108,7 @@ class TtsRecordDemux:
         if type(max_wire_bytes) is not int or max_wire_bytes < _HEADER.size:
             raise ValueError("Ordinary Talk byte budget must cover a header")
         self._recv = recv
-        self._mode = mode
+        self._mode: TtsReceiveMode = mode
         self._records_left = max_records
         self._bytes_left = max_wire_bytes
         self._sequence = 0

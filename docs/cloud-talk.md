@@ -110,6 +110,13 @@ The detailed, build-pinned traces are:
   connected socket and performs chain/hostname verification with bounded
   nonblocking I/O. Local TLS tests do not qualify the relay's inner-command
   profile, account/token binding or the onward camera hop.
+- [Bounded duplex exchange](cloud-talk-duplex.md): a single verified TLS owner
+  advances independent send and receive streams with explicit byte/record
+  budgets. This finite post-start batch is not a paced, production call;
+  START/STOP lifecycle integration and hardware qualification remain open.
+- [Offline compatibility preflight](cloud-talk-preflight.md): reports exact
+  device/channel observations, missing or ambiguous metadata, and advertised
+  ordinary TLS candidates without treating them as authenticated or ready.
 - [Finite PCM encoding](cloud-talk-encoding.md): optional PyAV converts exact
   mono PCM16LE units into G.711 mu-law/A-law without resampling or padding.
   AAC/Opus encoding is explicitly unavailable until delay/trim semantics are

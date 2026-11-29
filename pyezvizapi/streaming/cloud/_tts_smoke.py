@@ -24,7 +24,9 @@ from pyezvizapi.streaming.cloud._tts_control import protected_tts_start_stop
 _TOKEN_PATH = "/api/user/token/get"
 _TOKEN_RESPONSE_LIMIT = 8 * 1024
 _TOKEN_HTTP_TIMEOUT = 5.0
-_ACCOUNT_API = re.compile(r"api(?:i(?:[a-z0-9-]{0,58}[a-z0-9])?)?\.(?:ezvizlife|ezviz)\.com", re.ASCII)
+_ACCOUNT_API = re.compile(
+    r"api(?:i(?:[a-z0-9-]{0,58}[a-z0-9])?)?\.(?:ezvizlife|ezviz)\.com", re.ASCII
+)
 _SESSION_ID = re.compile(r"[!-~]{1,2048}", re.ASCII)
 _FEATURE_CODE = re.compile(r"[0-9a-f]{32}", re.ASCII)
 
@@ -39,7 +41,9 @@ def _login_destination(saved_login: Mapping[str, object]) -> tuple[str, str]:
 
 
 def _single_tts_token(
-    saved_login: Mapping[str, object], endpoint: tuple[str, str], remaining: float,
+    saved_login: Mapping[str, object],
+    endpoint: tuple[str, str],
+    remaining: float,
 ) -> str:
     host, session_id = endpoint
     feature_code = saved_login.get("feature_code")
@@ -47,7 +51,9 @@ def _single_tts_token(
     with requests.Session() as http, request_deadline(deadline):
         http.trust_env = False
         synchronize_http_headers(
-            http.headers, profile_for_token(saved_login), session_id,
+            http.headers,
+            profile_for_token(saved_login),
+            session_id,
             scope="profile",
             feature_code=(
                 feature_code
@@ -93,9 +99,14 @@ def protected_device_tts_smoke(
         raise PyEzvizError("Device does not advertise an ordinary Talk TLS route")
     # Freeze the account endpoint and header values used for this probe. They
     # cannot be changed by the relay reply or a concurrent login refresh.
-    login = {key: saved_login.get(key) for key in ("api_url", "session_id", "feature_code", "push_profile")}
+    login = {
+        key: saved_login.get(key)
+        for key in ("api_url", "session_id", "feature_code", "push_profile")
+    }
     account = _login_destination(login)
     return protected_tts_start_stop(
-        relay, parameters, token_provider=lambda remaining: _single_tts_token(login, account, remaining),
+        relay,
+        parameters,
+        token_provider=lambda remaining: _single_tts_token(login, account, remaining),
         timeout=timeout,
     )

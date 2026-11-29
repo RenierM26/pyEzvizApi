@@ -174,20 +174,24 @@ class V2UdpAudio:
             raise ValueError("V2 UDP RTP marker must be bool")
         if not isinstance(self.payload, bytes) or not 1 <= len(self.payload) <= _V2_UDP_MAX_AUDIO:
             raise V2TalkError("Invalid V2 UDP audio size")
-        return b"".join((
-            route_id.to_bytes(_V2_UDP_ROUTE_BYTES, "big"),
-            bytes((_V2_UDP_PRIMARY_RTP,)),
-            _V2_UDP_RTP.pack(
-                _V2_UDP_RTP_VERSION,
-                self.payload_type | (_V2_UDP_RTP_MARKER if self.marker else 0),
-                self.sequence,
-                self.timestamp,
-                self.ssrc,
-            ),
-            # The length covers RTP + this word + audio, excluding the route prefix.
-            _V2_UDP_RTP_LENGTH.pack(_V2_UDP_RTP.size + _V2_UDP_RTP_LENGTH.size + len(self.payload)),
-            self.payload,
-        ))
+        return b"".join(
+            (
+                route_id.to_bytes(_V2_UDP_ROUTE_BYTES, "big"),
+                bytes((_V2_UDP_PRIMARY_RTP,)),
+                _V2_UDP_RTP.pack(
+                    _V2_UDP_RTP_VERSION,
+                    self.payload_type | (_V2_UDP_RTP_MARKER if self.marker else 0),
+                    self.sequence,
+                    self.timestamp,
+                    self.ssrc,
+                ),
+                # The length covers RTP + this word + audio, excluding the route prefix.
+                _V2_UDP_RTP_LENGTH.pack(
+                    _V2_UDP_RTP.size + _V2_UDP_RTP_LENGTH.size + len(self.payload)
+                ),
+                self.payload,
+            )
+        )
 
     @classmethod
     def decode(cls, datagram: bytes, *, route_id: int, payload_type: int) -> V2UdpAudio:
@@ -211,7 +215,9 @@ class V2UdpAudio:
             raise V2TalkError("Unsupported V2 UDP RTP header")
         if marker_type & 0x7F != payload_type:
             raise V2TalkError("V2 UDP audio did not match the expected RTP payload type")
-        (size,) = _V2_UDP_RTP_LENGTH.unpack_from(datagram, _V2_UDP_BODY_OFFSET - _V2_UDP_RTP_LENGTH.size)
+        (size,) = _V2_UDP_RTP_LENGTH.unpack_from(
+            datagram, _V2_UDP_BODY_OFFSET - _V2_UDP_RTP_LENGTH.size
+        )
         if size != len(datagram) - _V2_UDP_PREFIX_SIZE:
             raise V2TalkError("Invalid V2 UDP RTP length")
         return cls(
@@ -479,7 +485,10 @@ _STOP_REQUEST_SCHEMA = (True, True, False, False)
 
 
 def answer_v2_talk_peer_control(
-    frame: V2TalkFrame, *, expected_session_id: bytes, local_info: bytes = b"",
+    frame: V2TalkFrame,
+    *,
+    expected_session_id: bytes,
+    local_info: bytes = b"",
 ) -> V2TalkPeerControl:
     """Build a reply to a peer keepalive or stop on an already authenticated session.
 
@@ -494,7 +503,8 @@ def answer_v2_talk_peer_control(
     _check_header(frame.kind, len(frame.body), frame.selector)
     stop = frame.selector == V2Control.STOP
     fields = _read_message_fields(
-        frame.body, _STOP_REQUEST_SCHEMA if stop else _KEEPALIVE_REQUEST_SCHEMA,
+        frame.body,
+        _STOP_REQUEST_SCHEMA if stop else _KEEPALIVE_REQUEST_SCHEMA,
     )
     if fields.get(1) != expected_session_id:
         raise V2TalkError("Unmatched V2 Talk session ID")
@@ -668,18 +678,20 @@ def build_v2_udp_binding_probe(offer: V2UdpOffer) -> bytes:
     label = offer.route_label
     if not isinstance(label, bytes) or not _valid_route_label(label):
         raise V2TalkError("Invalid V2 UDP route label")
-    return b"".join((
-        offer.route_id.to_bytes(_V2_UDP_ROUTE_BYTES, "big"),
-        bytes((_V2_UDP_BINDING,)),
-        _V2_UDP_STUN.pack(
-            _V2_UDP_BIND_REQUEST,
-            _V2_UDP_STUN_ATTR.size + len(label),
-            _V2_UDP_STUN_COOKIE,
-            _V2_UDP_STUN_TRANSACTION,
-        ),
-        _V2_UDP_STUN_ATTR.pack(_V2_UDP_STUN_ROUTE_LABEL, len(label)),
-        label,
-    ))
+    return b"".join(
+        (
+            offer.route_id.to_bytes(_V2_UDP_ROUTE_BYTES, "big"),
+            bytes((_V2_UDP_BINDING,)),
+            _V2_UDP_STUN.pack(
+                _V2_UDP_BIND_REQUEST,
+                _V2_UDP_STUN_ATTR.size + len(label),
+                _V2_UDP_STUN_COOKIE,
+                _V2_UDP_STUN_TRANSACTION,
+            ),
+            _V2_UDP_STUN_ATTR.pack(_V2_UDP_STUN_ROUTE_LABEL, len(label)),
+            label,
+        )
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -707,12 +719,16 @@ def parse_v2_udp_binding_reply(datagram: bytes, *, route_id: int) -> V2UdpMappin
     ):
         raise V2TalkError("Unmatched V2 UDP binding reply")
     if _V2_UDP_STUN.unpack_from(datagram, _V2_UDP_PREFIX_SIZE) != (
-        _V2_UDP_BIND_SUCCESS, attributes, _V2_UDP_STUN_COOKIE, _V2_UDP_STUN_TRANSACTION
+        _V2_UDP_BIND_SUCCESS,
+        attributes,
+        _V2_UDP_STUN_COOKIE,
+        _V2_UDP_STUN_TRANSACTION,
     ):
         raise V2TalkError("Invalid V2 UDP binding reply")
     offset = _V2_UDP_PREFIX_SIZE + _V2_UDP_STUN.size
     if _V2_UDP_STUN_ATTR.unpack_from(datagram, offset) != (
-        _V2_UDP_STUN_MAPPED_ADDRESS, _V2_UDP_STUN_ADDRESS.size
+        _V2_UDP_STUN_MAPPED_ADDRESS,
+        _V2_UDP_STUN_ADDRESS.size,
     ):
         raise V2TalkError("Unsupported V2 UDP binding attribute")
     reserved, family, port, address = _V2_UDP_STUN_ADDRESS.unpack_from(

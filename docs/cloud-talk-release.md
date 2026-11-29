@@ -13,8 +13,13 @@ request a separate Talk token, interpret native codec integers or send STOP.
 Keep one session object with context-manager cleanup and one receive owner.
 Expose the selected route, actual audio format and cleanup result.
 
-This interface is not implemented by the private research helpers.
-Before exposing it:
+This interface is not implemented by the private research helpers. The
+[offline preflight](cloud-talk-preflight.md) now supplies sanitized observations
+for exact device/channel selection, online/offline/unknown state, ambiguous
+metadata and advertised ordinary TLS candidates. It cannot report ready,
+authenticate caller-supplied inventory, or authorize any connection. Missing
+capability evidence remains unknown, not a device-wide unsupported claim.
+Before exposing the session interface:
 
 - Provide a read-only preflight that distinguishes unsupported, missing
   metadata, authentication required, offline, unqualified and ready. Do not
@@ -73,7 +78,12 @@ finite, delay-free G.711 mu-law/A-law using optional PyAV. AAC/Opus are refused
 rather than silently adding or losing priming/trailing samples. The private
 [TLS adapter](cloud-talk-tls-io.md) and sequential loopback pipeline tests join
 real encoding, verified TLS, framing, decoding and local cleanup; they do not
-qualify concurrent duplex, media pacing, a camera or its inner-control profile.
+qualify media pacing, a camera or its inner-control profile. The separate
+[bounded duplex exchange](cloud-talk-duplex.md) now progresses both directions
+under one TLS owner; real-codec tests use independent inbound/outbound G.711
+streams, not paired echo calls. This finite batch closes locally on exit and
+does not yet integrate START/STOP, streaming production/consumption or pacing.
+Its counts establish local bytes/records, not audibility or remote release.
 
 ## Required qualification matrix
 

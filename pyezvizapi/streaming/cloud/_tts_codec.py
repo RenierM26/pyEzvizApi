@@ -24,12 +24,26 @@ _TYPE_KEY: Final = "audio_code_type"
 # variants shadowed by earlier substring matches (AAC_32, G729_A, etc.)
 # are deliberately absent. These are enum labels, not encoder parameters.
 _TEXT_CODES = {
-    "G722": 0, "G711_MU": 1, "G711_A": 2, "G723": 3,
-    "MP1L2": 4, "MP2L2": 5, "G726": 6, "AAC": 7,
-    "G729": 10, "ADPCM": 11, "AMR_NB": 12,
-    "RAW_DATA8": 13, "RAW_UDATA16": 14,
-    "OPUS_8": 19, "OPUS_16": 20, "OPUS_48": 21,
-    "PCM": 24, "MP3": 25, "AC3": 26, "RAW": 99,
+    "G722": 0,
+    "G711_MU": 1,
+    "G711_A": 2,
+    "G723": 3,
+    "MP1L2": 4,
+    "MP2L2": 5,
+    "G726": 6,
+    "AAC": 7,
+    "G729": 10,
+    "ADPCM": 11,
+    "AMR_NB": 12,
+    "RAW_DATA8": 13,
+    "RAW_UDATA16": 14,
+    "OPUS_8": 19,
+    "OPUS_16": 20,
+    "OPUS_48": 21,
+    "PCM": 24,
+    "MP3": 25,
+    "AC3": 26,
+    "RAW": 99,
 }
 
 

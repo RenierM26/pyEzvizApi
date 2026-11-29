@@ -107,8 +107,9 @@ class TtsPcmEncoder:
             if (
                 context.name != self._preset.codec
                 or context.sample_rate != sample_rate
-                or context.layout.name != "mono"
-                or context.format.name != "s16"
+                # PyAV setters accept names; getters return objects after open.
+                or self._context.layout.name != "mono"
+                or self._context.format.name != "s16"
                 or context.bit_rate != self._preset.bitrate
                 or context.time_base != self._time_base
                 or context.delay != 0

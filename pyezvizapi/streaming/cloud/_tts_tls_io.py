@@ -1,7 +1,8 @@
 """Private verified TLS I/O for the single-owner ordinary Talk session.
 
 Adopts an already connected TCP socket; never resolves, dials, obtains tokens,
-or enables a public Talk route. No concurrent reader/writer or duplex worker.
+or enables a public Talk route. No concurrent SSL calls or duplex worker;
+a consuming exclusive lease supports the separate private nonblocking pump.
 """
 
 from __future__ import annotations
@@ -176,6 +177,28 @@ class TtsTlsIO:
                 raise
         finally:
             self._owner.release()
+
+    @property
+    def local_closed(self) -> bool:
+        """Whether local release succeeded; not TLS shutdown or peer receipt."""
+        return self._socket is None and not self._close_failed
+
+    @contextmanager
+    def consume_nonblocking(self) -> Iterator[ssl.SSLSocket]:
+        """Lease verified TLS exclusively to a private pump, then close locally.
+
+        The caller must not retain the socket, change its nonblocking mode, or
+        call adapter operations within the lease. Unlike recv/sendall, normal
+        exit also consumes the transport. Busy-owner rejection leaves it alone.
+        """
+        with self._operation() as connection:
+            try:
+                yield connection
+            except BaseException:
+                self._abort()
+                raise
+            else:
+                self._release()
 
     def recv(self, size: int, deadline: float, cancelled: Event) -> bytes:
         """Read at most size bytes, including SSL-buffered bytes without select.

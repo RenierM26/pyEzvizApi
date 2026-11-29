@@ -81,16 +81,55 @@ def _relay_hostname(value: object) -> str | None:
     return None
 
 
-def _ordinary_tls_capability(support: object) -> bool:
+def _unique_support_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Ambiguous ordinary Talk capability metadata")
+        result[key] = value
+    return result
+
+
+def _invalid_support_constant(_value: str) -> object:
+    raise ValueError("Invalid ordinary Talk capability JSON constant")
+
+
+def ordinary_tts_tls_capability(support: object) -> bool | None:  # noqa: PLR0911
+    """Inspect advertised device mode only, never channel support or readiness.
+
+    None means missing, malformed or ambiguous; False means an explicit valid
+    list excludes ordinary mode 3. Neither proves another route unsupported.
+    Conflicting aliases and duplicate JSON members fail closed, including
+    escaped names. This is observation of caller-supplied data, not provenance.
+    """
     if isinstance(support, str):
+        if len(support) > _MAX_START_REPLY:
+            return None
         try:
-            support = json.loads(support)
+            support = json.loads(
+                support,
+                object_pairs_hook=_unique_support_members,
+                parse_constant=_invalid_support_constant,
+            )
         except (ValueError, RecursionError):
-            return False
+            return None
     if not isinstance(support, dict):
-        return False
-    mode = support.get("964", support.get("support_tls_media"))
-    return isinstance(mode, str) and "3" in mode.split(",")
+        return None
+    values = [support[key] for key in ("964", "support_tls_media") if key in support]
+    if not values:
+        return None
+    modes: list[frozenset[str]] = []
+    for value in values:
+        if (
+            not isinstance(value, str)
+            or len(value) > 1024
+            or re.fullmatch(r"(?:0|[1-9][0-9]*)(?:,(?:0|[1-9][0-9]*))*", value, re.ASCII) is None
+        ):
+            return None
+        modes.append(frozenset(value.split(",")))
+    if any(mode != modes[0] for mode in modes[1:]):
+        return None
+    return "3" in modes[0]
 
 
 def device_tts_relay(inventory: Mapping[str, object], serial: str) -> TtsRelay | None:
@@ -109,9 +148,7 @@ def device_tts_relay(inventory: Mapping[str, object], serial: str) -> TtsRelay |
     if not isinstance(devices, list) or not isinstance(tts, dict):
         return None
     matches = [
-        item
-        for item in devices
-        if isinstance(item, dict) and item.get("deviceSerial") == serial
+        item for item in devices if isinstance(item, dict) and item.get("deviceSerial") == serial
     ]
     entry = tts.get(serial)
     if len(matches) != 1 or not isinstance(entry, dict):
@@ -120,7 +157,13 @@ def device_tts_relay(inventory: Mapping[str, object], serial: str) -> TtsRelay |
     ordinary, tls = _port(entry.get("port")), _port(entry.get("tlsPort"))
     if hostname is None or (ordinary is None and tls is None):
         return None
-    return TtsRelay(hostname, ordinary, tls, _ordinary_tls_capability(matches[0].get("supportExt")), serial)
+    return TtsRelay(
+        hostname,
+        ordinary,
+        tls,
+        ordinary_tts_tls_capability(matches[0].get("supportExt")) is True,
+        serial,
+    )
 
 
 @dataclass(frozen=True)
@@ -192,8 +235,10 @@ class TtsStartReply:
 
 
 def _ascii_json_field(value: str, limit: int) -> bool:
-    return len(value) <= limit and bool(_JSON_ASCII.fullmatch(value)) and not (
-        '"' in value or "\\" in value
+    return (
+        len(value) <= limit
+        and bool(_JSON_ASCII.fullmatch(value))
+        and not ('"' in value or "\\" in value)
     )
 
 
@@ -222,9 +267,9 @@ def build_tts_extended_start(url: str, *, timestamp: int, uuid: str) -> bytes:
 
     _check_talk_url(url)
     _check_start_fields(timestamp=timestamp, uuid=uuid)
-    body = (
-        f'{{\r\n"url":"{url}",\r\n"timestamp":"{timestamp}",\r\n"uuid":"{uuid}"\r\n}}'
-    ).encode("ascii")
+    body = (f'{{\r\n"url":"{url}",\r\n"timestamp":"{timestamp}",\r\n"uuid":"{uuid}"\r\n}}').encode(
+        "ascii"
+    )
     return _client_frame(_CLIENT_CONTROL, _EXTENDED_START, body)
 
 
@@ -243,7 +288,9 @@ def build_tts_full_duplex_audio(audio: bytes) -> bytes:
     return _client_frame(_CLIENT_AUDIO, _FULL_DUPLEX_AUDIO, audio)
 
 
-def _read_exact(recv: Callable[[int], bytes], size: int, *, allow_eof: bool = False) -> bytes | None:
+def _read_exact(
+    recv: Callable[[int], bytes], size: int, *, allow_eof: bool = False
+) -> bytes | None:
     data = bytearray()
     while len(data) < size:
         remaining = size - len(data)

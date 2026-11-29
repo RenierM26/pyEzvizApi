@@ -8,6 +8,7 @@ import math
 import socket
 import ssl
 import time
+from typing import cast
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.cloud._tts import (
@@ -50,8 +51,11 @@ def _resolve_relay(hostname: str, port: int) -> list[tuple[int, _RelayAddress]]:
                 and (len(address) != 4 or ip.ipv4_mapped is not None or ip.scope_id or address[3])
             )
         ):
-            raise PyEzvizError("Ordinary Talk TLS relay did not resolve only to public unicast addresses")
-        targets.append((family, address))
+            raise PyEzvizError(
+                "Ordinary Talk TLS relay did not resolve only to public unicast addresses"
+            )
+        # getaddrinfo's type includes non-IP families; the checks above exclude them.
+        targets.append((family, cast(_RelayAddress, address)))  # type: ignore[redundant-cast]
     if not targets:
         raise PyEzvizError("Ordinary Talk TLS relay did not resolve to an address")
     return targets

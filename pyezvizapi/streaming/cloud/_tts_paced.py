@@ -202,11 +202,13 @@ def exchange_tts_paced(  # noqa: PLR0912, PLR0913 - explicit private lifecycle c
     Pre-admission validation/time/cancel/owner errors raise leaving caller ownership.
     """
     _validate(outgoing_audio, mode, limits, deadline, cancelled)
+    if type(audio_code) is not TtsAudioCode:
+        raise ValueError("Explicit ordinary G.711 audio code required")
     try:
         preset = tts_media_preset(audio_code)
     except PyEzvizError:
         raise ValueError("Explicit ordinary G.711 audio code required") from None
-    if type(audio_code) is not TtsAudioCode or preset.codec not in {"pcm_mulaw", "pcm_alaw"}:
+    if preset.codec not in {"pcm_mulaw", "pcm_alaw"}:
         raise ValueError("Explicit ordinary G.711 audio code required")
     if (
         isinstance(max_lateness, bool)

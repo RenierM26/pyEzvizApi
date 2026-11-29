@@ -118,7 +118,8 @@ class LegacyRelayTalkSession:
     encoded bodies, not independently authenticated or decoded audio.
 
     One thread owns calls. cancel is thread-safe; close can request cancellation
-    and wait a bounded time for that owner. Socket I/O is polled for cancel.
+    and wait a bounded time for that owner. Established socket I/O is polled
+    for cancel; TCP connect is blocking and deadline-limited.
     Account HTTP and system DNS cannot be forcibly interrupted; elapsed budgets
     are checked afterwards. No workers or automatic reconnect are created.
     """

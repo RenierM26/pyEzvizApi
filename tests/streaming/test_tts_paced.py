@@ -374,6 +374,35 @@ def test_start_also_counts_against_post_start_record_limit(
     assert not result.stop_attempted
 
 
+def test_audio_code_subclass_is_rejected_without_field_access(
+    rig: tuple[Clock, Socket, Lease],
+) -> None:
+    """The exact-type gate must precede arbitrary subclass attribute hooks."""
+
+    class CallbackCode(TtsAudioCode):
+        def __getattribute__(self, name: str) -> object:
+            if name in {"value", "source"}:
+                raise AssertionError("Audio-code subclass fields must not be read")
+            return super().__getattribute__(name)
+
+    _, connection, lease = rig
+    with pytest.raises(ValueError, match=r"Explicit ordinary G\.711 audio code required"):
+        exchange_tts_paced(
+            cast(TtsTlsIO, lease),
+            _URL,
+            _UNITS,
+            timestamp=1,
+            uuid="synthetic-client",
+            audio_code=CallbackCode(1, "audio_code_value"),
+            mode="tls_plain",
+            limits=_LIMITS,
+            deadline=12,
+            cancelled=Event(),
+        )
+    assert lease.entries == 0 and not lease.local_closed
+    assert connection.frames == []
+
+
 @pytest.mark.parametrize("body", [b"x", b"x" * 159, b"x" * 161, b"x" * 320, bytearray(160)])
 def test_invalid_units_do_not_consume(rig: tuple[Clock, Socket, Lease], body: bytes) -> None:
     _, _, lease = rig

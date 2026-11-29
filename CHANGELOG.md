@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add Android-backed battery telemetry and health, capability-aware work modes
+  and Custom schedules, timed wake-up and time-lapse, charge history and
+  remaining-life estimates, Peak mode, and battery accessory management.
 - Add Android-backed intercom and RF-chime speaker volume helpers and the
   doorbell Talk Mode picker.
 - Add capability-aware warning-tone options and a checked setter, an existing

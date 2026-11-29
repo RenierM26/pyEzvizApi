@@ -1,28 +1,31 @@
 # Battery controls in EZVIZ Android
 
-This audit covers the retained Android 7.6.9.1104 RevisionSetting bundle.
-Availability depends on the product profile, firmware, and account. The SDK
-tests verify prepared requests offline; no live hardware writes were made.
+These helpers follow the Android 7.6.9.1104 RevisionSetting battery menus and
+the RevisionCommonSetting battery chart. Availability depends on the product
+profile, firmware, and account. Prepared requests were tested offline; the new
+controls have not been validated with live hardware writes.
 
-| App surface | SDK coverage |
+| App surface | SDK module and helpers |
 | --- | --- |
-| Battery percentage and charging | `battery_telemetry(snapshot)` reads `powerRemaining`, `powerType`, and `powerStatus` without I/O. Missing or invalid percentages stay unknown. Type 1/status 1 is charging; type 1/status 2 is full. Other status codes remain available without a guessed charging flag. |
-| Camera work-mode picker | `reported_battery_work_mode` reads the numeric mode independently of `battery_work_mode_options`. `set_battery_work_mode` validates advertised choices and uses the app's query PUT. Existing client and camera methods keep their legacy contracts. |
-| Lock energy-mode picker | On a profile advertising `Video/1/EnergySaving/EnergyModeCfg`, use `get_battery_energy_mode` and `set_battery_energy_mode`. They use `normal`, `super-saving`, and `user`, not numeric camera mode IDs. |
-| Low-battery and temperature keep-alive | `get_battery_status` reads `BatteryMgr/BatteryStatus`; select `Video/1` or `global/0` from the profile. No fallback is attempted after a failure. The previous generic keep-alive getter remains available. |
-| Battery health / report time | `get_battery_details` returns separate `Video/1/PowerMgr/BatteryDetails` rows on a profile exposing it. It does not collapse multiple batteries into one percentage. |
-| Advanced low-battery power saving | `get_advanced_power_saving` and `set_advanced_power_saving` use `Video/1/PowerMgr/AdvancedPowerSavingParam`. The setter reads and preserves sibling fields; the Android threshold choices are 10, 20, 30, or 40 percent. |
-| Wake-up, custom schedules and time-lapse | Separate controls. The app reads `EnergySaving/WakeupStrategyCfg`, `BatCustomSpecial/WorkRecordMode`, and `BatCustomSpecial/TimeLapseMode`. No dedicated editor is included; the numeric setter does not enter Custom mode. An awake-time extension already exists as `delay_battery_device_sleep`; it is not a wake-up schedule. |
-| Estimates, history, peak mode, battery banks | Not exposed by the new helpers. The app has distinct screens for these, including the statistics prediction endpoint and accessory pairing, not additional values in the numeric mode picker. |
+| Percentage, charging, and reported camera mode | `devices.battery`: `battery_telemetry` and `reported_battery_work_mode` use the device snapshot without I/O. Missing or invalid readings stay unknown. Supply type 1/status 1 is charging; type 1/status 2 is full. |
+| Camera work-mode picker | `devices.battery`: `battery_work_mode_options` and `set_battery_work_mode` validate advertised non-Custom choices. The legacy client and camera methods keep their contracts. |
+| Lock energy-mode picker | `devices.battery`: `get_battery_energy_mode` and `set_battery_energy_mode` use `Video/1/EnergySaving/EnergyModeCfg` on a profile exposing it. The values are `normal`, `super-saving`, and `user`, not numeric camera modes. |
+| Keep-alive and health | `devices.battery`: `get_battery_status` reads `BatteryMgr/BatteryStatus` at the profile's `Video/1` or `global/0` route. `get_battery_details` returns separate `PowerMgr/BatteryDetails` rows. Neither guesses a route after failure. |
+| Advanced power saving | `devices.battery`: `get_advanced_power_saving` and `set_advanced_power_saving` read and patch `Video/1/PowerMgr/AdvancedPowerSavingParam`. Threshold choices are 10, 20, 30, and 40 percent. |
+| Custom schedule | `devices.battery_schedules`: `get_battery_work_schedule`, `set_battery_work_schedule`, and `activate_custom_battery_work_mode`. |
+| Timed wake-up and time-lapse | `devices.battery`: `get_battery_wakeup_strategy`, `set_battery_wakeup_strategy`, `get_battery_time_lapse`, and `set_battery_time_lapse`. |
+| History and remaining battery life | `devices.battery_statistics`: `get_battery_history` and `get_battery_estimates`. |
+| Peak mode | `devices.battery`: `supports_battery_peak_mode`, `reported_battery_peak_mode`, and `set_battery_peak_mode`. |
+| Battery bank and battery bar | `devices.battery_bank`: `get_battery_bank_details`, `get_battery_bank_description`, `bind_battery_bank`, `reconnect_battery_bank`, and `unbind_battery_bank`. |
 
-All new helpers live in `pyezvizapi.devices.battery`. Choose the getter that
-matches the device's profile rather than probing every route at each poll.
+The module paths above are relative to `pyezvizapi`. Consult the matching
+profile rather than polling every possible route. For snapshot helpers, use
+the raw per-device result from `client.get_device_infos(serial)`.
 
 ## Numeric mode families
 
-The numbers in support flags are **tokens**, not the values to send. The
-main `workModeViewModel` checks 687 before 502 before 797 on non-lock
-devices. The mappings below are token → mode code:
+Support flags hold **tokens**, not the values to send. Android checks 687
+before 502 before 797 for non-lock devices. The token → mode mappings are:
 
 - 687: 8→7 (AOV), 2→5 or 9→1 (Standard; token 2 takes precedence),
   1→3 (Saving), 3→2 (Normal), 10→4 (Custom).
@@ -30,7 +33,135 @@ devices. The mappings below are token → mode code:
   (Saving), 4→3 (Super Saving), 10→4 (Custom).
 - 797: 1→2 (Normal), 2→5 (Battery).
 
-The existing enum names are stable SDK identifiers, not display labels:
-in particular, mode 5 is not universally Hibernate. Unknown reported codes
-do not create write options. Custom is advertised separately from its
-schedule prerequisite; omit it from a simple writable dropdown.
+The enum names are stable SDK identifiers, not display labels. For example,
+`PLUGGED_IN` is the legacy enum name of code 2, even on models where it is
+labelled Normal. Unknown reported values are not writable options.
+
+## Custom work-mode schedules
+
+Use the type-17 plan (not the read-only `BatCustomSpecial/WorkRecordMode`
+mapping). Pass the selected devconfig channel and the matching Android
+editor's overnight behavior explicitly. The general Custom editor allows
+overnight windows; some products use a same-day editor. Check the actual
+device menu for model-specific picker restrictions. Each of the four
+possible slots uses an advertised non-Custom mode, minute-precision local
+wall times, and ISO weekdays (Monday 1, Sunday 7). Overnight slots count
+towards both days; slots must not overlap or share endpoints.
+
+`get_battery_work_schedule` returns the raw plan group
+(`enable` and `timingBasicPlanVos`), or `None` if no plan is returned.
+Replacing the slots does not select Custom. Activation re-reads the chosen
+channel's plan and requires an enabled, valid, nonempty plan. To clear it,
+first switch to a non-Custom mode on that channel, then pass an empty list.
+The SDK checks the current mode before clearing. This is not an atomic
+transaction with other app or SDK clients.
+
+For example, this explicit device write uses the overnight editor and
+assumes the inventory advertises both code 2 and Custom:
+
+```python
+from datetime import time
+
+from pyezvizapi.constants import BatteryCameraWorkMode
+from pyezvizapi.devices.battery_schedules import (
+    BatteryWorkSlot,
+    activate_custom_battery_work_mode,
+    set_battery_work_schedule,
+)
+
+
+def configure_weeknight_schedule(client, serial, inventory, channel):
+    slots = [
+        BatteryWorkSlot(time(22), time(6), (1, 2, 3, 4, 5),
+                        BatteryCameraWorkMode.PLUGGED_IN),
+    ]
+    set_battery_work_schedule(client, serial, slots, inventory, channel=channel, overnight=True)
+    activate_custom_battery_work_mode(client, serial, inventory, channel=channel, overnight=True)
+```
+
+## Timed wake-up and time-lapse
+
+- **Timed wake-up:** `Video/1/EnergySaving/WakeupStrategyCfg` reports Boolean
+  `enabled` and a numeric `interval`. Use `battery_wakeup_interval_options`
+  with the target device inventory to get the picker values (seconds; `666`
+  is the app's Auto choice). Use `legacy_picker=True` on both the options
+  helper and the setter only if the device uses the older dedicated picker.
+  The optional `audio_enabled` patches the profile's AOV audio setting only
+  when the device reports a recognized `audioEnable` value. It does not
+  toggle the global microphone. Turn AOV audio off before changing timed
+  wake-up if the device reports AOV audio active. This property is separate
+  from PIR/radar event sensitivity and the legacy
+  `delay_battery_device_sleep` awake-time extension.
+- **Time-lapse:** On a profile exposing
+  `Video/1/BatCustomSpecial/TimeLapseMode`, code 0 is off, 1 is on, and 2 is
+  locked on. The switch cannot change state 2. When on, the interval can be
+  set to 4, 12, 24, 60, or 300 seconds without clearing state 2. On inventory
+  advertising time-lapse, the checked numeric work-mode writers read the
+  live setting and refuse work-mode changes while it is active.
+
+Both setters read the current object before updating it, keep unrelated fields,
+and skip unchanged writes. The generic [camera property APIs](camera-app-controls.md)
+are unchanged.
+
+## History and remaining-life estimates
+
+`get_battery_history(client, serial, days=1)` requests 24 hourly buckets;
+`days=14` requests daily buckets. Android's seven-day view sorts the daily
+response by `timePoint` and drops the oldest seven rows; it does not use
+a separate endpoint. Returned `timePoint` and `electricity` values keep the
+server order and types, with no gap filling. Use an aware `end` datetime
+to control the chart timezone; it otherwise uses the process's local timezone.
+
+`get_battery_estimates` requests the server's predictions for all ten
+forecast mode IDs. `remainValue` is in hours. These IDs are **not** work-mode
+codes: e.g. the 687 picker uses forecast ID 2 for work modes 5 and 1,
+ID 1 for work mode 3, and ID 4 for work mode 2. It does not show a forecast
+for Custom or AOV. Android gates the forecast on support flag 722 in the
+energy-mode battery menu. Empty responses are not zero charge or zero hours.
+
+```python
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from pyezvizapi.devices.battery_statistics import get_battery_history
+
+
+def daily_battery_samples(client, serial, zone):
+    end = datetime.now(ZoneInfo(zone))
+    return get_battery_history(client, serial, days=14, end=end)
+```
+
+## Peak mode
+
+Support flag 691 and reported switch 800 are independent. Read switch 800
+with `reported_battery_peak_mode`; an absent or unrecognized state is
+`None`. Use `set_battery_peak_mode(..., enabled=True)` for an owner
+device, and set `shared=True` only for a shared device where the account
+can change this setting. The write uses the account scope, **not** a lens
+channel, and does not fall back to the legacy switch endpoint.
+
+## Battery bank and battery bar
+
+The app exposes the accessory family on cameras with support flags 742 or 785.
+`get_battery_bank_details` selects the type-2 row from
+`PowerMgr/BatteryDetails`; use `get_battery_bank_description` for the
+model, accessory serial number and firmware shown in the app. The vendor
+fields include `boundingStatus` (`bounding` means paired, `unbound` means not
+paired) and `commnuicationStatus` (0 means connected). Readers use the
+profile-selected resource if provided, or `Video/1` if no profile is supplied.
+
+For **writes**, pass the camera's decoded product profile for its actual
+model and firmware. In `client.get_page_list()`, find `deviceType` and
+`version` for the serial in `deviceInfos`, then select
+`PRODUCTS_INFO["PV(productId=<deviceType>, version=<version>)"]["profile"]`.
+The profile must advertise the action and `PowerMgr/BatteryDetails`.
+Reconnect and unbind also require `InfoMgr/DeviceDescription` and check its
+fresh serial against the caller's explicit accessory serial.
+
+Binding requires the serial, verification code, and `CS-PB…` or `CS-PBC…`
+model from the accessory label/QR. It will not replace a reported bound
+accessory. Keep the verification code private. Accessory actions do not
+follow redirects or retry on authorization failure. A successful action
+response acknowledges the request, not the physical pairing, reconnection,
+or removal. Read `get_battery_bank_details` again to check the outcome
+before considering a retry.

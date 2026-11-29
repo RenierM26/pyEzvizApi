@@ -154,6 +154,7 @@ readback where available.
 | Identify a lens, route point movement, or choose a capture channel | [Camera channels](camera-channels.md), [point PTZ](ptz-point-control.md) |
 | Change camera switches, AI detection, or image settings | [Switches](device-switches.md), [AI detection](ai-detection.md), [image controls](image-controls.md) |
 | Read or set recording schedules, patrol, or privacy masks | [Camera app controls](camera-app-controls.md) |
+| Read charge, view battery history, or configure work schedules, wake-up, time-lapse, Peak or battery accessories | [Android battery controls](battery-controls.md) |
 | Set a microphone, speaker, ringtone, chime, warning schedule, or siren linkage | [Android audio controls](audio-controls.md) |
 | Upload, list, or delete custom alarm recordings | [Custom alarm recordings](camera-app-controls.md#list-and-delete-custom-alarm-recordings) |
 | Send and receive live audio or apply an outgoing voice effect | [LAN two-way talk](streaming.md#lan-two-way-talk), [local voice effects](talk-routes.md#apply-an-optional-outgoing-voice-effect) |

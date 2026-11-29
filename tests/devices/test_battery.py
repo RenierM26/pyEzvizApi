@@ -131,3 +131,174 @@ def test_power_saving_refuses_incomplete_policy(device_requests):
     with pytest.raises(PyEzvizError, match="reported low-battery policy"):
         battery.set_advanced_power_saving(client, "CAM123", threshold=30)
     assert [request.method for request in sent] == ["GET"]
+
+
+@pytest.mark.parametrize(
+    ("variant", "expected"),
+    [
+        (0, (4, 8, 20, 40, 60, 180, 300)),
+        ("1", (666, 4, 8, 20, 40, 60, 180, 300)),
+        (2, (666, 1, 2, 4, 8, 20, 40, 60, 180, 300)),
+        (3, (666, 8, 20, 40, 60, 180, 300)),
+    ],
+)
+def test_wakeup_interval_picker_variants(variant, expected):
+    data = {"deviceInfos": {"supportExt": {"809": variant}}}
+    assert battery.battery_wakeup_interval_options(data) == expected
+    assert battery.battery_wakeup_interval_options(data, legacy_picker=True) == (
+        *range(4, 60, 4),
+        60,
+        120,
+        180,
+        240,
+        300,
+    )
+
+
+def test_wakeup_updates_only_requested_fields_using_a_fresh_read(device_requests):
+    client, sent, replies = device_requests
+    data = {"deviceInfos": {"deviceSerial": "CAM123", "supportExt": {"809": 2}}}
+    original = {"enabled": False, "interval": 20, "audioEnable": "off", "vendor": 42}
+    first = {**original, "enabled": True}
+    replies.extend([{**_OK, "data": original}, _OK, {**_OK, "data": first}, _OK])
+    battery.set_battery_wakeup_strategy(client, "CAM123", enabled=True, device_data=data)
+    battery.set_battery_wakeup_strategy(client, "CAM123", interval=666, device_data=data)
+    assert [request.method for request in sent] == ["GET", "PUT", "GET", "PUT"]
+    assert {urlsplit(request.url).path for request in sent} == {
+        "/v3/iot-feature/feature/CAM123/Video/1/EnergySaving/WakeupStrategyCfg",
+    }
+    assert json.loads(sent[1].body) == {"value": first}
+    assert json.loads(sent[3].body) == {"value": {**first, "interval": 666}}
+
+
+def test_wakeup_aov_audio_preserves_half_on_until_explicitly_disabled(device_requests):
+    client, sent, replies = device_requests
+    half_on = {"enabled": True, "interval": 20, "audioEnable": "halfOn"}
+    off = {**half_on, "audioEnable": "off", "interval": 40}
+    replies.extend([{**_OK, "data": half_on}] * 3 + [_OK, {**_OK, "data": off}, _OK])
+    battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=True)
+    with pytest.raises(PyEzvizError, match="Turn off AOV audio"):
+        battery.set_battery_wakeup_strategy(client, "CAM123", interval=40)
+    battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=False, interval=40)
+    battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=True)
+    assert [request.method for request in sent] == ["GET", "GET", "GET", "PUT", "GET", "PUT"]
+    assert json.loads(sent[3].body) == {"value": off}
+    assert json.loads(sent[5].body) == {"value": {**off, "audioEnable": "on"}}
+
+
+def test_wakeup_rejects_unknown_audio_schema_or_variant(device_requests):
+    client, sent, replies = device_requests
+    with pytest.raises(ValueError, match="supported picker value"):
+        battery.set_battery_wakeup_strategy(client, "CAM123", interval=666)
+    with pytest.raises(ValueError, match="Specify"):
+        battery.set_battery_wakeup_strategy(client, "CAM123")
+    assert not sent
+    replies.extend([{**_OK, "data": {"enabled": True, "interval": 4}}, {**_OK, "data": None}])
+    with pytest.raises(PyEzvizError, match="does not report a supported AOV"):
+        battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=True)
+    with pytest.raises(PyEzvizError, match="Invalid WakeupStrategyCfg"):
+        battery.get_battery_wakeup_strategy(client, "CAM123")
+    assert [request.method for request in sent] == ["GET", "GET"]
+
+
+def test_lapse_interval_preserves_locked_state_and_sibling_fields(device_requests):
+    client, sent, replies = device_requests
+    locked = {"enable": 2, "interval": 12, "vendor": True}
+    replies.extend([{**_OK, "data": locked}] * 3 + [_OK])
+    assert battery.get_battery_time_lapse(client, "CAM123") == locked
+    with pytest.raises(PyEzvizError, match="locked"):
+        battery.set_battery_time_lapse(client, "CAM123", enabled=False)
+    battery.set_battery_time_lapse(client, "CAM123", interval=24)
+    assert [request.method for request in sent] == ["GET", "GET", "GET", "PUT"]
+    assert {urlsplit(request.url).path for request in sent} == {
+        "/v3/iot-feature/feature/CAM123/Video/1/BatCustomSpecial/TimeLapseMode",
+    }
+    assert json.loads(sent[-1].body) == {"value": {**locked, "interval": 24}}
+
+
+def test_lapse_requires_enabled_state_and_uses_numeric_toggle(device_requests):
+    client, sent, replies = device_requests
+    off = {"enable": 0, "interval": 12}
+    enabled = {"enable": 1, "interval": 60}
+    replies.extend([{**_OK, "data": off}] * 2 + [_OK, {**_OK, "data": enabled}, _OK])
+    with pytest.raises(PyEzvizError, match="Enable time-lapse before"):
+        battery.set_battery_time_lapse(client, "CAM123", interval=60)
+    battery.set_battery_time_lapse(client, "CAM123", enabled=True, interval=60)
+    battery.set_battery_time_lapse(client, "CAM123", enabled=False)
+    assert [request.method for request in sent] == ["GET", "GET", "PUT", "GET", "PUT"]
+    assert json.loads(sent[2].body) == {"value": enabled}
+    assert json.loads(sent[4].body) == {"value": {"enable": 0, "interval": 60}}
+
+
+def test_lapse_refuses_unrecognized_state_and_bad_arguments(device_requests):
+    client, sent, replies = device_requests
+    with pytest.raises(ValueError, match="supported picker value"):
+        battery.set_battery_time_lapse(client, "CAM123", interval=13)
+    with pytest.raises(ValueError, match="enabled must be"):
+        battery.set_battery_time_lapse(client, "CAM123", enabled=1)  # type: ignore[arg-type]
+    assert not sent
+    replies.extend(
+        [
+            {**_OK, "data": {"enable": 3, "interval": 12}},
+            {**_OK, "data": {"enable": False, "interval": 12}},
+        ]
+    )
+    with pytest.raises(PyEzvizError, match="Unknown time-lapse state"):
+        battery.set_battery_time_lapse(client, "CAM123", interval=60)
+    with pytest.raises(PyEzvizError, match="Invalid TimeLapseMode"):
+        battery.get_battery_time_lapse(client, "CAM123")
+    assert [request.method for request in sent] == ["GET", "GET"]
+
+
+def test_work_mode_changes_are_blocked_by_fresh_active_time_lapse(device_requests):
+    client, sent, replies = device_requests
+    data = {
+        "deviceInfos": {"supportExt": {"687": "8"}},
+        "FEATURE_INFO": {"1": {"Video": {"BatCustomSpecial": {"TimeLapseMode": {"enable": 0}}}}},
+    }
+    replies.append({**_OK, "data": {"enable": 2, "interval": 12}})
+    with pytest.raises(PyEzvizError, match="Turn off time-lapse"):
+        battery.set_battery_work_mode(client, "CAM123", Mode.ALWAYS_ON_VIDEO, data)
+    assert [request.method for request in sent] == ["GET"]
+
+
+def test_peak_reads_inventory_and_does_not_infer_state_from_capability():
+    data = {
+        "deviceInfos": {"supportExt": {"691": "2"}},
+        "SWITCH": [
+            {"type": 800, "channelNo": 1, "enable": 1},
+            {"type": 800, "channelNo": 0, "enable": False},
+        ],
+    }
+    assert battery.supports_battery_peak_mode(data)
+    assert battery.reported_battery_peak_mode(data) is False
+    assert battery.reported_battery_peak_mode(data, channel=1) is True
+    assert battery.reported_battery_peak_mode(data, channel=2) is None
+    assert (
+        battery.reported_battery_peak_mode({"switchStatusInfos": [{"type": 800, "enable": 2}]})
+        is None
+    )
+    assert (
+        battery.reported_battery_peak_mode({"switchStatusInfos": [{"type": 800, "enable": "1"}]})
+        is True
+    )
+    assert not battery.supports_battery_peak_mode({"supportExt": {"691": True}})
+    assert not battery.supports_battery_peak_mode({"supportExt": {"691": 0}})
+
+
+def test_peak_uses_account_scope_and_never_falls_back_to_legacy_write(device_requests):
+    client, sent, replies = device_requests
+    data = {"deviceInfos": {"deviceSerial": "CAM123", "supportExt": {"691": 1}}}
+    with pytest.raises(PyEzvizError, match="does not advertise"):
+        battery.set_battery_peak_mode(client, "CAM123", {}, enabled=True)
+    with pytest.raises(ValueError, match="must be bools"):
+        battery.set_battery_peak_mode(client, "CAM123", data, enabled=True, shared=2)  # type: ignore[arg-type]
+    assert not sent
+    replies.extend([_OK, {"meta": {"code": 403}}])
+    battery.set_battery_peak_mode(client, "CAM123", data, enabled=True)
+    with pytest.raises(PyEzvizError, match="Could not set the switch"):
+        battery.set_battery_peak_mode(client, "CAM123", data, enabled=False, shared=True)
+    assert [(request.method, urlsplit(request.url).path, request.body) for request in sent] == [
+        ("PUT", "/v3/devices/CAM123/0/1/800/switchStatus", None),
+        ("PUT", "/v3/devices/CAM123/1/0/800/switchStatus", None),
+    ]

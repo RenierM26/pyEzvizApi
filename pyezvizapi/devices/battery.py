@@ -11,6 +11,7 @@ from pyezvizapi.constants import BatteryCameraWorkMode, SupportExt
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.features import optionals_mapping, resolve_channel
 from pyezvizapi.devices.firmware import integer_code
+from pyezvizapi.devices.payload import switch_rows
 from pyezvizapi.exceptions import PyEzvizError
 
 if TYPE_CHECKING:
@@ -65,34 +66,61 @@ def _tokens(view: SupportExtView, capability: int) -> set[str]:
     return {token for item in str(value).split(",") if (token := item.strip())}
 
 
-def battery_work_mode_options(
-    device_data: Mapping[str, Any],
-) -> tuple[BatteryCameraWorkMode, ...]:
-    """Return advertised numeric choices, not inferred from the current state.
-
-    Lock categories have a separate profile-backed picker and are excluded
-    conservatively. A custom choice also needs a configured plan to select it.
-    """
+def _work_mode_family(device_data: Mapping[str, Any]) -> tuple[int, set[str]] | None:
     info = device_data.get("deviceInfos", device_data)
     category = device_data.get("device_category")
     if category is None and isinstance(info, Mapping):
         category = info.get("deviceCategory")
     if category in ("DoorLock", "VideoLock"):
-        return ()
+        return None
     support = SupportExtView.from_camera_data(device_data)
-    for capability, codes in (
-        (SupportExt.SupportNewWorkMode.value, _MODERN),
-        (SupportExt.SupportWorkModeList.value, _LEGACY),
-        (797, _SD7),
+    for family in (SupportExt.SupportNewWorkMode.value, SupportExt.SupportWorkModeList.value, 797):
+        if tokens := _tokens(support, family):
+            return family, tokens
+    return None
+
+
+def battery_work_mode_options(
+    device_data: Mapping[str, Any],
+) -> tuple[BatteryCameraWorkMode, ...]:
+    """Return advertised numeric choices, not inferred from current state.
+
+    Lock categories have a separate profile-backed picker and are excluded
+    conservatively. A custom choice also needs a configured plan to select it.
+    """
+    family = _work_mode_family(device_data)
+    if family is None:
+        return ()
+    capability, tokens = family
+    if capability == SupportExt.SupportNewWorkMode.value:
+        codes = _MODERN
+        if "2" in tokens:
+            tokens.discard("9")
+    else:
+        codes = _LEGACY if capability == SupportExt.SupportWorkModeList.value else _SD7
+    return tuple(BatteryCameraWorkMode(code) for token, code in codes.items() if token in tokens)
+
+
+def _require_battery_inventory(serial: str, device_data: Mapping[str, Any]) -> None:
+    info = device_data.get("deviceInfos", device_data)
+    if isinstance(info, Mapping) and info.get("deviceSerial", serial) != serial:
+        raise ValueError("Battery inventory must match the requested device")
+
+
+def _require_time_lapse_inactive(
+    client: EzvizClient, serial: str, device_data: Mapping[str, Any]
+) -> None:
+    # The picker is disabled while time-lapse is active. Read only on a
+    # snapshot that actually reports the property; never probe other profiles.
+    feature: Any = device_data.get("FEATURE_INFO")
+    for key in ("1", "Video", "BatCustomSpecial"):
+        feature = feature.get(key) if isinstance(feature, Mapping) else None
+    if (
+        isinstance(feature, Mapping)
+        and "TimeLapseMode" in feature
+        and get_battery_time_lapse(client, serial)["enable"] != 0
     ):
-        tokens = _tokens(support, capability)
-        if tokens:
-            if codes is _MODERN and "2" in tokens:
-                tokens.discard("9")
-            return tuple(
-                BatteryCameraWorkMode(code) for token, code in codes.items() if token in tokens
-            )
-    return ()
+        raise PyEzvizError("Turn off time-lapse before changing the battery work mode")
 
 
 def set_battery_work_mode(
@@ -101,14 +129,16 @@ def set_battery_work_mode(
     """Select an advertised non-custom mode via Android's query-based route."""
     if not isinstance(mode, BatteryCameraWorkMode):
         raise ValueError("mode must be a BatteryCameraWorkMode")
-    info = device_data.get("deviceInfos", device_data)
-    if isinstance(info, Mapping) and info.get("deviceSerial", serial) != serial:
-        raise ValueError("Battery inventory must match the requested device")
+    _require_battery_inventory(serial, device_data)
     if mode not in battery_work_mode_options(device_data):
         raise PyEzvizError("Device does not advertise the requested battery work mode")
     if mode is BatteryCameraWorkMode.CUSTOM:
         raise PyEzvizError("Custom work mode requires a configured device schedule")
-    client.set_device_key_value(serial, resolve_channel(device_data), _MODE_KEY, str(mode.value))
+    with client._battery_config_lock:  # noqa: SLF001 - serialize with Custom schedule edits
+        _require_time_lapse_inactive(client, serial, device_data)
+        client.set_device_key_value(
+            serial, resolve_channel(device_data), _MODE_KEY, str(mode.value)
+        )
 
 
 class BatteryEnergyMode(StrEnum):
@@ -154,11 +184,13 @@ def get_battery_status(
     return data
 
 
-def get_battery_details(client: EzvizClient, serial: str) -> tuple[dict[str, Any], ...]:
-    """Read the per-battery details/health rows on a profile exposing BatteryDetails."""
-    data = client.get_device_feature_value(serial, "Video", "PowerMgr", "BatteryDetails").get(
-        "data"
-    )
+def get_battery_details(
+    client: EzvizClient, serial: str, *, resource_identifier: str = "Video", local_index: str = "1"
+) -> tuple[dict[str, Any], ...]:
+    """Read the per-battery details/health rows from the selected profile resource."""
+    data = client.get_device_feature_value(
+        serial, resource_identifier, "PowerMgr", "BatteryDetails", local_index=local_index
+    ).get("data")
     if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
         raise PyEzvizError("Invalid battery details response")
     return tuple(data)
@@ -198,3 +230,170 @@ def set_advanced_power_saving(
             client.set_iot_feature(
                 serial, "Video", "1", "PowerMgr", "AdvancedPowerSavingParam", {"value": updated}
             )
+
+
+_WAKEUP_INTERVALS = (4, 8, 20, 40, 60, 180, 300)
+_LEGACY_WAKEUP_INTERVALS = (*range(4, 60, 4), 60, 120, 180, 240, 300)
+_TIME_LAPSE_INTERVALS = (4, 12, 24, 60, 300)
+_PEAK_SWITCH = 800
+
+
+def battery_wakeup_interval_options(
+    device_data: Mapping[str, Any], *, legacy_picker: bool = False
+) -> tuple[int, ...]:
+    """Return the timed wake-up picker values in seconds (666 means Auto)."""
+    if legacy_picker:
+        return _LEGACY_WAKEUP_INTERVALS
+    variant = integer_code(SupportExtView.from_camera_data(device_data).get("809"))
+    if variant == 1:
+        return (666, *_WAKEUP_INTERVALS)
+    if variant == 2:
+        return (666, 1, 2, *_WAKEUP_INTERVALS)
+    if variant == 3:
+        return (666, *_WAKEUP_INTERVALS[1:])
+    return _WAKEUP_INTERVALS
+
+
+def _get_interval_config(
+    client: EzvizClient, serial: str, domain: str, key: str, *, enable_key: str
+) -> dict[str, Any]:
+    data = client.get_device_feature_value(serial, "Video", domain, key).get("data")
+    if not isinstance(data, dict) or type(data.get("interval")) is not int or data["interval"] < 0:
+        raise PyEzvizError(f"Invalid {key} configuration")
+    flag = data.get(enable_key)
+    valid = type(flag) is bool if enable_key == "enabled" else type(flag) is int and flag >= 0
+    if not valid:
+        raise PyEzvizError(f"Invalid {key} configuration")
+    return data
+
+
+def get_battery_wakeup_strategy(client: EzvizClient, serial: str) -> dict[str, Any]:
+    """Read the timed wake-up strategy of a device exposing WakeupStrategyCfg."""
+    return _get_interval_config(
+        client, serial, "EnergySaving", "WakeupStrategyCfg", enable_key="enabled"
+    )
+
+
+def _check_interval_update(
+    enabled: bool | None, interval: int | None, choices: tuple[int, ...]
+) -> None:
+    if enabled is not None and type(enabled) is not bool:
+        raise ValueError("enabled must be a bool")
+    if interval is not None and (type(interval) is not int or interval not in choices):
+        raise ValueError(f"interval must be a supported picker value: {choices}")
+
+
+def set_battery_wakeup_strategy(
+    client: EzvizClient,
+    serial: str,
+    *,
+    device_data: Mapping[str, Any] | None = None,
+    enabled: bool | None = None,
+    interval: int | None = None,
+    audio_enabled: bool | None = None,
+    legacy_picker: bool = False,
+) -> None:
+    """Patch timed wake-up and optional AOV audio without overwriting sibling fields.
+
+    Use the matching inventory for model-specific intervals. AOV audio is a
+    separate option within this property, not a change to the microphone switch.
+    """
+    if enabled is None and interval is None and audio_enabled is None:
+        raise ValueError("Specify enabled, interval or audio_enabled")
+    if audio_enabled is not None and type(audio_enabled) is not bool:
+        raise ValueError("audio_enabled must be a bool")
+    inventory = device_data if device_data is not None else {}
+    _require_battery_inventory(serial, inventory)
+    _check_interval_update(
+        enabled, interval, battery_wakeup_interval_options(inventory, legacy_picker=legacy_picker)
+    )
+    with client._battery_config_lock:  # noqa: SLF001 - serialize whole-object writes
+        current = get_battery_wakeup_strategy(client, serial)
+        updated = dict(current)
+        if audio_enabled is not None:
+            audio = current.get("audioEnable")
+            if audio not in ("off", "on", "halfOn"):
+                raise PyEzvizError("Device does not report a supported AOV audio setting")
+            if not audio_enabled:
+                updated["audioEnable"] = "off"
+            elif audio == "off":
+                updated["audioEnable"] = "on"
+        if enabled is not None:
+            updated["enabled"] = enabled
+        if interval is not None:
+            updated["interval"] = interval
+        if updated.get("audioEnable") in ("on", "halfOn") and any(
+            updated[field] != current[field] for field in ("enabled", "interval")
+        ):
+            raise PyEzvizError("Turn off AOV audio before changing the timed wake-up strategy")
+        if updated != current:
+            client.set_iot_feature(
+                serial, "Video", "1", "EnergySaving", "WakeupStrategyCfg", {"value": updated}
+            )
+
+
+def get_battery_time_lapse(client: EzvizClient, serial: str) -> dict[str, Any]:
+    """Read the time-lapse configuration, preserving numeric enable/lock codes."""
+    return _get_interval_config(
+        client, serial, "BatCustomSpecial", "TimeLapseMode", enable_key="enable"
+    )
+
+
+def set_battery_time_lapse(
+    client: EzvizClient, serial: str, *, enabled: bool | None = None, interval: int | None = None
+) -> None:
+    """Set time-lapse enable or sampling interval, preserving the current configuration."""
+    if enabled is None and interval is None:
+        raise ValueError("Specify enabled or interval")
+    _check_interval_update(enabled, interval, _TIME_LAPSE_INTERVALS)
+    with client._battery_config_lock:  # noqa: SLF001 - serialize whole-object writes
+        current = get_battery_time_lapse(client, serial)
+        updated = dict(current)
+        if current["enable"] not in (0, 1, 2):
+            raise PyEzvizError("Unknown time-lapse state")
+        if enabled is not None:
+            if current["enable"] == 2:
+                raise PyEzvizError("Time-lapse enable is locked by the device")
+            updated["enable"] = int(enabled)
+        if interval is not None:
+            if not updated["enable"]:
+                raise PyEzvizError("Enable time-lapse before changing its interval")
+            updated["interval"] = interval
+        if updated != current:
+            client.set_iot_feature(
+                serial, "Video", "1", "BatCustomSpecial", "TimeLapseMode", {"value": updated}
+            )
+
+
+def supports_battery_peak_mode(device_data: Mapping[str, Any]) -> bool:
+    """Check the Peak mode capability, independently of switch 800's state."""
+    flag = integer_code(SupportExtView.from_camera_data(device_data).get("691"))
+    return flag is not None and flag > 0
+
+
+def reported_battery_peak_mode(device_data: Mapping[str, Any], *, channel: int = 0) -> bool | None:
+    """Read switch 800 without I/O, preferring the specified inventory channel."""
+    rows = device_data.get("SWITCH", device_data.get("switchStatusInfos"))
+    row = switch_rows(rows, channel_no=channel).get(_PEAK_SWITCH)
+    enabled = row.get("enable") if row is not None else None
+    if type(enabled) is bool:
+        return enabled
+    code = integer_code(enabled)
+    return bool(code) if code in (0, 1) else None
+
+
+def set_battery_peak_mode(
+    client: EzvizClient,
+    serial: str,
+    device_data: Mapping[str, Any],
+    *,
+    enabled: bool,
+    shared: bool = False,
+) -> None:
+    """Set Peak mode through the app's owner (0) or shared (1) v3 switch route."""
+    if type(enabled) is not bool or type(shared) is not bool:
+        raise ValueError("enabled and shared must be bools")
+    _require_battery_inventory(serial, device_data)
+    if not supports_battery_peak_mode(device_data):
+        raise PyEzvizError("Device does not advertise battery Peak mode")
+    client.set_switch_v3(serial, _PEAK_SWITCH, enabled, channel=int(shared))

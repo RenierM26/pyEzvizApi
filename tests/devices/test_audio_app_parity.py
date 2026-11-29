@@ -218,3 +218,100 @@ def test_speaker_write_failure_propagates_without_another_route(device_requests)
         audio.set_speaker_volume(client, "CAM123", audio.SpeakerVolumeTarget.INTERCOM, 50)
     assert [request.method for request in sent] == ["GET", "PUT"]
     assert {urlsplit(request.url).path for request in sent} == {_VOLUME_PATH}
+
+
+def test_alarm_sound_choices_are_independent_of_reported_state(device_requests):
+    client, sent, replies = device_requests
+    mode = audio.SoundMode
+    snapshot = {
+        "STATUS": {"alarmSoundMode": 5},
+        "deviceInfos": {"supportExt": {"7": "1", "244": "1"}, "deviceCategory": "DBScreen"},
+    }
+    assert audio.reported_alarm_sound_mode(snapshot) is mode.UNKNOWN
+    assert audio.alarm_sound_options(snapshot) == (mode.SOFT, mode.SILENT)
+    for value in (mode.UNKNOWN, mode.CUSTOM, mode.PLAN, mode.INTENSE):
+        with pytest.raises(PyEzvizError, match="does not advertise"):
+            audio.set_alarm_sound_mode(client, "CAM123", value, snapshot)
+    assert not sent
+    replies.append(_OK)
+    audio.set_alarm_sound_mode(client, "CAM123", mode.SOFT, snapshot)
+    (request,) = sent
+    assert request.method == "PUT"
+    assert urlsplit(request.url).path == "/v3/devices/CAM123/alarm/sound"
+    assert parse_qs(request.body) == {
+        "enable": ["1"],
+        "soundType": ["0"],
+        "voiceId": ["0"],
+        "deviceSerial": ["CAM123"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "warning"),
+    [
+        ({"supportExt": {"7": 1}}, True),
+        ({"supportExt": {"7": 1}, "device_sub_category": "HP8"}, False),
+        ({"supportExt": {"7": 1, "244": 1}, "device_sub_category": "HPD7"}, False),
+        ({"supportExt": {"7": 1, "244": 1}, "device_sub_category": "HP5"}, True),
+    ],
+)
+def test_warning_tone_exclusions_follow_android(snapshot, warning):
+    assert (audio.SoundMode.INTENSE in audio.alarm_sound_options(snapshot)) is warning
+
+
+@pytest.mark.parametrize("flag", [None, 0, True, "0", "invalid"])
+def test_alarm_sound_choices_require_warning_support(flag):
+    assert audio.alarm_sound_options({"supportExt": {"7": flag, " talk": "1"}}) == ()
+
+
+def test_warning_schedule_toggle_preserves_ranges_and_fields(device_requests):
+    client, sent, replies = device_requests
+    plan = {
+        "enabled": False,
+        "allDayValid": False,
+        "timeRange": [
+            {"validDays": "1,3", "enabled": True, "startTime": "08:00:00", "endTime": "18:00:00"}
+        ],
+        "unrecognized": {"keep": True},
+    }
+    replies.extend([{**_OK, "data": plan}, {**_OK, "data": plan}, _OK])
+    assert audio.get_alarm_sound_plan_enabled(client, "CAM123") is False
+    audio.set_alarm_sound_plan_enabled(client, "CAM123", True)
+    assert [request.method for request in sent] == ["GET", "GET", "PUT"]
+    assert {urlsplit(r.url).path for r in sent} == {
+        "/v3/iot-feature/feature/CAM123/Video/1/SoundSetting/SoundPlan"
+    }
+    assert json.loads(sent[-1].body) == {"value": {**plan, "enabled": True}}
+    assert plan["enabled"] is False
+
+
+@pytest.mark.parametrize(
+    "data", [{"enabled": False, "timeRange": []}, {"enabled": "false", "timeRange": []}, {}]
+)
+def test_warning_schedule_does_not_write_empty_or_invalid_plan(device_requests, data):
+    client, sent, replies = device_requests
+    replies.append({**_OK, "data": data})
+    with pytest.raises(PyEzvizError):
+        audio.set_alarm_sound_plan_enabled(client, "CAM123", True)
+    assert [r.method for r in sent] == ["GET"]
+
+
+def test_base_station_siren_preserves_linked_cameras(device_requests):
+    client, sent, replies = device_requests
+    config = {"enable": 0, "duration": 15, "relation": [{"dev_serial": "LINKED"}]}
+    snapshot = {"supportExt": {"436": "1"}, "STATUS": {"optionals": {"alarm_whistle_info": config}}}
+    replies.append(_OK)
+    audio.set_base_station_siren(client, "CAM123", snapshot, enabled=True, duration=20)
+    (request,) = sent
+    assert request.method == "PUT"
+    params = parse_qs(urlsplit(request.url).query)
+    assert params["key"] == ["alarm_whistle_info"]
+    assert json.loads(params["value"][0]) == {**config, "enable": 1, "duration": 20}
+    assert config["enable"] == 0
+
+
+def test_siren_refuses_to_invent_missing_configuration(device_requests):
+    client, sent, _ = device_requests
+    with pytest.raises(PyEzvizError, match="Missing or invalid"):
+        audio.set_base_station_siren(client, "CAM123", {"supportExt": {"436": 1}}, enabled=True)
+    assert not sent

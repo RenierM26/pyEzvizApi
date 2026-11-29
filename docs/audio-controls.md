@@ -46,6 +46,18 @@ sound. A known read label is not a write capability. The legacy
 `alarm_sound()` setter accepts only 0–2. Use the separate custom-sound
 helper for 3; setting 4 also requires configuring a schedule.
 
+For integrations, use `reported_alarm_sound_mode(device_data)` for display
+and `alarm_sound_options(device_data)` to populate a selector. Both are
+local and return `SoundMode` members. An empty tuple means there are no
+advertised basic choices. The current mode can be absent from the choices;
+do not default it to the first option. Pass a selected member to
+`set_alarm_sound_mode(client, serial, mode, device_data)` to validate it
+before sending a write. These helpers are in `pyezvizapi.devices.audio`.
+
+The modern plan toggle requires a product profile advertising
+`Video/1/SoundSetting/SoundPlan`. It preserves the returned `timeRange`
+and other fields. Configure the schedule in the app first.
+
 #### Unknown alarm modes
 
 The native status refresh copies the server's
@@ -131,9 +143,9 @@ audio transport selector.
 | Voice style | `Video/1/SoundSetting/VoiceStyle`, object `{"mode": n}`; picker 0–3, or also 4 when the Robot effect is advertised | `CameraAppProperty.VOICE_STYLE`; caller selects a supported value |
 | Talk voice changer | Capability 481, launches a separate native page | No app-parity helper; not the prompt Voice Style property |
 | Nighttime prompts | `global/0/SoundSetting/PromptParam`, `{"enabled": bool, "mode": "nighttime"}` | Existing `NIGHTTIME_PROMPT` app switch |
-| Mute schedule | `SoundSetting/MutePlan` on the current resource/index when present | Generic IoT property access; no dedicated schedule editor |
-| Scheduled detection sound | Legacy base timing plan type 7 (up to four entries and a separate alarm-mode write); newer decoupled settings use `Video/1/SoundSetting/SoundPlan` | No dedicated scheduler. Do not substitute alarm notifications, patrol, or the general mute schedule. |
-| Base-station siren setup | Capability 436. `alarm_whistle_info` stores enable, duration (5-second steps, 5–60), and camera relations. This screen uses `CustomVoice_Volume` for its separate 0–100 siren slider, and auditions index 300. | Existing device/channel whistle and manual alarm commands are separate routes. No helper for this specific whole-object siren setup and relation editor. |
+| Mute schedule | `SoundSetting/MutePlan` on the current resource/index when present | `devices.settings.set_mute_plan_enabled` and `set_mute_plan_schedule` for the supported video route |
+| Scheduled detection sound | Legacy base timing plan type 7 (up to four entries and a separate alarm-mode write); newer decoupled settings use `Video/1/SoundSetting/SoundPlan` | `get_alarm_sound_plan_enabled` / `set_alarm_sound_plan_enabled` read or toggle an existing modern plan without changing its schedule or global sound mode. The legacy plan editor is not implemented. |
+| Base-station siren setup | Capability 436. `alarm_whistle_info` stores enable, duration (5-second steps, 5–60), and camera relations. This screen uses `CustomVoice_Volume` for its separate 0–100 siren slider, and auditions index 300. | Existing device/channel whistle and manual alarm commands are separate routes. `set_base_station_siren` changes enable or duration using a fresh snapshot and preserves relations. No relation editor. |
 | Keypad sound and touch sound | `Video/1/KeypadMgr/KeypadLinkageParam` and `Video/1/DisplayScreen/TouchEnableCfg`, respectively; distinct from switch 39 | Generic IoT property access; no dedicated setters or forced defaults |
 | Soothing music | Capability 602; music choice and volume are cached by the Android app, with a separate device audition | Not a persistent cloud setting; generic audition only |
 

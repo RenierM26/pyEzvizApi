@@ -218,6 +218,7 @@ class SupportExt(Enum):
     SupportAlarmInterval = 406
     SupportAlarmLight = 113
     SupportAlarmVoice = 7
+    SupportBaseStationSiren = 436
     SupportAlertDelaySetup = 383
     SupportAlertTone = 215
     SupportAntiOpen = 213

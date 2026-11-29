@@ -9,6 +9,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 - Add Android-backed intercom and RF-chime speaker volume helpers and the
   doorbell Talk Mode picker.
+- Add capability-aware warning-tone options and a checked setter, an existing
+  warning-sound plan toggle, and base-station siren enable/duration controls.
 - Add explicit experimental Talk route selection: existing local-direct AAC,
   opt-in ordinary legacy relay with documented weak protection and a separate
   BC1C AAC send/receive check, and an explicit incomplete P2P/DTLS route. No automatic

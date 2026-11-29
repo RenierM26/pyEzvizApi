@@ -13,7 +13,8 @@ from pyezvizapi._shared.utils import (
     parse_timezone_value,
     string_to_list,
 )
-from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType, SoundMode
+from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
+from pyezvizapi.devices.audio import reported_alarm_sound_mode
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
 from pyezvizapi.devices.payload import local_ip_address, switch_values
@@ -40,20 +41,6 @@ def _reported_local_rtsp_port(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 65535:
         return value
     return None
-
-
-def _reported_alarm_sound_mode(value: object) -> SoundMode:
-    """Accept reported integer codes without guessing an unknown mode's meaning."""
-    if isinstance(value, str):
-        value = value.strip()
-        if value.isascii() and value.isdecimal() and len(value) <= 10:
-            value = int(value)
-    if type(value) is int:
-        try:
-            return SoundMode(value)
-        except ValueError:
-            pass
-    return SoundMode.UNKNOWN
 
 
 class CameraStatus(TypedDict, total=False):
@@ -433,9 +420,7 @@ class EzvizCamera:
             "latest_firmware_info": self.fetch_key(["UPGRADE", "upgradePackageInfo"]),
             "alarm_notify": bool(self.fetch_key(["STATUS", "globalStatus"])),
             "alarm_schedules_enabled": self._is_alarm_schedules_enabled(),
-            "alarm_sound_mod": _reported_alarm_sound_mode(
-                self.fetch_key(["STATUS", "alarmSoundMode"])
-            ).name,
+            "alarm_sound_mod": reported_alarm_sound_mode(self._device).name,
             "encrypted": bool(self.fetch_key(["STATUS", "isEncrypt"])),
             "encrypted_pwd_hash": self.fetch_key(["STATUS", "encryptPwd"]),
             "local_ip": self._local_ip(),

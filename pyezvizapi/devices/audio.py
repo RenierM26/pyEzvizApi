@@ -9,7 +9,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from pyezvizapi._shared.coercion import coerce_int, decode_json
-from pyezvizapi.constants import SupportExt
+from pyezvizapi.constants import SoundMode, SupportExt
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.features import (
     optionals_mapping,
@@ -342,3 +342,146 @@ def set_speaker_volume(
         raise PyEzvizError("Device does not advertise the requested speaker volume")
     value = [{**item, "volume": volume} if item is row else item for item in rows]
     client.set_iot_feature(serial, "Video", "1", "SoundSetting", "VolumeCfgList", {"value": value})
+
+
+def reported_alarm_sound_mode(camera_data: Mapping[str, Any]) -> SoundMode:
+    """Interpret global inventory status without a network call."""
+    status = camera_data.get("STATUS")
+    return _decode_alarm_sound_mode(
+        status.get("alarmSoundMode") if isinstance(status, Mapping) else None
+    )
+
+
+def _decode_alarm_sound_mode(value: object) -> SoundMode:
+    """Accept reported integer codes without guessing an unknown mode's meaning."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isascii() and value.isdecimal() and len(value) <= 10:
+            value = int(value)
+    if type(value) is int:
+        try:
+            return SoundMode(value)
+        except ValueError:
+            pass
+    return SoundMode.UNKNOWN
+
+
+_BASIC_ALARM_SOUND_MODES = (SoundMode.SOFT, SoundMode.INTENSE, SoundMode.SILENT)
+_EP8_FAMILY = ("EP8x", "HP8", "CP8")
+_DOORBELL_WARNING_EXCLUSIONS = (
+    "DB2C",
+    "Doorbell 2 Pro",
+    "Doorbell 2",
+    "HPD7",
+    "EPD7",
+    "HPD7 Battery",
+    "CPD7 Battery",
+    "TPD7",
+    "TPD9",
+    "CPD7",
+    "HPD5",
+    "CPD5",
+    "TPD5 PoE",
+    "DB2 Pro",
+    "EP3x",
+    "HP3",
+    "CP3",
+    *_EP8_FAMILY,
+)
+
+
+def alarm_sound_options(camera_data: Mapping[str, Any]) -> tuple[SoundMode, ...]:
+    """Return basic warning tones offered by the Android picker for this snapshot."""
+    snapshot = dict(camera_data)
+    if not volume_capability(snapshot, SupportExt.SupportAlarmVoice):
+        return ()
+    info = snapshot.get("deviceInfos")
+    info = info if isinstance(info, Mapping) else {}
+    category = snapshot.get("device_category") or info.get("deviceCategory")
+    subcategory = snapshot.get("device_sub_category") or info.get("deviceSubCategory")
+    if subcategory in _EP8_FAMILY or (
+        volume_capability(snapshot, SupportExt.SupportSmartBodyDetect)
+        and (category in ("CatEye", "DBScreen") or subcategory in _DOORBELL_WARNING_EXCLUSIONS)
+    ):
+        return (SoundMode.SOFT, SoundMode.SILENT)
+    return _BASIC_ALARM_SOUND_MODES
+
+
+def set_alarm_sound_mode(
+    client: EzvizClient, serial: str, mode: SoundMode, camera_data: Mapping[str, Any]
+) -> None:
+    """Set an advertised basic warning tone using the legacy form transport."""
+    if not isinstance(mode, SoundMode):
+        raise ValueError("mode must be a SoundMode")
+    if mode not in alarm_sound_options(camera_data):
+        raise PyEzvizError("Device does not advertise the requested basic alarm sound mode")
+    client.alarm_sound(serial, mode.value)
+
+
+def _alarm_sound_plan(client: EzvizClient, serial: str) -> dict[str, Any]:
+    response = client.get_device_feature_value(
+        serial, "Video", "SoundSetting", "SoundPlan", local_index="1"
+    )
+    data = response.get("data")
+    if (
+        not isinstance(data, dict)
+        or type(data.get("enabled")) is not bool
+        or not isinstance(data.get("timeRange"), list)
+        or not all(isinstance(row, dict) for row in data["timeRange"])
+    ):
+        raise PyEzvizError("Missing or invalid warning sound plan")
+    return data
+
+
+def get_alarm_sound_plan_enabled(client: EzvizClient, serial: str) -> bool:
+    """Read the modern warning-sound plan switch on a supported Video/1 profile."""
+    return _alarm_sound_plan(client, serial)["enabled"] is True
+
+
+def set_alarm_sound_plan_enabled(client: EzvizClient, serial: str, enabled: bool) -> None:
+    """Toggle the modern plan without replacing its schedule or global alarm mode."""
+    if type(enabled) is not bool:
+        raise ValueError("enabled must be a bool")
+    plan = _alarm_sound_plan(client, serial)
+    if enabled and not plan["timeRange"] and plan.get("allDayValid") is not True:
+        raise PyEzvizError("Configure a warning sound schedule before enabling the plan")
+    if plan["enabled"] != enabled:
+        client.set_iot_feature(
+            serial,
+            "Video",
+            "1",
+            "SoundSetting",
+            "SoundPlan",
+            {"value": {**plan, "enabled": enabled}},
+        )
+
+
+def set_base_station_siren(
+    client: EzvizClient,
+    serial: str,
+    camera_data: dict[str, Any],
+    *,
+    enabled: bool | None = None,
+    duration: int | None = None,
+) -> None:
+    """Update siren settings from a fresh inventory snapshot, preserving relations."""
+    if enabled is None and duration is None:
+        raise ValueError("Specify enabled or duration")
+    if enabled is not None and type(enabled) is not bool:
+        raise ValueError("enabled must be a bool")
+    if duration is not None and (type(duration) is not int or duration not in range(5, 61, 5)):
+        raise ValueError("duration must be 5-60 seconds in five-second steps")
+    if not volume_capability(camera_data, SupportExt.SupportBaseStationSiren):
+        raise PyEzvizError("Device does not advertise base-station siren settings")
+    config = volume_config(camera_data, "alarm_whistle_info")
+    if (
+        config is None
+        or type(config.get("enable")) not in (int, bool)
+        or config["enable"] not in (0, 1)
+    ):
+        raise PyEzvizError("Missing or invalid base-station siren configuration")
+    if enabled is not None:
+        config["enable"] = int(enabled)
+    if duration is not None:
+        config["duration"] = duration
+    _write_audio_config(client, serial, camera_data, "alarm_whistle_info", config)

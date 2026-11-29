@@ -30,7 +30,7 @@ from pyezvizapi.streaming.cloud._tts_duplex import (
 )
 from pyezvizapi.streaming.cloud._tts_session import TtsSessionCancelled
 from pyezvizapi.streaming.cloud._tts_tls_io import TtsTlsIO, adopt_verified_tts_tls
-from tests.streaming.test_tts_tls_io import (
+from tests.streaming._talk_tls import (
     contexts as contexts,  # noqa: PLC0414 - shared synthetic CA fixture
     deadline,
     peer,

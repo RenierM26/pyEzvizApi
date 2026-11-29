@@ -13,6 +13,7 @@ import struct
 from typing import Literal
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.cloud._tts_reader import read_exact
 
 _HEADER = struct.Struct("!IIII")
 _MAX_CONTROL_BODY = 0x2C00
@@ -37,18 +38,9 @@ class TtsControlReply:
 def _read_exact(
     recv: Callable[[int], bytes], size: int, *, allow_eof: bool = False
 ) -> bytes | None:
-    data = bytearray()
-    while len(data) < size:
-        remaining = size - len(data)
-        chunk = recv(remaining)
-        if not chunk:
-            if allow_eof and not data:
-                return None
-            raise PyEzvizError("Truncated ordinary Talk control reply")
-        if len(chunk) > remaining:
-            raise PyEzvizError("Ordinary Talk reader exceeded the requested size")
-        data.extend(chunk)
-    return bytes(data)
+    return read_exact(
+        recv, size, allow_eof=allow_eof, truncated_message="Truncated ordinary Talk control reply"
+    )
 
 
 def read_tts_control_reply(recv: Callable[[int], bytes]) -> TtsControlReply | None:

@@ -19,7 +19,7 @@ from pyezvizapi.streaming.cloud._tts_encoder import TtsPcmEncoder
 from pyezvizapi.streaming.cloud._tts_media import TtsEncodedUnit, TtsMediaAssembler
 from pyezvizapi.streaming.cloud._tts_session import TtsSession, TtsSessionCancelled
 from pyezvizapi.streaming.cloud._tts_tls_io import adopt_verified_tts_tls
-from tests.streaming.test_tts_tls_io import (
+from tests.streaming._talk_tls import (
     contexts as contexts,  # noqa: PLC0414 - register the shared pytest fixture
     deadline,
     peer,

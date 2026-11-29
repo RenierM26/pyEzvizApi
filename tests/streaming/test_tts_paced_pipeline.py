@@ -22,8 +22,8 @@ from pyezvizapi.streaming.cloud._tts_duplex import TtsDuplexLimits
 from pyezvizapi.streaming.cloud._tts_media import TtsMediaAssembler
 from pyezvizapi.streaming.cloud._tts_paced import TtsPacedOutcome, exchange_tts_paced
 from pyezvizapi.streaming.cloud._tts_tls_io import adopt_verified_tts_tls
-from tests.streaming.test_tts_duplex_pipeline import _encode, _read_record
-from tests.streaming.test_tts_tls_io import (
+from tests.streaming._talk_audio import encode_g711, read_record
+from tests.streaming._talk_tls import (
     contexts as contexts,  # noqa: PLC0414
     deadline,
     peer,
@@ -101,15 +101,15 @@ def _decode_g711(code: TtsAudioCode, audio: tuple[bytes, ...]) -> list[int]:
 @pytest.mark.parametrize("code", [1, 2])
 def test_paced_real_g711_lifecycle(trusted: ssl.SSLContext, code: int) -> None:
     explicit = TtsAudioCode(code, "audio_code_value")
-    outgoing, _ = _encode(explicit, _SENT, 0)
-    incoming, expected_pcm = _encode(explicit, _RECEIVED, 1)
+    outgoing, _ = encode_g711(explicit, _SENT, 0)
+    incoming, expected_pcm = encode_g711(explicit, _RECEIVED, 1)
     start = build_tts_extended_start(_URL, timestamp=_PARAMETERS.timestamp, uuid=_PARAMETERS.uuid)
     stop = build_tts_stop(_URL)
     metadata = f"audio_code_value={code};".encode("ascii")
 
     def server(connection: socket.socket, _finish: Event) -> tuple[list[bytes], list[float]]:
         connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        assert _read_record(connection) == start
+        assert read_record(connection) == start
         # START delay must not consume the media anchor or cause catch-up.
         time.sleep(0.04)
         accepted_at = time.monotonic()
@@ -118,14 +118,14 @@ def test_paced_real_g711_lifecycle(trusted: ssl.SSLContext, code: int) -> None:
             connection.sendall(build_tts_full_duplex_audio(body))
         sent, observed = [], []
         for _ in outgoing:
-            sent.append(_read_record(connection))
+            sent.append(read_record(connection))
             observed.append(time.monotonic() - accepted_at)
         # Independent additional audio arrives after upload, before STOP.
         for body in incoming[2:]:
             wire = build_tts_full_duplex_audio(body)
             for offset in range(0, len(wire), 29):
                 connection.sendall(wire[offset : offset + 29])
-        assert _read_record(connection) == stop
+        assert read_record(connection) == stop
         observed.append(time.monotonic() - accepted_at)
         connection.sendall(_HEADER.pack(2, 2, 7, 0))
         return sent, observed
@@ -179,11 +179,11 @@ def test_paced_tls_codec_mismatch_closes_without_media_or_stop(
     trusted: ssl.SSLContext, code: int
 ) -> None:
     explicit = TtsAudioCode(code, "audio_code_value")
-    outgoing, _ = _encode(explicit, _SENT, 0)
+    outgoing, _ = encode_g711(explicit, _SENT, 0)
     metadata = f"audio_code_value={3 - code};".encode("ascii")
 
     def server(connection: socket.socket, _finish: Event) -> bytes:
-        assert _read_record(connection) == build_tts_extended_start(
+        assert read_record(connection) == build_tts_extended_start(
             _URL, timestamp=_PARAMETERS.timestamp, uuid=_PARAMETERS.uuid
         )
         connection.sendall(_HEADER.pack(2, 1, 0, len(metadata)) + metadata)
@@ -207,7 +207,7 @@ def test_paced_tls_cancellation_closes_without_stop(
     from pyezvizapi.streaming.cloud import _tts_paced  # noqa: PLC0415
 
     explicit = TtsAudioCode(code, "audio_code_value")
-    outgoing, _ = _encode(explicit, _SENT, 0)
+    outgoing, _ = encode_g711(explicit, _SENT, 0)
     metadata = f"audio_code_value={code};".encode("ascii")
     cancelled = Event()
     frame_sent = _tts_paced._PacedPump._frame_sent  # noqa: SLF001
@@ -223,11 +223,11 @@ def test_paced_tls_cancellation_closes_without_stop(
 
     def server(connection: socket.socket, _finish: Event) -> bytes:
         connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        assert _read_record(connection) == build_tts_extended_start(
+        assert read_record(connection) == build_tts_extended_start(
             _URL, timestamp=_PARAMETERS.timestamp, uuid=_PARAMETERS.uuid
         )
         connection.sendall(_HEADER.pack(2, 1, 0, len(metadata)) + metadata)
-        first = _read_record(connection)
+        first = read_record(connection)
         assert first == build_tts_full_duplex_audio(outgoing[0])
         time.sleep(peer_delay)
         cancelled.set()

@@ -13,6 +13,22 @@ Their recorded runs apply to the stated inputs, versions and commits. A decoded
 sample, host submission or source-review patch is not live frontend/physical
 A/V acceptance. Check each guide's optional dependencies and explicit bounds.
 
+### Trace experimental cloud Talk
+
+- [Explicit Talk API and current hardware observations](talk-routes.md)
+- [Cloud Talk foundation and qualification gates](cloud-talk.md)
+- [Ordinary Talk key provenance and scoped metadata](cloud-talk-key-provenance.md)
+- [Ordinary Talk protection and activation](cloud-talk-protection.md)
+- [Ordinary Talk codec units and callback delivery](cloud-talk-media.md)
+- [Ordinary Talk lifecycle and receive ownership](cloud-talk-lifecycle.md)
+- [QoS/BAV protection and native crypto divergence](cloud-talk-qos-protection.md)
+- [CV310 Husky speaker diagnosis and bounded native checks](talk-husky-speaker-diagnosis.md)
+
+The detailed cloud protocol guides are pinned research, not supported camera
+audio APIs. Current route guidance separately records attended CV310 LAN and
+BC1C legacy relay send/receive checks. Those observations do not qualify a
+whole camera model, concurrent duplex, remote release or secure cloud media.
+
 ### Diagnose or hand off a live stream
 
 - [Automatic-stream termination and ownership](automatic-stream-outcomes.md)

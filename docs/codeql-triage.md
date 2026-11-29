@@ -40,3 +40,51 @@ previously accepted **won't fix — vendor protocol limitation** disposition, no
 a false-positive or security-fix claim. The new SD caller uses that same native
 block format. Known-byte AAC controls and retained recording wheel decoding
 verify interoperability; neither authenticates ciphertext nor modernizes ECB.
+
+## Ordinary Talk (PR #498)
+
+Alert [2935](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/2935)
+reports the AES-256-ECB **encryption** of exactly 32 session-key bytes in
+`streaming/cloud/_tts_protection.py::_encode_request`. This is the request-side
+counterpart of the accepted native unwrap constraint in alert 425, not a new
+cryptographic design. The disposition is **won't fix — vendor protocol
+limitation**, not a false positive or a repaired vulnerability. Replacing the
+mode locally breaks the native wire contract.
+
+`tests/streaming/test_tts_protection.py::test_both_native_build_fingerprints`
+compares complete synthetic envelopes against the recorded hashes from two
+native builds in `tests/fixtures/stream/tts_protection_native_vectors.json`.
+Separate loopback route tests verify that relay use requires the literal
+`allow_legacy_relay=True` opt-in and refuses absent device-media negotiation.
+These checks establish compatibility and admission behavior, not modern
+confidentiality, full-ciphertext integrity or selected-camera authentication.
+The legacy route's unbound peer key and CRC-text MAC limitations remain in
+[Talk routes](talk-routes.md). The incomplete P2P/DTLS route is not enabled.
+Reconsider this disposition if the vendor offers a supported stronger format,
+this helper is reused for general-purpose encryption, or the opt-in gate changes.
+No security query, path, severity or workflow is disabled.
+
+Alert [2936](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/2936)
+reports TLS 1.0/1.1 as allowed by `TtsTlsIO` despite its pre-handshake TLS 1.2
+minimum. The disposition is **false positive — enforced TLS floor**. The alert
+persists with an explicit conditional assignment, so changing the policy just
+to satisfy analysis is not justified. The adapter retains stricter defaults,
+requires certificate verification and enables hostname checking before wrapping
+the socket; it accepts no caller-supplied context.
+
+`tests/streaming/test_tts_tls_io.py::test_secure_context_policy` substitutes a
+weak minimum, TLS 1.2 and TLS 1.3 and verifies the floor after a real handshake.
+`test_legacy_only_tls_peer_is_rejected` uses deliberately weak, loopback-only
+TLS 1.0/1.1 server contexts and synthetic certificates. Even with legacy ciphers
+allowed on both test peers, each handshake fails with `UNSUPPORTED_PROTOCOL`,
+the client socket closes, and its minimum is raised to TLS 1.2. These insecure
+server settings are negative fixtures only, not production configuration.
+Certificate and hostname failure cases are independently covered. Reopen this
+alert if the floor or verification flags are removed, context ownership changes,
+or legacy-only handshakes succeed. This is not a camera interoperability test
+or a claim that an exploitable TLS downgrade was repaired.
+
+The remaining findings are addressed in source rather than by blanket dismissal:
+state-changing test operations and waits run outside assertions; protocol methods
+use descriptive abstract contracts; the synthetic peer explains expected
+disconnects and catches ordinary exceptions only.

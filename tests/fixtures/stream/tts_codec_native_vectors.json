@@ -1,0 +1,611 @@
+{
+  "provenance": {
+    "function": "CTalkClnSession::IdentifyDevAudioCodeType",
+    "armv7": {
+      "build_id": "c22c1800f3de752c5240083b159b95334718ece8",
+      "address": "0x2a6e10"
+    },
+    "arm64": {
+      "build_id": "300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4",
+      "address": "0x2287ec"
+    },
+    "method": "Isolated native parser with libc memory/allocation and bounded sscanf shims; synthetic ASCII only; no I/O. sdk_value null means deliberate strict rejection, not native parity."
+  },
+  "cases": [
+    {
+      "body": "audio_code_type=G722;",
+      "armv7": 0,
+      "arm64": 0,
+      "sdk_value": 0,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G711_MU;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": 1,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G711_A;",
+      "armv7": 2,
+      "arm64": 2,
+      "sdk_value": 2,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G723;",
+      "armv7": 3,
+      "arm64": 3,
+      "sdk_value": 3,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=MP1L2;",
+      "armv7": 4,
+      "arm64": 4,
+      "sdk_value": 4,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G726;",
+      "armv7": 6,
+      "arm64": 6,
+      "sdk_value": 6,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G729;",
+      "armv7": 10,
+      "arm64": 10,
+      "sdk_value": 10,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=AAC;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": 7,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=AMR;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=PCM;",
+      "armv7": 24,
+      "arm64": 24,
+      "sdk_value": 24,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=OPUS;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=G722_1;",
+      "armv7": 0,
+      "arm64": 0,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=RAW_DATA8;",
+      "armv7": 13,
+      "arm64": 13,
+      "sdk_value": 13,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=RAW_UDATA16;",
+      "armv7": 14,
+      "arm64": 14,
+      "sdk_value": 14,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=RAW_DATA16;",
+      "armv7": 99,
+      "arm64": 99,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=AAC_16;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=AAC_32;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=AAC_64;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=OPUS_8;",
+      "armv7": 19,
+      "arm64": 19,
+      "sdk_value": 19,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=OPUS_16;",
+      "armv7": 20,
+      "arm64": 20,
+      "sdk_value": 20,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=OPUS_48;",
+      "armv7": 21,
+      "arm64": 21,
+      "sdk_value": 21,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G729_A;",
+      "armv7": 10,
+      "arm64": 10,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=G729_B;",
+      "armv7": 10,
+      "arm64": 10,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=MP3;",
+      "armv7": 25,
+      "arm64": 25,
+      "sdk_value": 25,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=AC3;",
+      "armv7": 26,
+      "arm64": 26,
+      "sdk_value": 26,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G726_32;",
+      "armv7": 6,
+      "arm64": 6,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=RAW;",
+      "armv7": 99,
+      "arm64": 99,
+      "sdk_value": 99,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=MP2L2;",
+      "armv7": 5,
+      "arm64": 5,
+      "sdk_value": 5,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=G726_A;",
+      "armv7": 6,
+      "arm64": 6,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=G726_16;",
+      "armv7": 6,
+      "arm64": 6,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=ADPCM;",
+      "armv7": 11,
+      "arm64": 11,
+      "sdk_value": 11,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=AMR_NB;",
+      "armv7": 12,
+      "arm64": 12,
+      "sdk_value": 12,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "audio_code_type=MP2L2_32;",
+      "armv7": 5,
+      "arm64": 5,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=MP2L2_64;",
+      "armv7": 5,
+      "arm64": 5,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=-1;",
+      "armv7": -1,
+      "arm64": -1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=0;",
+      "armv7": 0,
+      "arm64": 0,
+      "sdk_value": 0,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=1;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": 1,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=2;",
+      "armv7": 2,
+      "arm64": 2,
+      "sdk_value": 2,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=3;",
+      "armv7": 3,
+      "arm64": 3,
+      "sdk_value": 3,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=4;",
+      "armv7": 4,
+      "arm64": 4,
+      "sdk_value": 4,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=5;",
+      "armv7": 5,
+      "arm64": 5,
+      "sdk_value": 5,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=6;",
+      "armv7": 6,
+      "arm64": 6,
+      "sdk_value": 6,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=7;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": 7,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=8;",
+      "armv7": 8,
+      "arm64": 8,
+      "sdk_value": 8,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=9;",
+      "armv7": 9,
+      "arm64": 9,
+      "sdk_value": 9,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=10;",
+      "armv7": 10,
+      "arm64": 10,
+      "sdk_value": 10,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=11;",
+      "armv7": 11,
+      "arm64": 11,
+      "sdk_value": 11,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=12;",
+      "armv7": 12,
+      "arm64": 12,
+      "sdk_value": 12,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=13;",
+      "armv7": 13,
+      "arm64": 13,
+      "sdk_value": 13,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=14;",
+      "armv7": 14,
+      "arm64": 14,
+      "sdk_value": 14,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=15;",
+      "armv7": 15,
+      "arm64": 15,
+      "sdk_value": 15,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=16;",
+      "armv7": 16,
+      "arm64": 16,
+      "sdk_value": 16,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=17;",
+      "armv7": 17,
+      "arm64": 17,
+      "sdk_value": 17,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=18;",
+      "armv7": 18,
+      "arm64": 18,
+      "sdk_value": 18,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=19;",
+      "armv7": 19,
+      "arm64": 19,
+      "sdk_value": 19,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=20;",
+      "armv7": 20,
+      "arm64": 20,
+      "sdk_value": 20,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=21;",
+      "armv7": 21,
+      "arm64": 21,
+      "sdk_value": 21,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=22;",
+      "armv7": 22,
+      "arm64": 22,
+      "sdk_value": 22,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=23;",
+      "armv7": 23,
+      "arm64": 23,
+      "sdk_value": 23,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=24;",
+      "armv7": 24,
+      "arm64": 24,
+      "sdk_value": 24,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=25;",
+      "armv7": 25,
+      "arm64": 25,
+      "sdk_value": 25,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=26;",
+      "armv7": 26,
+      "arm64": 26,
+      "sdk_value": 26,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=27;",
+      "armv7": 27,
+      "arm64": 27,
+      "sdk_value": 27,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=99;",
+      "armv7": 99,
+      "arm64": 99,
+      "sdk_value": 99,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=12345;",
+      "armv7": 12345,
+      "arm64": 12345,
+      "sdk_value": 12345,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=2147483647;",
+      "armv7": 2147483647,
+      "arm64": 2147483647,
+      "sdk_value": 2147483647,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "unknown=1;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=UNKNOWN;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=bad;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=7",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=7;audio_code_type=G711_A;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": 7,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_type=G711_A;audio_code_value=7;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": 7,
+      "sdk_source": "audio_code_value"
+    },
+    {
+      "body": "audio_code_value=7junk;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=+7;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value= 7;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=07;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=7;audio_code_value=2;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=AAC;note=G711_A;",
+      "armv7": 2,
+      "arm64": 2,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_value=bad;audio_code_type=AAC;",
+      "armv7": 1,
+      "arm64": 1,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=AAC",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "note=G711_A;audio_code_type=AAC;",
+      "armv7": 2,
+      "arm64": 2,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "x_audio_code_value=2;audio_code_type=AAC;",
+      "armv7": 2,
+      "arm64": 2,
+      "sdk_value": null,
+      "sdk_source": null
+    },
+    {
+      "body": "audio_code_type=AAC;timestamp=123;cln=1;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": 7,
+      "sdk_source": "audio_code_type"
+    },
+    {
+      "body": "timestamp=123;audio_code_value=7;cln=1;",
+      "armv7": 7,
+      "arm64": 7,
+      "sdk_value": 7,
+      "sdk_source": "audio_code_value"
+    }
+  ]
+}

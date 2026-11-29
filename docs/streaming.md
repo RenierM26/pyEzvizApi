@@ -15,6 +15,7 @@ Use canonical module owners for new imports:
 | Local SDK/HCNetSDK sessions, plans and sockets | `pyezvizapi.streaming.local.session` and `local.transport` |
 | Local MPEG/IDMX routing, windows and remux | `pyezvizapi.streaming.local.media` |
 | ECDH handshake and packet source | `pyezvizapi.streaming.local.ecdh` |
+| Explicit experimental Talk routes | `pyezvizapi.streaming.talk` ([scope and opt-in](talk-routes.md)) |
 | LAN two-way talk | `HcNetSdkPurePythonClient.open_talk()` and `pyezvizapi.streaming.local.hcnetsdk.talk` |
 | Transport-neutral packets, capture/decode/mux values | `pyezvizapi.streaming.media.models` |
 | FFmpeg process construction and cleanup | `pyezvizapi.streaming.media.remux` |
@@ -45,8 +46,15 @@ is not emitted.
 Use `HcNetSdkPurePythonClient.open_talk()` to open a dedicated, authenticated
 audio session to a camera on its LAN command port. This is independent of
 live video, custom alarm uploads, EZVIZ cloud talk, and RTSP backchannels.
-It was verified on an EZVIZ H9c. Other models, firmware, and voice channels
-may behave differently. Use only on a trusted LAN: the audio is not encrypted
+It was verified on an EZVIZ H9c. A CV310 Husky also played an attended synthetic
+clip after supporting its older 92-byte login response. That speaker check
+passed at the operator's existing 90% volume; 10% and 30% were inaudible.
+The SDK does not change volume automatically. A separate Husky incoming-audio
+recording decoded and was confirmed by the operator; concurrent duplex and
+remote release remain unqualified. See the
+[speaker evidence and hardware matrix](talk-routes.md#attended-cv310-speaker-qualification).
+Other models, firmware, and voice channels may behave differently.
+Use only on a trusted LAN: the audio is not encrypted
 by this transport. Use the camera's LAN credentials, not your EZVIZ cloud
 account password.
 

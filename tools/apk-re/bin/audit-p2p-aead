@@ -1,0 +1,419 @@
+#!/usr/bin/env python3
+"""Offline, build-pinned CDtlsAead audit. Synthetic data; never start the app."""
+
+from argparse import ArgumentParser
+import json
+from pathlib import Path
+import struct
+import sys
+
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from elftools.elf.elffile import ELFFile
+from unicorn import UC_ARCH_ARM64, UC_HOOK_CODE, UC_MODE_ARM, Uc
+from unicorn.arm64_const import (
+    UC_ARM64_REG_LR,
+    UC_ARM64_REG_PC,
+    UC_ARM64_REG_SP,
+    UC_ARM64_REG_TPIDR_EL0,
+    UC_ARM64_REG_X0,
+    UC_ARM64_REG_X1,
+    UC_ARM64_REG_X2,
+    UC_ARM64_REG_X3,
+    UC_ARM64_REG_X4,
+    UC_ARM64_REG_X5,
+    UC_ARM64_REG_X6,
+    UC_ARM64_REG_X7,
+)
+
+BUILDS = ("300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4", "b9b0bd9d70621334ef6e6ab356f217a1b8657ab8")
+RAM, EXIT, HEAP, DEP, STUB = 0x2000000, 0x3000000, 0x3100000, 0x4000000, 0x5000000
+REGS = (
+    UC_ARM64_REG_X0,
+    UC_ARM64_REG_X1,
+    UC_ARM64_REG_X2,
+    UC_ARM64_REG_X3,
+    UC_ARM64_REG_X4,
+    UC_ARM64_REG_X5,
+    UC_ARM64_REG_X6,
+    UC_ARM64_REG_X7,
+)
+CTOR, INIT, SEAL, OPEN = 0x31FD78, 0x31FEB8, 0x320290, 0x32042C
+KEY = bytes(range(64))
+MAX_COUNTER = (1 << 64) - 1
+
+
+class Native:
+    """Unmodified wrapper/crypto/replay instructions; bounded platform-only shims.
+
+    No syscall, RNG, socket, thread, filesystem or application entry point.
+    ELF imports resolve to retained native definitions or fail-closed stubs.
+    Logging and getpid are the only non-memory operations replaced.
+    """
+
+    def __init__(self, library, dependency):  # noqa: PLR0912 - explicit ELF relocation cases
+        if sys.flags.optimize:
+            raise RuntimeError("Assertions must be enabled")
+        self.c = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        self.heap = HEAP
+        self.shims, self.symbols = {}, {}
+        self.shim_calls = set()
+        self.ranges, relocs = [], []
+        for path, base, build in zip((library, dependency), (0, DEP), BUILDS, strict=True):
+            with path.open("rb") as stream:
+                elf = ELFFile(stream)
+                assert elf["e_machine"] == "EM_AARCH64" and elf.little_endian
+                note = elf.get_section_by_name(".note.gnu.build-id")
+                assert (
+                    next(n["n_desc"] for n in note.iter_notes() if n["n_type"] == "NT_GNU_BUILD_ID")
+                    == build
+                ), "wrong build"
+                segs = [s for s in elf.iter_segments() if s["p_type"] == "PT_LOAD"]
+                lo = min(s["p_vaddr"] for s in segs) & ~4095
+                hi = (max(s["p_vaddr"] + s["p_memsz"] for s in segs) + 4095) & ~4095
+                assert hi - lo <= 0x1000000
+                self.c.mem_map(base + lo, hi - lo)
+                for seg in segs:
+                    self.c.mem_write(base + seg["p_vaddr"], seg.data())
+                    if seg["p_flags"] & 1:
+                        self.ranges.append(
+                            (base + seg["p_vaddr"], base + seg["p_vaddr"] + seg["p_filesz"])
+                        )
+                symbols = list(elf.get_section_by_name(".dynsym").iter_symbols())
+                for sym in symbols:
+                    if sym["st_shndx"] != "SHN_UNDEF" and sym["st_value"]:
+                        self.symbols.setdefault(sym.name, base + sym["st_value"])
+                for secname in (".rela.dyn", ".rela.plt"):
+                    sec = elf.get_section_by_name(secname)
+                    if sec is None:
+                        continue
+                    for r in sec.iter_relocations():
+                        relocs.append(
+                            (
+                                base,
+                                r["r_offset"],
+                                r["r_info_type"],
+                                symbols[r["r_info_sym"]].name,
+                                r["r_addend"],
+                            )
+                        )
+        self.c.mem_map(STUB, 0x10000)
+        for base, off, typ, name, add in relocs:
+            if typ == 1027:
+                value = base + add
+            elif typ in (257, 1025, 1026):
+                if name not in self.symbols:
+                    addr = STUB + len(self.shims) * 16
+                    assert addr < STUB + 0x10000
+                    self.symbols[name] = addr
+                    self.shims[addr] = name
+                value = self.symbols[name] + add
+            else:
+                raise AssertionError(("unknown relocation", typ))
+            self.put(base + off, value, 8)
+        # DebugString is defined by the main ELF, not an undefined import.
+        logging = [self.symbols["_Z11DebugString12SDK_LOGLEVELPKcz"]]
+        assert len(logging) == 1
+        self.shims[logging[0]] = "DebugString"
+        self.native_entries = {
+            self.symbols[name]: name
+            for name in (
+                "mbedtls_chachapoly_init",
+                "mbedtls_chachapoly_setkey",
+                "mbedtls_chachapoly_encrypt_and_tag",
+                "mbedtls_chachapoly_auth_decrypt",
+                "mbedtls_chacha20_update",
+                "mbedtls_poly1305_update",
+            )
+        }
+        self.executed = set()
+        self.c.mem_map(RAM, 0x100000)
+        self.c.mem_map(EXIT, 4096)
+        self.c.mem_map(HEAP, 0x800000)
+        self.c.reg_write(UC_ARM64_REG_TPIDR_EL0, RAM + 0xF0000)
+        self.c.hook_add(UC_HOOK_CODE, self.hook)
+
+    def put(self, ptr, value, size=4):
+        self.c.mem_write(ptr, value.to_bytes(size, "little"))
+
+    def get(self, ptr, size=4):
+        return int.from_bytes(self.c.mem_read(ptr, size), "little")
+
+    def alloc(self, size):
+        assert 0 <= size <= 0x10000
+        ptr = self.heap
+        self.heap += (size + 31) & ~15
+        assert self.heap < HEAP + 0x800000
+        return ptr
+
+    def blob(self, data):
+        ptr = self.alloc(len(data))
+        if data:
+            self.c.mem_write(ptr, data)
+        return ptr
+
+    def hook(self, c, pc, _size, _user):
+        if pc in self.native_entries:
+            self.executed.add(self.native_entries[pc])
+        name = self.shims.get(pc)
+        if name is None:
+            assert any(lo <= pc < hi for lo, hi in self.ranges), ("unknown code", hex(pc))
+            return
+        self.shim_calls.add(name)
+        a, b, length = (c.reg_read(r) for r in REGS[:3])
+        ret = 0
+        if name in ("memcpy", "memmove", "__memcpy_chk"):
+            assert length <= 0x10000
+            if name == "__memcpy_chk":
+                assert length <= c.reg_read(REGS[3])
+            if length:
+                c.mem_write(a, bytes(c.mem_read(b, length)))
+            ret = a
+        elif name in ("memset", "__memset_chk"):
+            assert length <= 0x10000
+            if name == "__memset_chk":
+                assert length <= c.reg_read(REGS[3])
+            if length:
+                c.mem_write(a, bytes([b & 255]) * length)
+            ret = a
+        elif name == "getpid":
+            ret = 1
+        elif name == "DebugString":
+            pass
+        else:
+            raise AssertionError(("unmodeled import", name, hex(pc)))
+        c.reg_write(REGS[0], ret)
+        c.reg_write(UC_ARM64_REG_PC, c.reg_read(UC_ARM64_REG_LR))
+
+    def call(self, pc, *args):
+        assert len(args) <= 8
+        self.c.reg_write(UC_ARM64_REG_SP, RAM + 0xE0000)
+        self.c.reg_write(UC_ARM64_REG_LR, EXIT)
+        for reg, value in zip(REGS, args, strict=False):
+            self.c.reg_write(reg, value & MAX_COUNTER)
+        self.c.emu_start(pc, EXIT, count=2000000, timeout=2000000)
+        assert self.c.reg_read(UC_ARM64_REG_PC) == EXIT, ("budget", hex(pc))
+        return struct.unpack("<i", struct.pack("<I", self.c.reg_read(REGS[0]) & 0xFFFFFFFF))[0]
+
+    def session(self, role=0, salt=0, key=KEY):
+        obj = self.alloc(0x300)
+        self.call(CTOR, obj)
+        assert self.call(INIT, obj, self.blob(key), len(key), role, salt) == 0
+        return obj
+
+    def packet(self, obj, data, opening=False, capacity=2048):
+        assert len(data) <= 2048 and 0 <= capacity <= 2048
+        out, length = self.blob(b"\xa5" * 2048), self.blob(b"\xff" * 4)
+        status = self.call(
+            OPEN if opening else SEAL, obj, self.blob(data), len(data), out, capacity, length
+        )
+        size = self.get(length)
+        assert status != 0 or size <= capacity
+        assert status == 0 or size == 0xFFFFFFFF, "failure published output length"
+        return status, bytes(self.c.mem_read(out, size)) if status == 0 else None
+
+
+def run(library, dependency):  # noqa: PLR0915 - linear, bounded audit matrix
+    n = Native(library, dependency)
+    rows = []
+    for role in (0, 1):
+        for salt, counter, size in (
+            (0, 0, 0),
+            (0, 1, 1),
+            (0x01020304, 0x05060708090A0B0C, 63),
+            (7, 255, 64),
+            (7, 256, 65),
+            (7, 0xFFFFFFFF, 257),
+            (7, 0x100000000, 1600),
+            (7, MAX_COUNTER, 32),
+        ):
+            sender = n.session(role, salt)
+            # Explicit boundary injection AFTER real constructor and Init.
+            n.put(sender + 0x1E8, counter, 8)
+            plain = bytes(i % 251 for i in range(size))
+            status, wire = n.packet(sender, plain)
+            assert status == 0
+            header = struct.pack(">IQ", salt, counter)
+            key = KEY[32:] if role else KEY[:32]
+            oracle = header + ChaCha20Poly1305(key).encrypt(header, plain, header)
+            assert wire == oracle
+            receiver = n.session(1 - role)
+            opened, decoded = n.packet(receiver, wire, opening=True)
+            assert opened == 0 and decoded == plain
+            assert ChaCha20Poly1305(key).decrypt(wire[:12], wire[12:], wire[:12]) == plain
+            rows.append(
+                {
+                    "role": role,
+                    "salt": salt,
+                    "counter": counter,
+                    "plain_hex": plain.hex(),
+                    "wire_hex": wire.hex(),
+                    "next_counter": n.get(sender + 0x1E8, 8),
+                }
+            )
+    result = {
+        "build_ids": list(BUILDS),
+        "synthetic_exporter_hex": KEY.hex(),
+        "scope": "offline real native CDtlsAead/mbedTLS; no handshake or transport",
+        "rows": rows,
+    }
+    checks = []
+    result["tamper_bases"] = []
+
+    def observe(label, receiver, packet, expected, plain=None, capacity=2048):
+        before = bytes(n.c.mem_read(receiver + 0x1F8, 192))
+        status, decoded = n.packet(receiver, packet, opening=True, capacity=capacity)
+        assert status == expected, (label, status, expected)
+        if status == 0:
+            assert decoded == plain, label
+        else:
+            assert decoded is None
+            assert bytes(n.c.mem_read(receiver + 0x1F8, 192)) == before, label
+        checks.append(
+            {"case": label, "status": status, "failure_replay_state_unchanged": status != 0}
+        )
+
+    def seal_at(role, salt, counter, plain=b"synthetic audio"):
+        sender = n.session(role, salt)
+        n.put(sender + 0x1E8, counter, 8)
+        status, packet = n.packet(sender, plain)
+        assert status == 0
+        return packet
+
+    # Mutate EVERY byte in header, body and full tag. Each receiver is fresh;
+    # replay prechecks cannot conceal failed authentication.
+    for role in (0, 1):
+        plain = bytes(range(65))
+        wire = seal_at(role, 0x12345678, 123, plain)
+        result["tamper_bases"].append(
+            {"role": role, "plain_hex": plain.hex(), "wire_hex": wire.hex()}
+        )
+        for position in range(len(wire)):
+            changed = bytearray(wire)
+            changed[position] ^= 1
+            receiver = n.session(1 - role)
+            observe(f"direction-{role}-tamper-byte-{position}", receiver, bytes(changed), -4)
+            observe(f"direction-{role}-valid-after-tamper-{position}", receiver, wire, 0, plain)
+        receiver = n.session(1 - role, key=bytes(x ^ 0x80 for x in KEY))
+        observe(f"direction-{role}-wrong-key", receiver, wire, -4)
+        observe(f"direction-{role}-wrong-direction", n.session(role), wire, -4)
+        for length in (0, 1, 11, 12, 27):
+            observe(f"direction-{role}-short-{length}", n.session(1 - role), wire[:length], -3)
+        for packet, label in ((wire[:-1], "truncated-tag"), (wire + b"X", "trailing-byte")):
+            observe(f"direction-{role}-{label}", n.session(1 - role), packet, -4)
+        observe(f"direction-{role}-small-capacity", n.session(1 - role), wire, -3, capacity=64)
+        sender = n.session(role)
+        assert n.packet(sender, plain, capacity=len(plain) + 27)[0] == -3
+        assert n.get(sender + 0x1E8, 8) == 0
+        checks.append(
+            {
+                "case": f"direction-{role}-seal-small-capacity",
+                "status": -3,
+                "send_counter_unchanged": True,
+            }
+        )
+
+        receiver = n.session(1 - role)
+        # Genuine signed records from the native sealer, not a fake replay helper.
+        for counter, status in (
+            (100, 0),
+            (100, -5),
+            (37, 0),
+            (37, -5),
+            (36, -5),
+            (101, 0),
+            (100, -5),
+            (38, 0),
+            (37, -5),
+            (200, 0),
+            (136, -5),
+            (137, 0),
+        ):
+            observe(
+                f"direction-{role}-replay-counter-{counter}",
+                receiver,
+                seal_at(role, 7, counter),
+                status,
+                b"synthetic audio",
+            )
+
+        receiver = n.session(1 - role)
+        packets = [seal_at(role, salt, 0) for salt in range(1, 10)]
+        for salt, packet in enumerate(packets[:8], 1):
+            observe(f"direction-{role}-salt-{salt}", receiver, packet, 0, b"synthetic audio")
+        observe(f"direction-{role}-salt-1-before-eviction", receiver, packets[0], -5)
+        forged = packets[8][:-1] + bytes([packets[8][-1] ^ 1])
+        observe(f"direction-{role}-forged-ninth-salt", receiver, forged, -4)
+        observe(f"direction-{role}-salt-1-after-forgery", receiver, packets[0], -5)
+        observe(
+            f"direction-{role}-salt-9-authenticated", receiver, packets[8], 0, b"synthetic audio"
+        )
+        observe(
+            f"direction-{role}-salt-1-after-eviction", receiver, packets[0], 0, b"synthetic audio"
+        )
+
+        sender = n.session(role, 7)
+        _, first = n.packet(sender, plain)
+        n.put(sender + 0x1E8, MAX_COUNTER, 8)
+        _, last = n.packet(sender, plain)
+        assert n.get(sender + 0x1E8, 8) == 0
+        _, wrapped = n.packet(sender, plain)
+        assert first == wrapped and last != wrapped
+        checks.append(
+            {"case": f"direction-{role}-counter-wrap-reuses-nonce-and-ciphertext", "observed": True}
+        )
+        receiver = n.session(1 - role)
+        observe(f"direction-{role}-max-counter", receiver, last, 0, plain)
+        observe(f"direction-{role}-wrapped-counter", receiver, wrapped, -5)
+
+        assert n.call(INIT, sender, n.blob(KEY), 64, role, 7) == 0
+        assert n.packet(sender, plain)[1] == first
+        observe(f"direction-{role}-old-record-fresh-same-key", n.session(1 - role), first, 0, plain)
+        fresh_key = bytes(x ^ 0x55 for x in KEY)
+        observe(
+            f"direction-{role}-old-record-new-key", n.session(1 - role, key=fresh_key), first, -4
+        )
+        new_sender = n.session(role, 7, key=fresh_key)
+        _, new_wire = n.packet(new_sender, plain)
+        assert new_wire != first
+        observe(
+            f"direction-{role}-new-record-new-key",
+            n.session(1 - role, key=fresh_key),
+            new_wire,
+            0,
+            plain,
+        )
+
+    obj = n.alloc(0x300)
+    n.call(CTOR, obj)
+    assert n.packet(obj, b"X")[0] == -2
+    assert n.packet(obj, b"X" * 28, opening=True)[0] == -2
+    for length in (0, 32, 63):
+        assert n.call(INIT, obj, n.blob(KEY), length, 0, 0) == -1
+    assert n.call(INIT, obj, 0, 64, 0, 0) == -1
+    result["uninitialized_and_short_key_checks"] = 6
+    result["checks"] = checks
+    assert n.executed == set(n.native_entries.values())
+    result["native_functions_executed"] = sorted(n.executed)
+    result["shims"] = sorted(n.shim_calls)
+    return result
+
+
+def main():
+    if sys.flags.optimize:
+        raise SystemExit("Assertions must be enabled")
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("library", type=Path)
+    parser.add_argument("dependency", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.output.exists():
+        parser.error("refusing to overwrite output")
+    result = run(args.library, args.dependency)
+    with args.output.open("x") as stream:
+        json.dump(result, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    print("Real native AEAD parity passed; synthetic output:", args.output)
+
+
+if __name__ == "__main__":
+    main()

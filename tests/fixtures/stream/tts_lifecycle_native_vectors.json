@@ -1,0 +1,2515 @@
+{
+  "description": "Synthetic native receive worker control dispatch; all transport shimmed, no media/crypto/app startup. Native stop classification ignores status and length.",
+  "build_ids": {
+    "armv7": "c22c1800f3de752c5240083b159b95334718ece8",
+    "arm64": "300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4"
+  },
+  "cases": [
+    {
+      "header": [
+        2,
+        2,
+        0,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        2,
+        7,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        2,
+        0,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        2,
+        0,
+        4294967295
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        6,
+        2,
+        0,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        6,
+        2,
+        7,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 20,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        4,
+        2,
+        17,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          17
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          17
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          17
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        8,
+        2,
+        19,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          19
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          19
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        3,
+        23,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          23
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          23
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          23
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        9,
+        3,
+        29,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          29
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          29
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          29
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        3,
+        3,
+        31,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          31
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          31
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          31
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        5,
+        37,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 37,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 37,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 37,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        9,
+        5,
+        41,
+        0
+      ],
+      "body_size": 0,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 41,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 41,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        5,
+        43,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 20,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 43,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 20,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 43,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 20,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 43,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        7,
+        47,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 20,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 20,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 20,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        7,
+        53,
+        11265
+      ],
+      "body_size": 11265,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          111
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          111
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          111
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        7,
+        59,
+        11264
+      ],
+      "body_size": 11264,
+      "armv7": {
+        "consumed": 11280,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            11264,
+            11264
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 11280,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            11264,
+            11264
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 11280,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ],
+          [
+            11264,
+            11264
+          ],
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        2,
+        0,
+        0
+      ],
+      "fragment": 1,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            1
+          ],
+          [
+            15,
+            1
+          ],
+          [
+            14,
+            1
+          ],
+          [
+            13,
+            1
+          ],
+          [
+            12,
+            1
+          ],
+          [
+            11,
+            1
+          ],
+          [
+            10,
+            1
+          ],
+          [
+            9,
+            1
+          ],
+          [
+            8,
+            1
+          ],
+          [
+            7,
+            1
+          ],
+          [
+            6,
+            1
+          ],
+          [
+            5,
+            1
+          ],
+          [
+            4,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            1
+          ],
+          [
+            15,
+            1
+          ],
+          [
+            14,
+            1
+          ],
+          [
+            13,
+            1
+          ],
+          [
+            12,
+            1
+          ],
+          [
+            11,
+            1
+          ],
+          [
+            10,
+            1
+          ],
+          [
+            9,
+            1
+          ],
+          [
+            8,
+            1
+          ],
+          [
+            7,
+            1
+          ],
+          [
+            6,
+            1
+          ],
+          [
+            5,
+            1
+          ],
+          [
+            4,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        2,
+        0,
+        0
+      ],
+      "fragment": 3,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            3
+          ],
+          [
+            13,
+            3
+          ],
+          [
+            10,
+            3
+          ],
+          [
+            7,
+            3
+          ],
+          [
+            4,
+            3
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            3
+          ],
+          [
+            13,
+            3
+          ],
+          [
+            10,
+            3
+          ],
+          [
+            7,
+            3
+          ],
+          [
+            4,
+            3
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        2,
+        2,
+        0,
+        0
+      ],
+      "fragment": 7,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            7
+          ],
+          [
+            9,
+            7
+          ],
+          [
+            2,
+            2
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            7
+          ],
+          [
+            9,
+            7
+          ],
+          [
+            2,
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "header": null,
+      "armv7": {
+        "consumed": 0,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 0,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            0
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 0,
+        "callbacks": [
+          104
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        4,
+        0,
+        61,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        4,
+        2,
+        61,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        4,
+        3,
+        61,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        4,
+        5,
+        61,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    },
+    {
+      "header": [
+        4,
+        4294967295,
+        61,
+        4
+      ],
+      "body_size": 4,
+      "armv7": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tcp": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      },
+      "arm64_tls": {
+        "consumed": 16,
+        "callbacks": [
+          61
+        ],
+        "mic_status": 0,
+        "reads": [
+          [
+            16,
+            16
+          ]
+        ]
+      }
+    }
+  ],
+  "local_stop": {
+    "armv7": {
+      "handle_stop_result": -111,
+      "return": 0,
+      "calls": [
+        {
+          "name": "CTalkClnSession::HandleStopMsg",
+          "arg0": "session",
+          "stop_flag": 0
+        },
+        {
+          "name": "HPR_Thread_Wait",
+          "arg0": 11,
+          "stop_flag": 1
+        },
+        {
+          "name": "HPR_Thread_Wait",
+          "arg0": 13,
+          "stop_flag": 1
+        },
+        {
+          "name": "HPR_Thread_Wait",
+          "arg0": 12,
+          "stop_flag": 1
+        },
+        {
+          "name": "HPR_CloseSocket",
+          "arg0": 42,
+          "stop_flag": 1
+        },
+        {
+          "name": "CTalkClnSession::ReleaseLeavePakcets",
+          "arg0": "session",
+          "stop_flag": 1
+        }
+      ]
+    },
+    "arm64": {
+      "handle_stop_result": -111,
+      "return": 0,
+      "calls": [
+        {
+          "name": "CTalkClnSession::HandleStopMsg",
+          "arg0": "session",
+          "stop_flag": 0
+        },
+        {
+          "name": "CTalkClnSession::StopWork",
+          "arg0": "session",
+          "stop_flag": 0
+        },
+        {
+          "name": "HPR_ShutDown",
+          "arg0": 42,
+          "stop_flag": 1
+        },
+        {
+          "name": "HPR_CloseSocket",
+          "arg0": 42,
+          "stop_flag": 1
+        },
+        {
+          "name": "HPR_Thread_Wait",
+          "arg0": 11,
+          "stop_flag": 1
+        },
+        {
+          "name": "HPR_Thread_Wait",
+          "arg0": 13,
+          "stop_flag": 1
+        },
+        {
+          "name": "HPR_Thread_Wait",
+          "arg0": 12,
+          "stop_flag": 1
+        },
+        {
+          "name": "CTalkClnSession::ReleaseLeavePakcets",
+          "arg0": "session",
+          "stop_flag": 1
+        }
+      ]
+    }
+  },
+  "tls_read_contract": {
+    "description": "Isolated AArch64 CTlsSendRecv constructor, Recv, WaitReadable and worker; ELF vtable relocations resolved; mbedTLS/poll/clock/log shims, no real TLS/network.",
+    "build_id": "300ed56c35207ae5a7cdcfcf6a3fdeb16b252ee4",
+    "cases": [
+      {
+        "name": "complete",
+        "schedule": [
+          16
+        ],
+        "options": {},
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              16,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "fragments",
+        "schedule": [
+          1,
+          3,
+          5,
+          7
+        ],
+        "options": {},
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              1,
+              0
+            ],
+            [
+              15,
+              3,
+              1
+            ],
+            [
+              12,
+              5,
+              4
+            ],
+            [
+              7,
+              7,
+              9
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "want_read_then_complete",
+        "schedule": [
+          -26880,
+          16
+        ],
+        "options": {
+          "ticks": [
+            100,
+            101
+          ]
+        },
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              -26880,
+              0
+            ],
+            [
+              16,
+              16,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100,
+            101
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "want_write_then_complete",
+        "schedule": [
+          -26752,
+          16
+        ],
+        "options": {
+          "ticks": [
+            100,
+            101
+          ]
+        },
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              -26752,
+              0
+            ],
+            [
+              16,
+              16,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100,
+            101
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "eof_empty",
+        "schedule": [
+          0
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 0,
+          "reads": [
+            [
+              16,
+              0,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            0
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "close_notify_empty",
+        "schedule": [
+          -30848
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 0,
+          "reads": [
+            [
+              16,
+              -30848,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            0
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "eof_after_prefix",
+        "schedule": [
+          8,
+          0
+        ],
+        "options": {},
+        "native": {
+          "return": 8,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              0,
+              8
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            8
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "close_notify_after_prefix",
+        "schedule": [
+          8,
+          -30848
+        ],
+        "options": {},
+        "native": {
+          "return": 8,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              -30848,
+              8
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            8
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "fatal_empty",
+        "schedule": [
+          -4660
+        ],
+        "options": {},
+        "native": {
+          "return": -2,
+          "consumed": 0,
+          "reads": [
+            [
+              16,
+              -4660,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            -2
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "fatal_after_prefix",
+        "schedule": [
+          8,
+          -4660
+        ],
+        "options": {},
+        "native": {
+          "return": -2,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              -4660,
+              8
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            -2
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "want_at_deadline",
+        "schedule": [
+          -26880
+        ],
+        "options": {
+          "ticks": [
+            100,
+            10100
+          ]
+        },
+        "native": {
+          "return": -3,
+          "consumed": 0,
+          "reads": [
+            [
+              16,
+              -26880,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100,
+            10100
+          ],
+          "recv_returns": [
+            -3
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "want_before_deadline",
+        "schedule": [
+          -26880,
+          16
+        ],
+        "options": {
+          "ticks": [
+            100,
+            10099
+          ]
+        },
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              -26880,
+              0
+            ],
+            [
+              16,
+              16,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100,
+            10099
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "want_timeout_after_prefix",
+        "schedule": [
+          8,
+          -26752
+        ],
+        "options": {
+          "ticks": [
+            100,
+            10100
+          ]
+        },
+        "native": {
+          "return": -3,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              -26752,
+              8
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100,
+            10100
+          ],
+          "recv_returns": [
+            -3
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "positive_reads_do_not_check_clock",
+        "schedule": [
+          8,
+          8
+        ],
+        "options": {
+          "ticks": [
+            100,
+            999999
+          ]
+        },
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              8,
+              8
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "positive_timeout_poll",
+        "schedule": [
+          16
+        ],
+        "options": {
+          "timeout": 2
+        },
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              16,
+              0
+            ]
+          ],
+          "poll_timeouts": [
+            2000
+          ],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "positive_timeout_poll_zero",
+        "schedule": [],
+        "options": {
+          "timeout": 2,
+          "poll": 0
+        },
+        "native": {
+          "return": -3,
+          "consumed": 0,
+          "reads": [],
+          "poll_timeouts": [
+            2000
+          ],
+          "clock_values": [],
+          "recv_returns": [
+            -3
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "positive_timeout_poll_error",
+        "schedule": [],
+        "options": {
+          "timeout": 2,
+          "poll": -1
+        },
+        "native": {
+          "return": -3,
+          "consumed": 0,
+          "reads": [],
+          "poll_timeouts": [
+            2000
+          ],
+          "clock_values": [],
+          "recv_returns": [
+            -3
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "buffered_skips_poll",
+        "schedule": [
+          16
+        ],
+        "options": {
+          "timeout": 2,
+          "available": 1
+        },
+        "native": {
+          "return": 16,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              16,
+              0
+            ]
+          ],
+          "poll_timeouts": [],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "explicit_timeout_expiry",
+        "schedule": [
+          -26880
+        ],
+        "options": {
+          "timeout": 2,
+          "ticks": [
+            100,
+            2100
+          ]
+        },
+        "native": {
+          "return": -3,
+          "consumed": 0,
+          "reads": [
+            [
+              16,
+              -26880,
+              0
+            ]
+          ],
+          "poll_timeouts": [
+            2000
+          ],
+          "clock_values": [
+            100,
+            2100
+          ],
+          "recv_returns": [
+            -3
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "invalid_timeout",
+        "schedule": [],
+        "options": {
+          "timeout": -1
+        },
+        "native": {
+          "return": -1,
+          "consumed": 0,
+          "reads": [],
+          "poll_timeouts": [],
+          "clock_values": [],
+          "recv_returns": [
+            -1
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "invalid_length",
+        "schedule": [],
+        "options": {
+          "size": 0
+        },
+        "native": {
+          "return": -1,
+          "consumed": 0,
+          "reads": [],
+          "poll_timeouts": [],
+          "clock_values": [],
+          "recv_returns": [
+            -1
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "null_buffer",
+        "schedule": [],
+        "options": {
+          "null_buffer": true
+        },
+        "native": {
+          "return": -1,
+          "consumed": 0,
+          "reads": [],
+          "poll_timeouts": [],
+          "clock_values": [],
+          "recv_returns": [
+            -1
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "null_context",
+        "schedule": [],
+        "options": {
+          "null_context": true
+        },
+        "native": {
+          "return": -1,
+          "consumed": 0,
+          "reads": [],
+          "poll_timeouts": [],
+          "clock_values": [],
+          "recv_returns": [
+            -1
+          ],
+          "callbacks": []
+        }
+      }
+    ],
+    "workers": [
+      {
+        "name": "stop_fragments",
+        "header": [
+          2,
+          2,
+          0,
+          0
+        ],
+        "schedule": [
+          1,
+          3,
+          5,
+          7
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 16,
+          "reads": [
+            [
+              16,
+              1,
+              0
+            ],
+            [
+              15,
+              3,
+              1
+            ],
+            [
+              12,
+              5,
+              4
+            ],
+            [
+              7,
+              7,
+              9
+            ]
+          ],
+          "poll_timeouts": [
+            5
+          ],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            16
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "stop_prefix_eof",
+        "header": [
+          2,
+          2,
+          0,
+          0
+        ],
+        "schedule": [
+          8,
+          0
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              0,
+              8
+            ]
+          ],
+          "poll_timeouts": [
+            5
+          ],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            8
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "stop_prefix_close_notify",
+        "header": [
+          2,
+          2,
+          0,
+          0
+        ],
+        "schedule": [
+          8,
+          -30848
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              -30848,
+              8
+            ]
+          ],
+          "poll_timeouts": [
+            5
+          ],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            8
+          ],
+          "callbacks": []
+        }
+      },
+      {
+        "name": "stop_prefix_timeout",
+        "header": [
+          2,
+          2,
+          0,
+          0
+        ],
+        "schedule": [
+          8,
+          -26880
+        ],
+        "options": {
+          "ticks": [
+            100,
+            10100
+          ]
+        },
+        "native": {
+          "return": 0,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              -26880,
+              8
+            ]
+          ],
+          "poll_timeouts": [
+            5
+          ],
+          "clock_values": [
+            100,
+            10100
+          ],
+          "recv_returns": [
+            -3
+          ],
+          "callbacks": [
+            111
+          ]
+        }
+      },
+      {
+        "name": "stop_prefix_fatal",
+        "header": [
+          2,
+          2,
+          0,
+          0
+        ],
+        "schedule": [
+          8,
+          -4660
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 8,
+          "reads": [
+            [
+              16,
+              8,
+              0
+            ],
+            [
+              8,
+              -4660,
+              8
+            ]
+          ],
+          "poll_timeouts": [
+            5
+          ],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            -2
+          ],
+          "callbacks": [
+            111
+          ]
+        }
+      },
+      {
+        "name": "empty_eof",
+        "header": [
+          2,
+          2,
+          0,
+          0
+        ],
+        "schedule": [
+          0
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 0,
+          "reads": [
+            [
+              16,
+              0,
+              0
+            ]
+          ],
+          "poll_timeouts": [
+            5
+          ],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            0
+          ],
+          "callbacks": [
+            104
+          ]
+        }
+      },
+      {
+        "name": "empty_close_notify",
+        "header": [
+          2,
+          2,
+          0,
+          0
+        ],
+        "schedule": [
+          -30848
+        ],
+        "options": {},
+        "native": {
+          "return": 0,
+          "consumed": 0,
+          "reads": [
+            [
+              16,
+              -30848,
+              0
+            ]
+          ],
+          "poll_timeouts": [
+            5
+          ],
+          "clock_values": [
+            100
+          ],
+          "recv_returns": [
+            0
+          ],
+          "callbacks": [
+            104
+          ]
+        }
+      }
+    ]
+  }
+}

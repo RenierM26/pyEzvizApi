@@ -1,0 +1,66 @@
+[
+  {
+    "operation": "keepalive-reply",
+    "identity": "fake-peer-session-0",
+    "stamp": 0,
+    "sequence": 0,
+    "local_info": "",
+    "wire": "2400001b000001970800121366616b652d706565722d73657373696f6e2d3020002801"
+  },
+  {
+    "operation": "keepalive-reply",
+    "identity": "fake-peer-session-1",
+    "stamp": 127,
+    "sequence": 128,
+    "local_info": "offline",
+    "wire": "24000024008001970800121366616b652d706565722d73657373696f6e2d311a076f66666c696e65207f2801"
+  },
+  {
+    "operation": "keepalive-reply",
+    "identity": "fake-peer-session-2",
+    "stamp": 128,
+    "sequence": 1,
+    "local_info": "reference-local-info",
+    "wire": "24000032000101970800121366616b652d706565722d73657373696f6e2d321a147265666572656e63652d6c6f63616c2d696e666f2080012801"
+  },
+  {
+    "operation": "keepalive-reply",
+    "identity": "fake-peer-session-3",
+    "stamp": 4294967295,
+    "sequence": 65535,
+    "local_info": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "wire": "240000a3ffff01970800121366616b652d706565722d73657373696f6e2d331a810178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787820ffffffff0f2801"
+  },
+  {
+    "operation": "stop-reply",
+    "identity": "fake-peer-session-0",
+    "stamp": 0,
+    "sequence": 0,
+    "local_info": "",
+    "wire": "2400001b000001950800121366616b652d706565722d73657373696f6e2d3020002801"
+  },
+  {
+    "operation": "stop-reply",
+    "identity": "fake-peer-session-1",
+    "stamp": 127,
+    "sequence": 128,
+    "local_info": "offline",
+    "wire": "24000024008001950800121366616b652d706565722d73657373696f6e2d311a076f66666c696e65207f2801"
+  },
+  {
+    "operation": "stop-reply",
+    "identity": "fake-peer-session-2",
+    "stamp": 128,
+    "sequence": 1,
+    "local_info": "reference-local-info",
+    "wire": "24000032000101950800121366616b652d706565722d73657373696f6e2d321a147265666572656e63652d6c6f63616c2d696e666f2080012801"
+  },
+  {
+    "operation": "stop-reply",
+    "identity": "fake-peer-session-3",
+    "stamp": 4294967295,
+    "sequence": 65535,
+    "local_info": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "wire": "240000a3ffff01950800121366616b652d706565722d73657373696f6e2d331a810178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787820ffffffff0f2801"
+  }
+]

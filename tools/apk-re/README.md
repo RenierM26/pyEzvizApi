@@ -185,6 +185,29 @@ frida -H 127.0.0.1:27046 -n Gadget \
   -l tools/apk-re/frida/ezviz-transform-cloud-download.js
 ```
 
+## Offline Talk protection audits
+
+For locally retained 7.6.9.1104 ARM64 `libezstreamclient.so` only:
+
+```sh
+uv run --no-project --with unicorn --with pyelftools \
+  python tools/apk-re/bin/audit-bav-srtp /path/to/libezstreamclient.so
+uv run --no-project --with unicorn --with pyelftools \
+  --with pylibsrtp==1.1.0 --with pycryptodome \
+  python tools/apk-re/bin/audit-bav-srtp-crypto /path/to/libezstreamclient.so
+```
+
+The first audit executes native wrapper/policy branches with SRTP calls
+stubbed. The second executes real native crypto and compares its bytes and
+replay behavior against independent calculations and maintained libsrtp.
+Both use synthetic inputs, check ELF identity, limit execution and reject
+unrecognized calls. Run without Python `-O`. Optional `--output PATH`
+writes a new synthetic JSON report without overwriting.
+Neither contacts a device, proves peer authentication or enables Talk.
+The crypto audit deliberately records a native fixed-index/replay divergence;
+its analytical cipher is not an SDK compatibility implementation.
+See [the evidence and boundaries](../../docs/cloud-talk-qos-protection.md).
+
 ## Notes
 
 - APKs and decompile output are ignored by git.

@@ -18,6 +18,7 @@ for new code and test hooks. See [HA compatibility](ha-compatibility.md) and
 | MQTT and channel-99 push | `push/mqtt.py; push/longlink/` |
 | CLI flags and command dispatch | `cli/arguments.py; cli/main.py; cli/commands/` |
 | Cloud stream negotiation/framing | `streaming/cloud/bootstrap.py; streaming/cloud/protocol.py` |
+| Explicit experimental Talk routes and local/relay ownership | `streaming/talk.py` ([contract](talk-routes.md)); `streaming/local/hcnetsdk/talk.py`; private `streaming/cloud/_tts*` helpers |
 | Local SDK sessions and socket ownership | `streaming/local/session.py; streaming/local/ecdh.py` |
 | SDK configuration/discovery/authentication | `streaming/local/hcnetsdk/{configuration,discovery,authentication}.py` |
 | SDK models and wire serialization | `streaming/local/hcnetsdk/protocol_types/` (independent values, models and codecs) |

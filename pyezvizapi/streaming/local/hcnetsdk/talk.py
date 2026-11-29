@@ -1,4 +1,4 @@
-"""Authenticated LAN talk for the H9c's native AAC profile.
+"""Authenticated LAN talk for the observed native AAC profile.
 
 This is an encoded-audio transport, not an RTSP backchannel or cloud session.
 It does not open any host audio devices or record audio.
@@ -26,6 +26,7 @@ from pyezvizapi.streaming.local.hcnetsdk.protocol_types.framing import (
 
 _GET_TALK_FORMAT = 0x110044
 _START_TALK = 0x111030
+_MIN_LOGIN_BODY = 0x5C
 _VOICE_CAPABILITY_OFFSET = 0x60
 _EXTENDED_VOICE_START = 1
 _MAX_LOGIN_REPLY = 2048
@@ -245,9 +246,16 @@ class HcNetSdkTalkSession:
             if not _serial_matches(self._endpoint.serial, session.serial):
                 raise HcNetSdkTalkError("Native talk login does not match the selected camera")
             login_body = session.second_response.body
-            if len(login_body) <= _VOICE_CAPABILITY_OFFSET:
-                raise HcNetSdkTalkError("Native talk login lacks the voice capability field")
-            extended = bool(login_body[_VOICE_CAPABILITY_OFFSET] & _EXTENDED_VOICE_START)
+            if len(login_body) < _MIN_LOGIN_BODY:
+                raise HcNetSdkTalkError("Native talk login lacks the base device information")
+            # The native parser zero-fills the optional capability array after
+            # the 92-byte base reply (including the observed CV310 response).
+            # Absence selects the original START layout, not presumed support:
+            # the authenticated codec query and START reply must still succeed.
+            extended = bool(
+                len(login_body) > _VOICE_CAPABILITY_OFFSET
+                and login_body[_VOICE_CAPABILITY_OFFSET] & _EXTENDED_VOICE_START
+            )
 
             with ExitStack() as check:
                 codec = self._command(

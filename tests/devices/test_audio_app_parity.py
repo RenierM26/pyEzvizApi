@@ -1,6 +1,7 @@
 """Prepared wire contracts for audio settings traced in Android 7.6.9.1104."""
 
 import json
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -264,13 +265,18 @@ def test_alarm_sound_choices_require_warning_support(flag):
     assert audio.alarm_sound_options({"supportExt": {"7": flag, " talk": "1"}}) == ()
 
 
-def test_warning_schedule_toggle_preserves_ranges_and_fields(device_requests):
+def test_warning_schedule_toggle_preserves_slots_and_fields(device_requests):
     client, sent, replies = device_requests
     plan = {
         "enabled": False,
-        "allDayValid": False,
-        "timeRange": [
-            {"validDays": "1,3", "enabled": True, "startTime": "08:00:00", "endTime": "18:00:00"}
+        "plan": [
+            {
+                "repeatPeriod": [1, 3],
+                "startTime": "08:00:00",
+                "sustain": 600,
+                "enabled": True,
+                "action": [{"actionType": "SoundPlan", "startValue": True}],
+            }
         ],
         "unrecognized": {"keep": True},
     }
@@ -286,7 +292,7 @@ def test_warning_schedule_toggle_preserves_ranges_and_fields(device_requests):
 
 
 @pytest.mark.parametrize(
-    "data", [{"enabled": False, "timeRange": []}, {"enabled": "false", "timeRange": []}, {}]
+    "data", [{"enabled": False, "plan": []}, {"enabled": False, "timeRange": []}, {}]
 )
 def test_warning_schedule_does_not_write_empty_or_invalid_plan(device_requests, data):
     client, sent, replies = device_requests
@@ -314,4 +320,86 @@ def test_siren_refuses_to_invent_missing_configuration(device_requests):
     client, sent, _ = device_requests
     with pytest.raises(PyEzvizError, match="Missing or invalid"):
         audio.set_base_station_siren(client, "CAM123", {"supportExt": {"436": 1}}, enabled=True)
+    assert not sent
+
+
+_SIREN_RESOURCES: list[dict[str, Any]] = [
+    {"deviceSerial": "CHILD-A", "superDeviceSerial": "BASE123", "localIndex": "1"},
+    {"deviceSerial": "CHILD-A", "globalState": 1, "localIndex": "INDEX-A", "resourceName": "A"},
+    {"deviceSerial": "CHILD-B", "superDeviceSerial": "BASE123", "localIndex": "INDEX-B"},
+    {"deviceSerial": "UNRELATED", "superDeviceSerial": "OTHER123", "localIndex": "INDEX-B"},
+    {"deviceSerial": "INVALID", "superDeviceSerial": "BASE123", "localIndex": "3", "isValid": 0},
+]
+
+
+def test_siren_links_only_resolved_children_preserving_configuration(device_requests):
+    client, sent, replies = device_requests
+    config = {
+        "enable": 0,
+        "duration": 25,
+        "vendor": "data",
+        "relation": [
+            {"dev_serial": "INDEX-A", "preserve": True},
+            {"dev_serial": "OLD-ID"},
+        ],
+    }
+    data = {"supportExt": {"436": "1"}, "STATUS": {"optionals": {"alarm_whistle_info": config}}}
+    assert audio.base_station_siren_camera_options("BASE123", _SIREN_RESOURCES) == (
+        audio.SirenCamera("CHILD-A", "A", "INDEX-A"),
+        audio.SirenCamera("CHILD-B", "CHILD-B", "INDEX-B"),
+    )
+    assert audio.reported_base_station_siren_relation_ids(data) == ("INDEX-A", "OLD-ID")
+    replies.extend([_OK, _OK])
+    audio.set_base_station_siren_cameras(
+        client, "BASE123", ["CHILD-B", "CHILD-A"], data, resource_infos=_SIREN_RESOURCES
+    )
+    audio.set_base_station_siren_cameras(
+        client, "BASE123", [], data, resource_infos=_SIREN_RESOURCES
+    )
+    assert len(sent) == 2
+    for request, relation in zip(
+        sent,
+        [
+            [{"dev_serial": "INDEX-A", "preserve": True}, {"dev_serial": "INDEX-B"}],
+            [],
+        ],
+        strict=True,
+    ):
+        url = urlsplit(request.url)
+        assert request.method == "PUT" and request.body is None
+        assert url.path == "/v3/devconfig/v1/keyValue/BASE123/1/op"
+        fields = parse_qs(url.query)
+        assert fields["key"] == ["alarm_whistle_info"]
+        assert json.loads(fields["value"][0]) == {**config, "relation": relation}
+    assert audio.reported_base_station_siren_relation_ids(data) == ("INDEX-A", "OLD-ID")
+
+
+def test_siren_rejects_unrelated_or_ambiguous_child_resources(device_requests):
+    client, sent, _ = device_requests
+    data = {
+        "supportExt": {"436": "1"},
+        "optionals": {
+            "alarm_whistle_info": {
+                "enable": 1,
+                "duration": 15,
+                "relation": [{"dev_serial": "INDEX-A"}],
+            }
+        },
+    }
+    with pytest.raises(PyEzvizError, match="not an unambiguous child"):
+        audio.set_base_station_siren_cameras(
+            client, "BASE123", ["UNRELATED"], data, resource_infos=_SIREN_RESOURCES
+        )
+    extra = {"deviceSerial": "CHILD-C", "superDeviceSerial": "BASE123", "localIndex": "INDEX-B"}
+    with pytest.raises(PyEzvizError, match="ambiguous"):
+        audio.set_base_station_siren_cameras(
+            client, "BASE123", ["CHILD-B"], data, resource_infos=[*_SIREN_RESOURCES, extra]
+        )
+    with pytest.raises(ValueError, match="twice"):
+        audio.set_base_station_siren_cameras(
+            client, "BASE123", ["CHILD-A", "CHILD-A"], data, resource_infos=_SIREN_RESOURCES
+        )
+    audio.set_base_station_siren_cameras(
+        client, "BASE123", ["CHILD-A"], data, resource_infos=_SIREN_RESOURCES
+    )
     assert not sent

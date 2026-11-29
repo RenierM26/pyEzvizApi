@@ -18,6 +18,45 @@ motivated these route choices; preview success does not qualify Talk on those
 cameras. Switching to an owner account may change entitlement, but is not a
 substitute for the missing P2P identity contract.
 
+## Apply an optional outgoing voice effect
+
+Android's voice changer (capability 481) processes outgoing audio on the
+handset. Its higher/lower levels are cached per device on the handset,
+not saved to a cloud camera setting. This is separate from the camera's
+persistent [Voice Style](audio-controls.md#chimes-sound-effects-and-schedules).
+
+To give callers the same three choices, use `TalkVoiceEffect.ORIGINAL`,
+`LOWER`, or `HIGHER` with `TalkVoiceProcessor`. The shifted presets use
+the app's default offsets (−7 and +7) with a PyAV/FFmpeg implementation,
+not its proprietary DSP. `ORIGINAL` passes through exactly and does not
+require PyAV. Shifted modes require `pyezvizapi[streaming]`.
+
+Feed mono signed 16-bit little-endian PCM at 8, 16, or 48 kHz, using the
+same rate as the downstream encoder, up to one second per call. Use one
+processor per outgoing stream. `process()` may return no samples yet;
+`finish()` drains pending samples and closes the processor. The shift
+has filter latency and approximate duration. Reframe and encode its PCM
+output before handing it to Talk; don't pass it directly to
+`send_audio()`. It does not access a microphone, process incoming audio,
+open a call, change a remote preference, or change route support.
+
+```python
+from collections.abc import Iterable, Iterator
+
+from pyezvizapi.streaming.voice_effects import TalkVoiceEffect, TalkVoiceProcessor
+
+
+def apply_talk_effect(
+    pcm_chunks: Iterable[bytes], sample_rate: int, effect: TalkVoiceEffect,
+) -> Iterator[bytes]:
+    processor = TalkVoiceProcessor(sample_rate, effect)
+    for chunk in pcm_chunks:
+        if shifted := processor.process(chunk):
+            yield shifted
+    if tail := processor.finish():
+        yield tail
+```
+
 ## Route selection
 
 - **Local-direct:** pass an existing `HcNetSdkPurePythonClient`. Its LAN endpoint

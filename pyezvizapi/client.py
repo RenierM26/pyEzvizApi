@@ -1058,7 +1058,7 @@ class EzvizClient:
         *,
         params: JsonDict | None = None,
         data: JsonDict | str | None = None,
-        json_body: JsonDict | None = None,
+        json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
         max_retries: int = 0,
     ) -> requests.Response:
@@ -1230,7 +1230,7 @@ class EzvizClient:
         *,
         params: JsonDict | None = None,
         data: JsonDict | str | None = None,
-        json_body: JsonDict | None = None,
+        json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
         max_retries: int = 0,
     ) -> JsonDict:

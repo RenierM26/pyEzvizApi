@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from enum import Enum, IntEnum
 import json
 import math
@@ -10,6 +12,10 @@ from typing import TYPE_CHECKING, Any
 
 from pyezvizapi._shared.coercion import coerce_int, decode_json
 from pyezvizapi.constants import SoundMode, SupportExt
+from pyezvizapi.devices.audio_schedules import (
+    get_alarm_sound_plan_enabled as get_alarm_sound_plan_enabled,  # noqa: PLC0414 - public re-export
+    set_alarm_sound_plan_enabled as set_alarm_sound_plan_enabled,  # noqa: PLC0414 - public re-export
+)
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.features import (
     optionals_mapping,
@@ -418,44 +424,6 @@ def set_alarm_sound_mode(
     client.alarm_sound(serial, mode.value)
 
 
-def _alarm_sound_plan(client: EzvizClient, serial: str) -> dict[str, Any]:
-    response = client.get_device_feature_value(
-        serial, "Video", "SoundSetting", "SoundPlan", local_index="1"
-    )
-    data = response.get("data")
-    if (
-        not isinstance(data, dict)
-        or type(data.get("enabled")) is not bool
-        or not isinstance(data.get("timeRange"), list)
-        or not all(isinstance(row, dict) for row in data["timeRange"])
-    ):
-        raise PyEzvizError("Missing or invalid warning sound plan")
-    return data
-
-
-def get_alarm_sound_plan_enabled(client: EzvizClient, serial: str) -> bool:
-    """Read the modern warning-sound plan switch on a supported Video/1 profile."""
-    return _alarm_sound_plan(client, serial)["enabled"] is True
-
-
-def set_alarm_sound_plan_enabled(client: EzvizClient, serial: str, enabled: bool) -> None:
-    """Toggle the modern plan without replacing its schedule or global alarm mode."""
-    if type(enabled) is not bool:
-        raise ValueError("enabled must be a bool")
-    plan = _alarm_sound_plan(client, serial)
-    if enabled and not plan["timeRange"] and plan.get("allDayValid") is not True:
-        raise PyEzvizError("Configure a warning sound schedule before enabling the plan")
-    if plan["enabled"] != enabled:
-        client.set_iot_feature(
-            serial,
-            "Video",
-            "1",
-            "SoundSetting",
-            "SoundPlan",
-            {"value": {**plan, "enabled": enabled}},
-        )
-
-
 def set_base_station_siren(
     client: EzvizClient,
     serial: str,
@@ -471,6 +439,15 @@ def set_base_station_siren(
         raise ValueError("enabled must be a bool")
     if duration is not None and (type(duration) is not int or duration not in range(5, 61, 5)):
         raise ValueError("duration must be 5-60 seconds in five-second steps")
+    config = _base_station_siren_config(camera_data)
+    if enabled is not None:
+        config["enable"] = int(enabled)
+    if duration is not None:
+        config["duration"] = duration
+    _write_audio_config(client, serial, camera_data, "alarm_whistle_info", config)
+
+
+def _base_station_siren_config(camera_data: dict[str, Any]) -> dict[str, Any]:
     if not volume_capability(camera_data, SupportExt.SupportBaseStationSiren):
         raise PyEzvizError("Device does not advertise base-station siren settings")
     config = volume_config(camera_data, "alarm_whistle_info")
@@ -480,8 +457,119 @@ def set_base_station_siren(
         or config["enable"] not in (0, 1)
     ):
         raise PyEzvizError("Missing or invalid base-station siren configuration")
-    if enabled is not None:
-        config["enable"] = int(enabled)
-    if duration is not None:
-        config["duration"] = duration
-    _write_audio_config(client, serial, camera_data, "alarm_whistle_info", config)
+    return config
+
+
+@dataclass(frozen=True, slots=True)
+class SirenCamera:
+    """A linked child's display and wire identities, from the same inventory."""
+
+    serial: str
+    name: str
+    relation_id: str
+
+
+def _siren_child_resource(serial: str, rows: list[Mapping[str, Any]]) -> Mapping[str, Any]:
+    global_rows = [
+        row for row in rows if type(row.get("globalState")) is int and row["globalState"] == 1
+    ]
+    candidates = global_rows or rows
+    if len(candidates) != 1:
+        raise PyEzvizError(f"Multiple resources for siren child {serial}; cannot select a relation")
+    return candidates[0]
+
+
+def base_station_siren_camera_options(
+    serial: str, resource_infos: Iterable[Mapping[str, Any]]
+) -> tuple[SirenCamera, ...]:
+    """Use the full account's resource rows, preferring each child's global row.
+
+    The app writes localIndex to relation[].dev_serial, not deviceSerial.
+    Do not use a per-station-only inventory, which can omit child resources.
+    """
+    resources: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    children: set[str] = set()
+    for row in resource_infos:
+        child = row.get("deviceSerial")
+        if not isinstance(child, str) or not child or child == serial:
+            continue
+        resources[child].append(row)
+        if row.get("superDeviceSerial") == serial and row.get("isValid", 1) == 1:
+            children.add(child)
+
+    options = []
+    relation_ids: set[str] = set()
+    for child in sorted(children):
+        rows = [
+            row
+            for row in resources[child]
+            if (row.get("superDeviceSerial") == serial and row.get("isValid", 1) == 1)
+            or (type(row.get("globalState")) is int and row["globalState"] == 1)
+        ]
+        row = _siren_child_resource(child, rows)
+        relation = row.get("localIndex")
+        if not isinstance(relation, str) or not relation.strip() or relation in relation_ids:
+            raise PyEzvizError("Missing or ambiguous base-station siren relation ID")
+        relation_ids.add(relation)
+        name = row.get("resourceName")
+        options.append(
+            SirenCamera(child, name if isinstance(name, str) and name else child, relation)
+        )
+    return tuple(options)
+
+
+def reported_base_station_siren_relation_ids(camera_data: dict[str, Any]) -> tuple[str, ...]:
+    """Read the reported relation IDs; an empty list means no linked cameras."""
+    return tuple(_siren_relation_rows(_base_station_siren_config(camera_data)))
+
+
+def _siren_relation_rows(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    relation = config.get("relation")
+    if not isinstance(relation, list):
+        raise PyEzvizError("Missing or invalid base-station siren relations")
+    rows = {}
+    for row in relation:
+        key = row.get("dev_serial") if isinstance(row, dict) else None
+        if not isinstance(key, str) or not key.strip() or key in rows:
+            raise PyEzvizError("Invalid or ambiguous base-station siren relation")
+        rows[key] = row
+    return rows
+
+
+def set_base_station_siren_cameras(
+    client: EzvizClient,
+    serial: str,
+    camera_serials: Sequence[str],
+    camera_data: dict[str, Any],
+    *,
+    resource_infos: Iterable[Mapping[str, Any]],
+) -> None:
+    """Replace only the relation list; pass an empty sequence to unlink all.
+
+    Use fresh station status and full account resources. This does not enable
+    or sound the siren. Only uniquely matched children can be selected.
+    """
+    if isinstance(camera_serials, str) or any(
+        not isinstance(child, str) or not child for child in camera_serials
+    ):
+        raise ValueError("Pass a sequence of camera serials")
+    info = camera_data.get("deviceInfos")
+    if isinstance(info, Mapping) and info.get("deviceSerial", serial) != serial:
+        raise ValueError("Station inventory must match the requested serial")
+    selected = set(camera_serials)
+    if len(selected) != len(camera_serials):
+        raise ValueError("Do not select the same camera twice")
+    config = _base_station_siren_config(camera_data)
+    existing = _siren_relation_rows(config)
+    options = {
+        option.serial: option.relation_id
+        for option in base_station_siren_camera_options(serial, resource_infos)
+    }
+    if not selected <= options.keys():
+        raise PyEzvizError("Selected camera is not an unambiguous child of this base station")
+    ids = {options[child] for child in selected}
+    if ids != existing.keys():
+        config["relation"] = [
+            existing.get(relation, {"dev_serial": relation}) for relation in sorted(ids)
+        ]
+        _write_audio_config(client, serial, camera_data, "alarm_whistle_info", config)

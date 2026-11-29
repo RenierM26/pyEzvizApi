@@ -64,12 +64,6 @@ class TtsPcmEncoder:
         pcm_format: str = "s16le",
         max_units: int = _MAX_UNITS,
     ) -> None:
-        if (
-            not isinstance(code, TtsAudioCode)
-            or not isinstance(code.source, str)
-            or code.source not in {"audio_code_value", "audio_code_type"}
-        ):
-            raise PyEzvizError("Offline Talk encoding requires an explicit ordinary audio code")
         self._preset = tts_media_preset(code)
         if self._preset.codec not in {"pcm_mulaw", "pcm_alaw"}:
             raise PyEzvizError("Offline Talk encoder does not support AAC/Opus finite-stream delay")

@@ -2,7 +2,8 @@
 
 The caller must supply one successful, authenticated inventory response and an
 opaque account/session epoch (NOT a session token). Shape validation cannot
-authenticate JSON. No public API or network probe imports this module.
+authenticate JSON. The opt-in relay uses the trusted metadata source to supply
+that observation; this selector performs no network I/O or peer authentication.
 """
 
 from __future__ import annotations

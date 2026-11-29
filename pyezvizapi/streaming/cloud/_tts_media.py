@@ -42,7 +42,13 @@ _PRESETS = {
 
 
 def tts_media_preset(code: TtsAudioCode) -> TtsMediaPreset:
-    """Resolve an explicitly parsed ordinary enum, without a mu-law fallback."""
+    """Resolve an explicit ordinary enum; the source label is not authentication."""
+    if (
+        not isinstance(code, TtsAudioCode)
+        or not isinstance(code.source, str)
+        or code.source not in {"audio_code_value", "audio_code_type"}
+    ):
+        raise PyEzvizError("Ordinary Talk media requires an explicit ordinary audio code")
     if type(code.value) is not int or code.value not in _PRESETS:
         raise PyEzvizError("Ordinary Talk audio code has no verified app media preset")
     return _PRESETS[code.value]

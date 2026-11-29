@@ -14,6 +14,7 @@ import socket
 from struct import pack, unpack
 from threading import Event, Thread
 import time
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -25,6 +26,7 @@ import requests
 from pyezvizapi import EzvizClient, HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming import talk
+from pyezvizapi.streaming.cloud import _tts_legacy_io
 from pyezvizapi.streaming.cloud._tts_codec import TtsAudioCode
 from pyezvizapi.streaming.cloud._tts_legacy_io import LegacyTtsIO
 from pyezvizapi.streaming.cloud._tts_media import TtsMediaAssembler
@@ -294,9 +296,9 @@ def test_status_and_local_dispatch(monkeypatch):
     assert talk.talk_route_status("local-direct").protection == "trusted_lan_unencrypted_audio"
     assert (
         talk.talk_route_status("local-direct").hardware_qualification
-        == "h9c_profile_cv310_speaker_checked"
+        == "h9c_profile_cv310_send_receive_checked"
     )
-    assert talk.talk_route_status("relay").hardware_qualification == "not_hardware_qualified"
+    assert talk.talk_route_status("relay").hardware_qualification == "bc1c_aac_send_receive_checked"
     assert talk.talk_route_status("p2p-dtls").implementation == "incomplete"
     with pytest.raises(ValueError):
         talk.open_talk(client, route="auto")  # type: ignore[arg-type]  # Invalid route test.
@@ -343,6 +345,52 @@ def test_native_reply_without_device_negotiation_never_falls_back(account, monke
         assert not outcome.stop_attempted
         assert server["finished"].wait(1)
     assert not server["audio"] and not server["commands"]
+
+
+def test_shared_pacing_wait_rechecks_early_wakeup(account, monkeypatch):
+    client, http = account
+    session = _prepare(client)
+    now = [100.0]
+    waits = []
+    session._next_send = 100.064
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(talk, "time", clock)
+    monkeypatch.setattr(_tts_legacy_io, "time", clock)
+
+    def wait(delay):
+        waits.append(delay)
+        now[0] += delay / 2 if len(waits) == 1 else delay
+
+    monkeypatch.setattr(session._cancelled, "wait", wait)
+    session._wait_for_unit_end(101.0)
+    assert waits == pytest.approx([0.064, 0.032])
+    assert now[0] == pytest.approx(session._next_send)
+    assert not http["calls"]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_shared_pacing_wait_honors_deadline_and_cancellation(account, monkeypatch, cancel):
+    client, http = account
+    session = _prepare(client)
+    now = [100.0]
+    waits = []
+    session._next_send = 100.064
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(talk, "time", clock)
+    monkeypatch.setattr(_tts_legacy_io, "time", clock)
+
+    def wait(delay):
+        waits.append(delay)
+        if cancel:
+            session.cancel()
+        else:
+            now[0] += delay
+
+    monkeypatch.setattr(session._cancelled, "wait", wait)
+    with pytest.raises(TtsSessionCancelled if cancel else TimeoutError):
+        session._wait_for_unit_end(100.02)
+    assert waits == pytest.approx([0.02])
+    assert not http["calls"]
 
 
 @pytest.mark.parametrize("codec", [1, 2])
@@ -768,6 +816,40 @@ def test_stream_token_failure_has_no_start_or_sensitive_error(account, monkeypat
     assert server["start"] is None and not server["audio"]
     assert TOKEN not in str(caught.value) and "SYNTHETIC-ACCOUNT" not in str(caught.value)
     assert caught.value.__suppress_context__ and caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("failure_type", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("explicit_close", [False, True])
+def test_interrupted_final_pacing_closes_and_preserves_failure(
+    account, monkeypatch, failure_type, explicit_close
+):
+    client, _ = account
+    session = _prepare(client)
+    failure = failure_type("synthetic caller interruption")
+    with peer(monkeypatch, behavior="silent") as server:
+        try:
+            with pytest.raises(failure_type) as caught, session:
+                session.send_audio(b"A" * 160)
+                tcp = session._io._tcp
+                protection = session._io._protection
+                session._next_send = time.monotonic() + 1
+                monkeypatch.setattr(session._cancelled, "wait", Mock(side_effect=failure))
+                if explicit_close:
+                    session.close()
+            assert caught.value is failure
+            outcome = session.close_outcome
+            assert outcome is not None and outcome.finalized and outcome.local_closed
+            assert outcome.primary_failure == "failed" and outcome.stop_write_completed
+            assert session._io is session._engine is session._receipt is None
+            assert tcp.fileno() == -1 and protection._private_key is None
+            assert session.close() is outcome
+            assert server["finished"].wait(1)
+        finally:
+            # A failing regression must not leak its synthetic peer/socket.
+            session._next_send = 0
+            session.cancel()
+            session.close()
+    assert server["audio"] == [b"A" * 160] and len(server["commands"]) == 1
 
 
 def test_account_changed_during_send_pacing_refused(account, monkeypatch):

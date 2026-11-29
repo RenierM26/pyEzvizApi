@@ -7,8 +7,8 @@ audio playback on the host, or PCM conversion. These changes are unreleased.
 
 | Route | Implementation | Protection | Qualification |
 | --- | --- | --- | --- |
-| `local-direct` | HCNetSDK command-port AAC session, including older login replies | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c profile; one CV310 Husky synthetic speaker clip audible at 90% volume; receive/remote release unqualified |
-| `relay` | Experimental ordinary TTS legacy session, explicit opt-in required | Weak native ECDH envelopes, **not secure media authentication** | One BC1C control-only START/STOP check; no hardware-qualified media profile |
+| `local-direct` | HCNetSDK command-port AAC session, including older login replies | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c profile; CV310 Husky playback and incoming audio checked separately; concurrent duplex/remote release unqualified |
+| `relay` | Experimental ordinary TTS legacy session, explicit opt-in required | Weak native ECDH envelopes, **not secure media authentication** | One BC1C AAC playback and incoming-audio check in separate calls; concurrent duplex/remote release unqualified |
 | `p2p-dtls` | **Incomplete**, refused before network access | Vendor-issued selected-device identity binding unresolved | Not enabled |
 
 `talk_route_status(route)` returns separate `implementation`, `protection`,
@@ -26,8 +26,9 @@ substitute for the missing P2P identity contract.
   [LAN Talk API](streaming.md#lan-two-way-talk), preserving its profile checks,
   caller-owned pacing and receive-timeout semantics. Use camera LAN credentials,
   not the cloud account password. One CV310 Husky speaker test was audible at
-  the operator's existing 90% volume. Its incoming audio and remote release
-  remain unverified; this is not a recommendation to set every camera to 90%.
+  the operator's existing 90% volume. A separate incoming recording decoded and
+  was confirmed by the operator. Concurrent duplex and remote release remain
+  unverified; this is not a recommendation to set every camera to 90%.
   Opening Talk does not change the speaker volume.
 - **Relay:** pass a signed-in `EzvizClient`, exact `serial`, one-based `channel`
   and **`allow_legacy_relay=True`**. Alternatively construct
@@ -121,9 +122,10 @@ qualify a device, authorize recording the surroundings, or prove audibility.
   receive backlog is created. At most one decoded record is buffered, with
   independent limits of 10,000 received raw records and 16 MiB including START,
   headers and envelope overhead; post-start raw bodies are capped at 11,264 bytes.
-- `cancel()` is thread-safe and sticky. Socket waits observe it at bounded polling
-  points. Account HTTP/system DNS cannot be forcibly interrupted; elapsed budgets
-  are checked afterwards. `close()` can cancel another owner and wait a bounded
+- `cancel()` is thread-safe and sticky. Established-socket reads/writes observe it
+  at bounded polling points. TCP connection establishment is deadline-limited but
+  not cancellation-polled; account HTTP/system DNS cannot be forcibly interrupted.
+  Elapsed budgets and cancellation are checked after those calls. `close()` can cancel another owner and wait a bounded
   time; `owner_busy` is nonfinal, not evidence that the owner has stopped.
 - Cleanup attempts one command STOP only after accepted startup with intact
   outbound framing and an available transport, then releases local resources.
@@ -131,7 +133,9 @@ qualify a device, authorize recording the surroundings, or prove audibility.
   already have closed the adapter, in which case best-effort STOP cannot succeed.
   `close_outcome` preserves the primary failure and separate local-close/START/
   STOP-write observations. No STOP result is labelled acknowledgement or remote
-  camera release. Repeated close is idempotent; a closed session cannot be reused.
+  camera release. Interrupting final-unit pacing still attempts STOP/local cleanup
+  before propagating the caller's exception. Repeated close is idempotent; a closed
+  session cannot be reused.
 
 ### Bounded encoded-clip example
 
@@ -172,9 +176,10 @@ before START acceptance, codec parsing or any outgoing audio. Its original
 receipt retained only the stack and 16 consumed wire bytes, not the header
 values. The exact rejection status therefore cannot be recovered from that
 receipt. Two later control-only START/STOP attempts succeeded with the unchanged
-SDK, negotiated AAC and closed locally. This does not qualify battery playback
-or incoming audio, and it does not establish sleep, volume, ownership, a busy
-camera or a relay redirect as the cause.
+SDK, negotiated AAC and closed locally. Subsequent separately attended playback
+and incoming-audio tests also passed, as recorded below. None of these successes
+establishes sleep, volume, ownership, a busy camera or a relay redirect as the
+original failure's cause.
 
 The preserved header diagnostic above prevents losing the same evidence on a
 future failure. It does not add automatic retries or claim to fix the
@@ -185,7 +190,10 @@ The app has a separate battery sleep-extension operation (Talk uses type 4).
 The inspected presenter invokes it through the operation/limit handling path;
 its existence is not evidence that every START requires it. Do not change
 battery sleep settings or send that operation speculatively to hide an unknown
-startup rejection.
+startup rejection. A later control-only comparison accepted START both before
+opening app live view and immediately after closing it. Initial sleep was only
+suspected, not measured; Talk itself might wake the device. That comparison did
+not reproduce the failure or establish a mandatory live-view prerequisite.
 
 ## Evidence and qualification
 
@@ -301,15 +309,35 @@ setting write: the full speaker configuration was unchanged at 90% afterward.
 No microphone or incoming-media read was used. See the
 [bounded speaker diagnosis and native checks](talk-husky-speaker-diagnosis.md).
 
-The route-status label is now `h9c_profile_cv310_speaker_checked`, replacing
-the earlier `h9c_profile_cv310_control_only` label in this unreleased API. This
-is one observed speaker profile, not model-wide/full-duplex qualification or
-remote-release acknowledgement. The result required no codec/framing change,
-automatic gain, channel change or weaker relay protection. Do not turn these
-observed volume settings into a default, an automatic escalation or a replay.
+The result required no codec/framing change, automatic gain, channel change or
+weaker relay protection. Do not turn these observed volume settings into a
+default, an automatic escalation or a replay.
 
-Keep the PR draft and do not release general cloud Talk support. The
-[release matrix](cloud-talk-release.md) still requires separately authorized
-hardware negotiation, both media directions, audibility and independent
-remote-release observations. Secure relay/P2P qualification remains distinct
-from this explicitly weak compatibility implementation.
+### Separately attended send and receive checks
+
+Subsequent explicitly authorized tests on 2026-11-29 added these observations:
+
+| Device and route | Outgoing audio | Separate incoming audio | SDK revision |
+| --- | --- | --- | --- |
+| CV310 Husky, local-direct | The 37-frame clip above was audible at the operator's existing 90% volume | 160 AAC frames decoded to 10.24 seconds of 16 kHz mono audio; the operator confirmed the recording | `65259ec` for playback; `fdd0519` for receive |
+| BC1C battery, legacy relay | The unchanged 37-frame / 6,553-byte clip was audible | 307 AAC frames / 81,338 encoded bytes decoded to 19.648 seconds of 16 kHz mono audio; the operator confirmed the tests | `b4a5492` |
+
+Each direction used its own fresh readiness and finite call, not simultaneous
+duplex. No host microphone was used, no automatic replay occurred, and these
+successful calls did not write volume or camera settings. Local sockets closed
+and socket counts returned to baseline. Both BC1C calls accepted relay header
+kind 6 / selector 1 / status 0 with a 324-byte body, negotiated AAC, and completed
+one STOP write. Neither camera supplied independently verified remote-release
+evidence. Private recordings, keys, serials and account data are not published.
+
+The unreleased route-status labels are now
+`h9c_profile_cv310_send_receive_checked` and `bc1c_aac_send_receive_checked`.
+They describe those bounded observations, not a complete firmware/channel/network
+matrix, model-wide support, secure protection or independently progressing
+duplex. The earlier startup refusal remains unexplained, not fixed by the
+successful retest or by the numeric-header diagnostic.
+
+Review readiness is separate from release qualification. This PR can be reviewed
+as an explicitly experimental interface; do not promote general cloud Talk
+support until the [release matrix](cloud-talk-release.md) is satisfied. Secure
+relay/P2P qualification remains distinct from this weak compatibility route.

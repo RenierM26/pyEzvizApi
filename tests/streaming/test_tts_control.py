@@ -12,6 +12,8 @@ from pathlib import Path
 import socket
 import ssl
 import struct
+import time
+from unittest.mock import Mock
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -21,6 +23,7 @@ import pytest
 import requests
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.cloud import _tts_control
 from pyezvizapi.streaming.cloud._tts import TtsRelay, TtsStartParameters, TtsStartReply
 from pyezvizapi.streaming.cloud._tts_control import protected_tts_start_stop
 from pyezvizapi.streaming.cloud._tts_smoke import protected_device_tts_smoke
@@ -124,6 +127,25 @@ def _frame(connection: ssl.SSLSocket) -> tuple[tuple[int, int, int], bytes]:
 
 def _not_called(_remaining: float) -> str:
     pytest.fail("The token provider must not be called")
+
+
+@pytest.mark.parametrize("failure_type", [KeyboardInterrupt, SystemExit, RuntimeError])
+def test_interrupted_connect_closes_without_trying_another_address(monkeypatch, failure_type):
+    failure = failure_type("synthetic interruption")
+    connection = Mock(spec=socket.socket)
+    connection.connect.side_effect = failure
+    factory = Mock(return_value=connection)
+    monkeypatch.setattr(socket, "socket", factory)
+    monkeypatch.setattr(
+        _tts_control,
+        "_resolve_relay",
+        lambda *_: [(socket.AF_INET, ("192.0.2.1", 9000)), (socket.AF_INET, ("192.0.2.2", 9000))],
+    )
+    with pytest.raises(failure_type) as caught:
+        _tts_control._connect_relay(_HOST, 9000, time.monotonic() + 1)  # noqa: SLF001 - interrupt boundary
+    assert caught.value is failure
+    factory.assert_called_once()
+    connection.close.assert_called_once()
 
 
 def test_verified_tls_sends_one_start_and_stop_only(

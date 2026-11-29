@@ -3,7 +3,8 @@
 This is the release qualification target, **not a released API**. The
 [experimental route API](talk-routes.md) now implements local-direct delegation
 and explicit opt-in legacy relay; it marks P2P/DTLS incomplete. The weak legacy
-exception below is not a secure or hardware-qualified profile.
+exception below is not a secure or fully hardware-qualified profile; separately
+attended send/receive checks do not replace the complete matrix.
 See [current scope](cloud-talk.md), [media contracts](cloud-talk-media.md),
 [protection](cloud-talk-protection.md) and [lifecycle](cloud-talk-lifecycle.md).
 
@@ -171,10 +172,13 @@ The opt-in alone does not authorize a device test or account switch.
 
 ## Release gate
 
-Keep the PR draft and do not promote general cloud Talk support until at least
-one complete profile passes the matrix. The experimental legacy interface has
-loopback end-to-end tests, not a passed hardware matrix. Add qualified profiles
-only after their own evidence. Publish a clear
+Review readiness is not a package release or a production-support claim. The
+explicitly experimental interface may be marked ready for code review while
+these qualification gaps remain visible. Do not promote general cloud Talk
+support until at least one complete profile passes the matrix. The legacy
+interface has loopback end-to-end tests and separate attended BC1C send/receive
+checks, not a passed hardware matrix. Add fully qualified profiles only after
+their own evidence. Publish a clear
 supported/experimental/unsupported matrix and preserve existing LAN behavior.
 No package release, camera test or remote-completion claim follows merely
 from implementing the explicit legacy compatibility route or private helpers.

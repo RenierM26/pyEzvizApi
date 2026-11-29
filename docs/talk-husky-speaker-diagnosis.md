@@ -34,10 +34,14 @@ acoustic level. Do not set 90% automatically. The app reference did not capture
 its exact media, route or configuration operations, so it is not a bit-identical
 SDK/app protocol comparison.
 
-Incoming audio, concurrent duplex and independently observed remote release
-remain unqualified on this camera. Husky legacy relay still lacks the required
-device-envelope negotiation; the successful LAN clip does not enable a clear
-relay fallback or resolve P2P/DTLS identity binding.
+At this speaker-test checkpoint, incoming audio had not been tested. A later
+separate receive-only call on `fdd0519` captured 160 AAC frames, decoded to
+10.24 seconds of audio, and the operator confirmed the recording. See the
+[current send/receive evidence](talk-routes.md#separately-attended-send-and-receive-checks).
+Concurrent duplex and independently observed remote release remain unqualified.
+Husky legacy relay still lacks the required device-envelope negotiation; the
+successful LAN tests do not enable a clear relay fallback or resolve P2P/DTLS
+identity binding.
 
 ## Exact synthetic input
 

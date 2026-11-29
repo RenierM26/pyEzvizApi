@@ -49,8 +49,9 @@ live video, custom alarm uploads, EZVIZ cloud talk, and RTSP backchannels.
 It was verified on an EZVIZ H9c. A CV310 Husky also played an attended synthetic
 clip after supporting its older 92-byte login response. That speaker check
 passed at the operator's existing 90% volume; 10% and 30% were inaudible.
-The SDK does not change volume automatically. Husky incoming audio and remote
-release remain unqualified. See the
+The SDK does not change volume automatically. A separate Husky incoming-audio
+recording decoded and was confirmed by the operator; concurrent duplex and
+remote release remain unqualified. See the
 [speaker evidence and hardware matrix](talk-routes.md#attended-cv310-speaker-qualification).
 Other models, firmware, and voice channels may behave differently.
 Use only on a trusted LAN: the audio is not encrypted

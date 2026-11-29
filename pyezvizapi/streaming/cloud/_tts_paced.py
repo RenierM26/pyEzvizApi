@@ -202,12 +202,11 @@ def exchange_tts_paced(  # noqa: PLR0912, PLR0913 - explicit private lifecycle c
     Pre-admission validation/time/cancel/owner errors raise leaving caller ownership.
     """
     _validate(outgoing_audio, mode, limits, deadline, cancelled)
-    if (
-        type(audio_code) is not TtsAudioCode
-        or type(audio_code.value) is not int
-        or audio_code.value not in {1, 2}
-        or audio_code.source not in {"audio_code_value", "audio_code_type"}
-    ):
+    try:
+        preset = tts_media_preset(audio_code)
+    except PyEzvizError:
+        raise ValueError("Explicit ordinary G.711 audio code required") from None
+    if type(audio_code) is not TtsAudioCode or preset.codec not in {"pcm_mulaw", "pcm_alaw"}:
         raise ValueError("Explicit ordinary G.711 audio code required")
     if (
         isinstance(max_lateness, bool)
@@ -222,7 +221,7 @@ def exchange_tts_paced(  # noqa: PLR0912, PLR0913 - explicit private lifecycle c
         raise ValueError("Talk lifecycle outbound record budget exceeded")
     for body in outgoing_audio:
         _remaining(deadline, cancelled)
-        if len(body) != tts_media_preset(audio_code).samples_per_unit:
+        if len(body) != preset.samples_per_unit:
             raise ValueError("Exactly one 20-ms ordinary G.711 unit per body required")
         total += _HEADER.size + len(body)
     if total > limits.max_outbound_bytes:

@@ -74,14 +74,14 @@ def talk_route_status(route: TalkRoute) -> TalkRouteStatus:
             route,
             "implemented_aac_profile",
             "trusted_lan_unencrypted_audio",
-            "h9c_profile_cv310_speaker_checked",
+            "h9c_profile_cv310_send_receive_checked",
         )
     if route == "relay":
         return TalkRouteStatus(
             route,
             "experimental_legacy_opt_in",
             "legacy_weak_integrity_unbound_device_key",
-            "not_hardware_qualified",
+            "bc1c_aac_send_receive_checked",
         )
     if route == "p2p-dtls":
         return TalkRouteStatus(
@@ -289,6 +289,11 @@ class LegacyRelayTalkSession:
         _remaining(deadline, self._cancelled)
         return self._engine, deadline
 
+    def _wait_for_unit_end(self, deadline: float) -> None:
+        """Share cancellation-aware pacing for the next send and final close."""
+        while (delay := self._next_send - time.monotonic()) > 0:
+            self._cancelled.wait(min(delay, _remaining(deadline, self._cancelled)))
+
     def send_audio(self, frame: bytes, *, timeout: float | None = None) -> None:
         """Send exactly one encoded G.711/AAC unit; no catch-up bursts or replay."""
         with self._owned():
@@ -303,16 +308,7 @@ class LegacyRelayTalkSession:
                 assembler.finish()
                 if len(units) != 1 or units[0].payload != frame:
                     raise ValueError("One complete negotiated relay audio unit required")
-                while time.monotonic() < self._next_send:
-                    self._cancelled.wait(
-                        max(
-                            0.0,
-                            min(
-                                self._next_send - time.monotonic(),
-                                _remaining(deadline, self._cancelled),
-                            ),
-                        )
-                    )
+                self._wait_for_unit_end(deadline)
                 # Account state may have changed while pacing. This is still
                 # a point-in-time check, not a lease preventing concurrent logout.
                 with request_deadline(deadline):
@@ -359,18 +355,14 @@ class LegacyRelayTalkSession:
                 # call. No drain/ACK claim; cancellation skips this graceful wait.
                 deadline = min(self._deadline, time.monotonic() + min(1.0, self._timeout))
                 try:
-                    while time.monotonic() < self._next_send:
-                        self._cancelled.wait(
-                            max(
-                                0.0,
-                                min(
-                                    self._next_send - time.monotonic(),
-                                    _remaining(deadline, self._cancelled),
-                                ),
-                            )
-                        )
+                    self._wait_for_unit_end(deadline)
                 except (TimeoutError, TtsSessionCancelled) as failure:
                     error = failure
+                except BaseException as failure:
+                    # Ctrl-C/SystemExit during the optional wait must not skip
+                    # STOP/local release. Passing the failure skips this wait.
+                    self._release(failure)
+                    raise
             if self._engine is not None:
                 self._outcome = self._engine.close(timeout=min(1.0, self._timeout))
             else:

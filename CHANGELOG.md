@@ -8,18 +8,32 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 ### Added
 
 - Add explicit experimental Talk route selection: existing local-direct AAC,
-  opt-in ordinary legacy relay with documented weak protection and no hardware
-  qualification, and an explicit incomplete P2P/DTLS route. No automatic
+  opt-in ordinary legacy relay with documented weak protection and a separate
+  BC1C AAC send/receive check, and an explicit incomplete P2P/DTLS route. No automatic
   fallback, microphone capture or secure camera-identity claim.
 - Add pure-Python LAN two-way talk for the supported H9c AAC profile, with
   caller-supplied encoded audio and no vendor SDK or media-tool dependency.
   A CV310 Husky speaker check also passed at the operator's existing 90% volume,
-  after accepting its older login layout; incoming audio and remote release
-  remain unqualified. The unreleased route status now reports
-  `h9c_profile_cv310_speaker_checked`; no automatic volume adjustment is added.
+  after accepting its older login layout; a separate incoming recording was
+  decoded and operator-confirmed. Concurrent duplex and remote release remain
+  unqualified. Unreleased status labels now report
+  `h9c_profile_cv310_send_receive_checked` and `bc1c_aac_send_receive_checked`,
+  not whole-model or secure-media qualification. No automatic volume change.
+
+### Changed
+
+- Share the experimental relay's cancellation-aware unit wait between send
+  pacing and final close, without changing its no-replay or deadline policy.
+- Centralize explicit audio-code validation for media assembly, PCM encoding
+  and finite paced exchanges; malformed source labels fail consistently.
+- Separate experimental PR review readiness from the broader release matrix,
+  and consolidate current hardware observations in the Talk route guide.
 
 ### Fixed
 
+- Release relay sockets and key references when final pacing is interrupted,
+  preserving the caller's original exception. Interrupted connection setup
+  also closes its socket without trying another address.
 - Preserve the first complete experimental relay Talk response header through
   cleanup and include its numeric fields in generic startup errors. No reply
   bodies or credentials are exposed, and rejection, retry and fallback policies

@@ -55,6 +55,27 @@ def test_presets_are_app_encoder_units(code, rate, bitrate, samples):
     assert preset.pcm_bytes_per_unit == 2 * samples
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        None,
+        1,
+        "G711_MU",
+        TtsAudioCode(1, "guessed"),  # type: ignore[arg-type]  # Invalid source label.
+        TtsAudioCode(1, []),  # type: ignore[arg-type]  # Unhashable source value.
+    ],
+)
+def test_media_preset_and_assembler_require_explicit_code_metadata(code):
+    for factory in (tts_media_preset, TtsMediaAssembler):
+        with pytest.raises(PyEzvizError, match="explicit"):
+            factory(code)
+
+
+@pytest.mark.parametrize("source", ["audio_code_value", "audio_code_type"])
+def test_media_preset_accepts_both_explicit_metadata_fields(source):
+    assert tts_media_preset(TtsAudioCode(1, source)).codec == "pcm_mulaw"
+
+
 @pytest.mark.parametrize("code", [0, 3, 4, 5, 6, 10, 24, 99, 12345, True, 1.0])
 def test_no_unknown_or_g729_to_mulaw_fallback(code):
     with pytest.raises(PyEzvizError):

@@ -1,9 +1,11 @@
 # Cloud two-way Talk: experimental routes and protocol foundation
 
-This draft now includes an [explicit route API](talk-routes.md): existing
+This work includes an [explicit route API](talk-routes.md): existing
 local-direct AAC, experimental **opt-in legacy relay**, and an explicitly
-**incomplete P2P/DTLS route**. Relay is not hardware-qualified or a supported
-secure Cloud Talk API. Existing LAN behavior, CLI and Home Assistant behavior
+**incomplete P2P/DTLS route**. Separate CV310 LAN and BC1C relay playback/receive
+checks passed, but neither is a complete hardware qualification matrix or a
+supported secure Cloud Talk API. Existing LAN behavior is preserved apart from
+the documented older-login compatibility fix; CLI and Home Assistant behavior
 are unchanged. There is no automatic route selection or fallback.
 
 ## What is implemented
@@ -31,6 +33,12 @@ are unchanged. There is no automatic route selection or fallback.
 The wire tests use synthetic fixtures. The ordinary control probe uses a
 local TLS relay and a mocked account API. Legacy V2 tests exercise
 bidirectional synthetic media and stop handling over loopback.
+
+The [current attended send/receive evidence](talk-routes.md#separately-attended-send-and-receive-checks)
+records successful CV310 LAN and BC1C legacy relay calls separately from these
+offline controls. Concurrent duplex, independently observed remote release and
+secure selected-camera identity remain unverified. The original intermittent
+battery START refusal was not reproduced or proven fixed.
 
 A separate Android diagnostic verified TLS 1.3 and the hostname on an
 advertised relay, but the tested camera did not advertise ordinary TLS Talk
@@ -92,7 +100,8 @@ No proprietary binary or captured reply is included.
 The control-only probe remains unchanged: it sends stop after accepted
 start even if codec metadata is absent. Inspect returned metadata only
 after that cleanup; a codec parsing error must not strand a started call.
-Live format selection, protected media in both directions and acknowledged
+Live format selection and media were subsequently checked only through the
+explicit legacy/LAN routes above. Secure ordinary TLS media and acknowledged
 teardown remain unverified.
 
 ## Protection, media and lifecycle investigation
@@ -161,7 +170,9 @@ The detailed, build-pinned traces are:
 The private [trusted-account metadata adapter](cloud-talk-metadata.md) now
 owns a verified, non-redirecting, serial-scoped HTTPS acquisition and issues
 process-local expiring receipts. It is offline-tested with synthetic HTTP;
-it does not prove current server acceptance or authenticate the remote camera.
+those offline tests alone do not prove server acceptance or authenticate the
+remote camera. Later BC1C legacy calls exercised server acceptance separately,
+without resolving selected-camera identity.
 
 The private [`_tts_provisioning` helper](cloud-talk-key-provenance.md) selects a camera-scoped key and
 device-scoped relay from one supplied inventory observation. Account epoch,
@@ -195,8 +206,9 @@ conditions for shipping cloud Talk. Remaining qualification must establish:
 
 The previously inspected camera inventory did not advertise ordinary TLS
 Talk mode 3. That retained observation is not a fresh fleet capability check.
-No new camera, microphone, recording or external-relay test was performed
-for the offline investigation or route implementation. Only the explicitly
+No camera, microphone, recording or external-relay test was performed
+for the original offline investigation. Later, separately authorized tests are
+recorded in the current route evidence above. Only the explicitly
 weak legacy interface is available experimentally; secure cloud Talk and
 P2P/DTLS are not enabled.
 

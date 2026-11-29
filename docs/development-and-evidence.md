@@ -15,6 +15,7 @@ A/V acceptance. Check each guide's optional dependencies and explicit bounds.
 
 ### Trace experimental cloud Talk
 
+- [Explicit Talk API and current hardware observations](talk-routes.md)
 - [Cloud Talk foundation and qualification gates](cloud-talk.md)
 - [Ordinary Talk key provenance and scoped metadata](cloud-talk-key-provenance.md)
 - [Ordinary Talk protection and activation](cloud-talk-protection.md)
@@ -23,9 +24,10 @@ A/V acceptance. Check each guide's optional dependencies and explicit bounds.
 - [QoS/BAV protection and native crypto divergence](cloud-talk-qos-protection.md)
 - [CV310 Husky speaker diagnosis and bounded native checks](talk-husky-speaker-diagnosis.md)
 
-The cloud protocol guides are offline research, not supported camera audio
-APIs. The Husky diagnosis separately records an attended local-direct speaker
-check; it does not qualify cloud media or a whole camera model.
+The detailed cloud protocol guides are pinned research, not supported camera
+audio APIs. Current route guidance separately records attended CV310 LAN and
+BC1C legacy relay send/receive checks. Those observations do not qualify a
+whole camera model, concurrent duplex, remote release or secure cloud media.
 
 ### Diagnose or hand off a live stream
 

@@ -71,6 +71,9 @@ def _connect_relay(hostname: str, port: int, deadline: float) -> socket.socket:
             sock.connect(address)
         except OSError:
             sock.close()
+        except BaseException:
+            sock.close()
+            raise
         else:
             return sock
     _remaining(deadline)

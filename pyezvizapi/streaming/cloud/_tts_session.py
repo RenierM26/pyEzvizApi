@@ -8,6 +8,7 @@ Microphone requests and automatic transport fallback are not implemented.
 
 from __future__ import annotations
 
+from abc import abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -47,11 +48,17 @@ class TtsSessionIO(Protocol):
     of forcibly bounded callbacks. No other reader/writer may use this I/O.
     """
 
-    def recv(self, size: int, deadline: float, cancelled: Event) -> bytes: ...
+    @abstractmethod
+    def recv(self, size: int, deadline: float, cancelled: Event) -> bytes:
+        """Receive at most size bytes before the deadline or cancellation."""
 
-    def sendall(self, data: bytes, deadline: float, cancelled: Event) -> None: ...
+    @abstractmethod
+    def sendall(self, data: bytes, deadline: float, cancelled: Event) -> None:
+        """Write all data before the deadline or cancellation, or raise."""
 
-    def close(self, deadline: float) -> None: ...
+    @abstractmethod
+    def close(self, deadline: float) -> None:
+        """Release local resources without waiting past the deadline."""
 
 
 class TtsSessionCancelled(PyEzvizError):

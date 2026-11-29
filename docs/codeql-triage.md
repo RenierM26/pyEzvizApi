@@ -40,3 +40,36 @@ previously accepted **won't fix — vendor protocol limitation** disposition, no
 a false-positive or security-fix claim. The new SD caller uses that same native
 block format. Known-byte AAC controls and retained recording wheel decoding
 verify interoperability; neither authenticates ciphertext nor modernizes ECB.
+
+## Ordinary Talk (PR #498)
+
+Alert [2935](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/2935)
+reports the AES-256-ECB **encryption** of exactly 32 session-key bytes in
+`streaming/cloud/_tts_protection.py::_encode_request`. This is the request-side
+counterpart of the accepted native unwrap constraint in alert 425, not a new
+cryptographic design. The disposition is **won't fix — vendor protocol
+limitation**, not a false positive or a repaired vulnerability. Replacing the
+mode locally breaks the native wire contract.
+
+`tests/streaming/test_tts_protection.py::test_both_native_build_fingerprints`
+compares complete synthetic envelopes against the recorded hashes from two
+native builds in `tests/fixtures/stream/tts_protection_native_vectors.json`.
+Separate loopback route tests verify that relay use requires the literal
+`allow_legacy_relay=True` opt-in and refuses absent device-media negotiation.
+These checks establish compatibility and admission behavior, not modern
+confidentiality, full-ciphertext integrity or selected-camera authentication.
+The legacy route's unbound peer key and CRC-text MAC limitations remain in
+[Talk routes](talk-routes.md). The incomplete P2P/DTLS route is not enabled.
+Reconsider this disposition if the vendor offers a supported stronger format,
+this helper is reused for general-purpose encryption, or the opt-in gate changes.
+No security query, path, severity or workflow is disabled.
+
+The other findings in this review are addressed in source rather than by
+blanket dismissal: state-changing test operations and waits run outside
+assertions; protocol methods use descriptive docstrings; the synthetic peer
+explains expected disconnects and catches ordinary exceptions only. The TLS
+adapter spells out its TLS 1.2 floor so static analysis can follow it, retaining
+any stricter context minimum. Parameterized real loopback TLS tests cover a
+weak substituted minimum, TLS 1.2 and TLS 1.3, plus hostname/certificate checking.
+The floor was already enforced at runtime; this does not claim an exploitable
+TLS downgrade was found or that camera TLS interoperability was tested.

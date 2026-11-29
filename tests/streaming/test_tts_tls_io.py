@@ -216,20 +216,26 @@ def test_certificate_failures(
         assert result.result(timeout=_BUDGET) is None
 
 
+@pytest.mark.parametrize(
+    "minimum",
+    [ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3],
+)
 def test_secure_context_policy(
-    contexts: tuple[ssl.SSLContext, ssl.SSLContext], monkeypatch: pytest.MonkeyPatch
+    contexts: tuple[ssl.SSLContext, ssl.SSLContext],
+    monkeypatch: pytest.MonkeyPatch,
+    minimum: ssl.TLSVersion,
 ) -> None:
     client, server = contexts
     # Test-only context substitution cannot weaken the adapter's requirements.
     client.check_hostname = False
     client.verify_mode = ssl.CERT_NONE
-    client.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+    client.minimum_version = minimum
     monkeypatch.setattr(ssl, "create_default_context", lambda: client)
     with peer(server, silent) as (tcp, _result):
         io = adopt_verified_tts_tls(tcp, _HOST, deadline=deadline(), cancelled=Event())
         assert client.check_hostname
         assert client.verify_mode == ssl.CERT_REQUIRED
-        assert client.minimum_version >= ssl.TLSVersion.TLSv1_2
+        assert client.minimum_version == max(minimum, ssl.TLSVersion.TLSv1_2)
         io.close(deadline())
 
 

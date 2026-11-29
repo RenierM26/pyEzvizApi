@@ -241,8 +241,9 @@ def peer(monkeypatch, *, behavior="normal", codec=1, inbound=b"R" * 160, start_h
                         state["stop_times"].append(time.monotonic())
                         assert plain.decode() + "&devecdh=1&tls=0" == state["start"]["url"]
         except (EOFError, BrokenPipeError, ConnectionResetError):
+            # Failure-path clients may close before the synthetic peer finishes.
             pass
-        except BaseException as exc:
+        except Exception as exc:
             state["errors"].append(exc)
         finally:
             state["finished"].set()
@@ -405,7 +406,8 @@ def test_end_to_end_real_tcp_two_contexts_pacing_and_cleanup(account, monkeypatc
             assert session.receive_audio() == b"R" * 160
             session.send_audio(b"A" * 160)
             session.send_audio(b"B" * 160)
-        assert server["finished"].wait(2)
+        finished = server["finished"].wait(2)
+        assert finished
     assert server["audio"] == [b"A" * 160, b"B" * 160]
     assert len(server["commands"]) == 1 and server["no_plain_token"]
     assert server["send_times"][1] - server["send_times"][0] >= 0.015
@@ -843,7 +845,8 @@ def test_interrupted_final_pacing_closes_and_preserves_failure(
             assert session._io is session._engine is session._receipt is None
             assert tcp.fileno() == -1 and protection._private_key is None
             assert session.close() is outcome
-            assert server["finished"].wait(1)
+            finished = server["finished"].wait(1)
+            assert finished
         finally:
             # A failing regression must not leak its synthetic peer/socket.
             session._next_send = 0

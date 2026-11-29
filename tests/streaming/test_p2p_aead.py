@@ -33,11 +33,13 @@ def test_directions_and_independent_wire_calculation(size):
     body = b"x" * size
     packet = client.seal(body)
     assert packet == _wire(0, body=body)
-    assert server.open(packet) == body
+    opened = server.open(packet)
+    assert opened == body
     reply = server.seal(body)
     assert reply != packet
     assert reply == _wire(0, key=_EXPORTER[32:], body=body)
-    assert client.open(reply) == body
+    opened = client.open(reply)
+    assert opened == body
     with pytest.raises(PyEzvizError):
         client.open(packet)  # Reflection is not the opposite direction.
 
@@ -50,17 +52,20 @@ def test_every_header_body_tag_byte_authenticated_without_replay_poisoning(index
     server = _peer("server")
     with pytest.raises(PyEzvizError):
         server.open(bytes(changed))
-    assert server.open(packet) == _BODY
+    opened = server.open(packet)
+    assert opened == _BODY
 
 
 def test_reorder_window_and_large_authenticated_counter_jump():
     server = _peer("server")
     for counter in [5, 3, 4, 64, 1, 63]:
-        assert server.open(_wire(counter)) == _BODY
+        opened = server.open(_wire(counter))
+        assert opened == _BODY
     for counter in [1, 3, 4, 5, 63, 64, 0]:
         with pytest.raises(PyEzvizError, match="replay"):
             server.open(_wire(counter))
-    assert server.open(_wire(2**64 - 1)) == _BODY
+    opened = server.open(_wire(2**64 - 1))
+    assert opened == _BODY
     with pytest.raises(PyEzvizError):
         server.open(_wire(64))
 
@@ -70,7 +75,8 @@ def test_forged_high_counter_does_not_move_receive_window():
     wrong = _wire(2**64 - 1, key=b"x" * 32)
     with pytest.raises(PyEzvizError):
         server.open(wrong)
-    assert server.open(_wire(0)) == _BODY
+    opened = server.open(_wire(0))
+    assert opened == _BODY
 
 
 @pytest.mark.parametrize("role", ["client", "server"])
@@ -84,14 +90,16 @@ def test_fresh_key_epoch_rejects_old_packet_without_poisoning_replay(role):
     with pytest.raises(PyEzvizError):
         receiver.open(_wire(0, salt=7, key=old_key))
     packet = _wire(0, salt=7, key=fresh_key)
-    assert receiver.open(packet) == _BODY
+    opened = receiver.open(packet)
+    assert opened == _BODY
     with pytest.raises(PyEzvizError, match="replay"):
         receiver.open(packet)
 
 
 def test_salt_changes_cannot_evict_old_replay_state():
     server = _peer("server")
-    assert server.open(_wire(0)) == _BODY
+    opened = server.open(_wire(0))
+    assert opened == _BODY
     for salt in range(1, 10):
         with pytest.raises(PyEzvizError):
             server.open(_wire(0, salt=salt))
@@ -101,7 +109,8 @@ def test_salt_changes_cannot_evict_old_replay_state():
 
 def test_packet_budgets_and_close_are_terminal():
     client, server = _peer(max_packets=1), _peer("server", max_packets=1)
-    assert server.open(client.seal(_BODY)) == _BODY
+    opened = server.open(client.seal(_BODY))
+    assert opened == _BODY
     with pytest.raises(PyEzvizError):
         client.seal(b"y")
     with pytest.raises(PyEzvizError):
@@ -146,7 +155,8 @@ def test_bad_plaintext_does_not_consume_nonce(body):
     client = _peer()
     with pytest.raises(PyEzvizError):
         client.seal(body)
-    assert client.seal(b"x") == _wire(0, body=b"x")
+    sealed = client.seal(b"x")
+    assert sealed == _wire(0, body=b"x")
 
 
 @pytest.mark.parametrize("packet", [b"", b"x" * 28, b"x" * 1629, bytearray(b"x"), "secret"])
@@ -231,9 +241,11 @@ def test_sdk_subset_matches_real_native_vectors(row, monkeypatch):
         with pytest.raises(PyEzvizError):
             sender.seal(plain)
     else:
-        assert sender.seal(plain) == wire
+        sealed = sender.seal(plain)
+        assert sealed == wire
     if plain:
-        assert receiver.open(wire) == plain
+        opened = receiver.open(wire)
+        assert opened == plain
     else:
         # Native primitive permits empty, but the actual Talk wrapper does not.
         with pytest.raises(PyEzvizError):

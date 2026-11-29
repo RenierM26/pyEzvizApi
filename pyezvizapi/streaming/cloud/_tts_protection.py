@@ -96,6 +96,9 @@ def _encode_request(
     if len(session_key) != 32 or len(body) > MAX_BODY:
         raise _invalid()
     master = derive_ezviz_local_sdk_ecdh_shared_secret(private_key, peer)
+    # Native request format wraps exactly 32 session-key bytes with AES-256-ECB.
+    # Changing the mode breaks the peer; this is accepted legacy compatibility,
+    # not secure key wrapping. See docs/codeql-triage.md (ordinary Talk).
     header = (
         b"$\x01\x00"
         + len(body).to_bytes(2, "big")

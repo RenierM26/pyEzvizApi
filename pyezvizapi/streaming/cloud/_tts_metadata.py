@@ -118,6 +118,13 @@ def _check_inventory(inventory: dict[str, Any], serial: str) -> None:  # noqa: P
         if not isinstance(resource, dict) or resource.get("deviceSerial") != serial:
             raise _invalid()
         resource_id, channel = resource.get("resourceId"), resource.get("localIndex")
+        # Some scoped inventories include a device-level row at index zero.
+        # Keep its identity checks; only the positive selected video channel
+        # can supply the Talk key. Other zero/aliased indices remain invalid.
+        resource_type = resource.get("resourceType")
+        device_level = (
+            type(resource_type) in (int, str) and str(resource_type) == "0" and str(channel) == "0"
+        )
         if (
             not isinstance(resource_id, str)
             or not resource_id.strip()
@@ -126,7 +133,7 @@ def _check_inventory(inventory: dict[str, Any], serial: str) -> None:  # noqa: P
             or type(channel) not in (int, str)
             or not str(channel).isascii()
             or not str(channel).isdigit()
-            or not str(channel).startswith(tuple("123456789"))
+            or (not str(channel).startswith(tuple("123456789")) and not device_level)
             or str(channel) in channels
         ):
             raise _invalid()

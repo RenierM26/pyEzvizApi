@@ -8,7 +8,7 @@ audio playback on the host, or PCM conversion. These changes are unreleased.
 | Route | Implementation | Protection | Qualification |
 | --- | --- | --- | --- |
 | `local-direct` | Existing HCNetSDK command-port AAC session | Camera LAN login; audio is unencrypted, trusted LAN only | Existing H9c AAC profile; not every model/channel |
-| `relay` | Experimental ordinary TTS legacy session, explicit opt-in required | Weak native ECDH envelopes, **not secure media authentication** | Offline tests only; no hardware-qualified relay profile |
+| `relay` | Experimental ordinary TTS legacy session, explicit opt-in required | Weak native ECDH envelopes, **not secure media authentication** | One BC1C control-only START/STOP check; no hardware-qualified media profile |
 | `p2p-dtls` | **Incomplete**, refused before network access | Vendor-issued selected-device identity binding unresolved | Not enabled |
 
 `talk_route_status(route)` returns separate `implementation`, `protection`,
@@ -80,7 +80,11 @@ qualify a device, authorize recording the surroundings, or prove audibility.
 - `audio_format` is `None` until an explicit, recognized START codec is parsed.
   It exposes the app's codec, sample rate, bitrate and samples per unit; it is
   not a measurement of the peer's codec fidelity. Unknown/missing formats fail,
-  with cleanup, rather than defaulting to G.711.
+  with cleanup, rather than defaulting to G.711. The explicit legacy route also
+  accepts the observed `restult: ...;audio_code_type: ...` preamble and an
+  optional final semicolon. It normalizes only those two colon-delimited fields;
+  duplicate keys, malformed fields and missing device ECDH remain errors. The
+  default strict-peer research parser keeps its original grammar.
 - `send_audio(bytes)` accepts exactly one pre-encoded G.711 mu-law/A-law unit
   (160 bytes, 8 kHz mono, 20 ms) or one MPEG-4 AAC-LC ADTS frame (16 kHz mono,
   1,024 samples, 64 ms). AAC syntax/boundaries are checked, not bitrate or CRC.
@@ -164,6 +168,41 @@ direction, real AAC encoding/decoding, pacing, cancellation, duration, account
 changes, record/byte budgets, malformed records and cleanup. These are not camera
 captures. No microphone, device speaker, live account, private key dump or relay
 hardware qualification is exercised by these tests.
+
+### Bounded hardware control matrix
+
+On 2026-11-29, one BC1C battery camera and one CV310 Husky were checked on the
+existing test account, using fresh scoped inventory and saved LAN credentials.
+No microphone, outgoing audio, incoming media read, account switch or P2P/DTLS
+operation was performed. Opening Talk can make a camera emit upstream data;
+this check did not read, record or inspect that media.
+
+| Device | Route | Observed outcome |
+| --- | --- | --- |
+| BC1C battery | Local-direct | Not attempted: current inventory provided no LAN address. No guessed address or port scan. |
+| BC1C battery | Legacy relay | Accepted START, independent device-envelope negotiation, explicit AAC enum 7; one STOP write completed and local sockets closed. |
+| CV310 Husky | Local-direct | Native port-8000 login matched the selected serial, but its response lacked the voice-capability field required by this adapter. No format query or Talk START followed. |
+| CV310 Husky | Legacy relay | Outer kind 6 / selector 1 / status 0 and explicit AAC metadata, but no embedded device negotiation. Refused before media, without clear fallback; local socket closed. |
+
+These are individual control observations, not model-wide media support.
+No STOP acknowledgement, remote release or audibility was verified. All owned
+Talk sockets and HTTP workers were gone at each final diagnostic receipt.
+The zero-status relay replies do not demonstrate an account-ownership rejection;
+the test account completed the battery's accepted negotiation.
+
+Two compatibility fixes were reproduced offline before the final hardware
+attempts: retain a unique same-device `resourceType=0, localIndex=0` inventory
+row without selecting it as the positive video channel, and accept the observed
+legacy metadata grammar above. Aliased/cross-device resources, duplicate
+channels, unknown colon fields and missing/invalid device negotiation still fail.
+Synthetic copies of the three metadata shapes select AAC enum 7 in both retained
+native codec parsers. A loopback regression checks public START/STOP with the
+observed grammar; a separate one proves a no-device-key reply never enables
+media or a clear fallback.
+
+The advertised EZVIZ CAS command port (9010 in this inventory) is not the native
+HCNetSDK Talk port. The initial CAS-port attempt reset before login; the native
+Husky result above uses documented port 8000, not automatic transport fallback.
 
 Keep the PR draft and do not release general cloud Talk support. The
 [release matrix](cloud-talk-release.md) still requires separately authorized

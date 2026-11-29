@@ -381,6 +381,12 @@ It reuses narrowly scoped local ECDH helpers and independently tested outbound
 request/data serialization. Its `media_active` property means the model
 transition completed, **not** that media is securely authenticated.
 
+The explicit legacy route additionally accepts the narrowly observed colon-field
+preamble and optional final semicolon described in the
+[route control matrix](talk-routes.md#bounded-hardware-control-matrix). It still
+requires the embedded device request and all key/version/counter checks below.
+No-device-key control success does not enable media or a clear fallback.
+
 The original strict-peer transition requires:
 
 1. Valid P-256 caller keys and explicit command/device public-key pins and

@@ -217,6 +217,7 @@ class TtsLegacyProtection:
         self._private_key: ec.EllipticCurvePrivateKey | None = private_key
         self._command_peer, self._device_peer = command_peer, device_peer
         self._command_version, self._device_version = command_version, device_version
+        self._legacy_metadata = allow_unbound_device_key is True
         self._command: _Context | None = None
         self._device: _Context | None = None
         self._state = "new"
@@ -273,7 +274,7 @@ class TtsLegacyProtection:
             ):
                 raise _invalid()
             plain = self._command.decode(reply.body)
-            fields = _metadata(plain)
+            fields = _metadata(plain, legacy=self._legacy_metadata)
             encoded = fields.pop(b"ecdh", b"")
             if not 1 <= len(encoded) <= _MAX_EMBEDDED_B64:
                 raise _invalid()
@@ -346,17 +347,26 @@ class TtsLegacyProtection:
 OfflineTtsProtection = TtsLegacyProtection
 
 
-def _metadata(body: bytes) -> dict[bytes, bytes]:
+def _metadata(body: bytes, *, legacy: bool = False) -> dict[bytes, bytes]:
     if (
         not body
         or len(body) > MAX_BODY
-        or not body.endswith(b";")
+        or (not legacy and not body.endswith(b";"))
         or any(c < 32 or c > 126 for c in body)
     ):
         raise _invalid()
     result: dict[bytes, bytes] = {}
-    for field_bytes in body[:-1].split(b";"):
+    fields = body[:-1] if body.endswith(b";") else body
+    for field_bytes in fields.split(b";"):
         key, separator, value = field_bytes.partition(b"=")
+        if legacy and not separator:
+            # Observed native START preamble; "restult" is the wire spelling.
+            # Neither field authorizes media. ECDH and the explicit numeric
+            # codec still require their original equals-delimited fields.
+            key, separator, value = field_bytes.partition(b":")
+            if key not in (b"restult", b"audio_code_type") or not value.startswith(b" "):
+                raise _invalid()
+            value = value[1:]
         if not separator or not _FIELD.fullmatch(key) or key in result:
             raise _invalid()
         result[key] = value

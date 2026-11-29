@@ -180,6 +180,10 @@ def peer(monkeypatch, *, behavior="normal", codec=1, inbound=b"R" * 160):  # noq
                 )
                 metadata = b"audio_code_value=" + str(codec).encode() + b";ecdh="
                 metadata += base64.b64encode(embedded) + b";"
+                if behavior in {"native_metadata", "native_without_device_key"}:
+                    metadata = b"restult: ok;audio_code_type: AAC;audio_code_value=7;"
+                    if behavior == "native_metadata":
+                        metadata += b"ecdh=" + base64.b64encode(embedded)
                 start = _frame(6, 1, 0, _encode_data(command_key, 1, metadata))
                 if behavior == "plain_start":
                     start = _frame(2, 1, 0, b"audio_code_value=1;")
@@ -200,7 +204,7 @@ def peer(monkeypatch, *, behavior="normal", codec=1, inbound=b"R" * 160):  # noq
                     key = DEVICE_KEY if behavior == "wrong_control_key" else command_key
                     kind = 8 if behavior == "notification" else 6
                     connection.sendall(_frame(kind, 2, 9, _encode_data(key, 2, b"opaque-end")))
-                elif behavior != "silent":
+                elif behavior not in {"silent", "native_metadata", "native_without_device_key"}:
                     audio = _frame(
                         7,
                         0x4100,
@@ -284,6 +288,44 @@ def test_status_and_local_dispatch(monkeypatch):
         talk.open_talk(client, route="auto")  # type: ignore[arg-type]  # Invalid route test.
     with pytest.raises(ValueError):
         talk.open_talk(client, route="local-direct", serial=SERIAL)
+
+
+def test_native_metadata_control_only_start_and_stop(account, monkeypatch):
+    client, http = account
+    http["payload"]["resourceInfos"].append(
+        {
+            "deviceSerial": SERIAL,
+            "resourceId": "device-row",
+            "resourceType": 0,
+            "localIndex": "0",
+        }
+    )
+    session = _prepare(client)
+    with peer(monkeypatch, behavior="native_metadata") as server:
+        with session:
+            assert session.audio_format is not None
+            assert session.audio_format.codec == "aac"
+        outcome = session.close_outcome
+        assert outcome is not None
+        assert outcome.start_response_accepted and outcome.stop_write_completed
+        assert outcome.local_closed
+        assert server["finished"].wait(1)
+    assert len(server["commands"]) == 1
+    assert not server["audio"]
+
+
+def test_native_reply_without_device_negotiation_never_falls_back(account, monkeypatch):
+    client, _ = account
+    session = _prepare(client)
+    with peer(monkeypatch, behavior="native_without_device_key") as server:
+        with pytest.raises(PyEzvizError, match="startup failed"):
+            session.__enter__()
+        outcome = session.close_outcome
+        assert outcome is not None and outcome.local_closed
+        assert not outcome.start_response_accepted
+        assert not outcome.stop_attempted
+        assert server["finished"].wait(1)
+    assert not server["audio"] and not server["commands"]
 
 
 @pytest.mark.parametrize("codec", [1, 2])

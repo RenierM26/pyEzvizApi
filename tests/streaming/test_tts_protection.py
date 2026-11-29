@@ -265,6 +265,48 @@ def test_exact_start_selector(selector):
     assert not echoed.media_active
 
 
+@pytest.mark.parametrize("terminated", [False, True])
+def test_legacy_observed_colon_metadata_and_optional_final_separator(terminated):
+    state = OfflineTtsProtection(CLIENT, pub(COMMAND), None, 7, 9, allow_unbound_device_key=True)
+    state.start_request(b"synthetic start", session_key=KEY)
+    body = (
+        b"restult: ok;audio_code_type: AAC;audio_code_value=7;ecdh="
+        + base64.b64encode(embedded())
+        + (b";" if terminated else b"")
+    )
+    assert state.accept_start(reply(body)) == (
+        b"restult=ok;audio_code_type=AAC;audio_code_value=7;"
+    )
+    assert state.media_active
+    # The stricter offline policy did not implicitly opt into the live dialect.
+    with pytest.raises(PyEzvizError):
+        model().accept_start(reply(body))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"restult: ok;audio_code_type: AAC;audio_code_value=7;",
+        b"audio_code_type: AAC;audio_code_type=AAC;ecdh=AA==",
+        b"audio_code_value: 7;ecdh=AA==",
+        b"restult: ok;restult=ok;ecdh=AA==",
+        b"restult: ok;;ecdh=AA==",
+        b"restult: ok;ecdh: AA==",
+        b"restult: ok;ecdh=AA==;ecdh=AA==",
+        b"unknown: value;ecdh=AA==",
+        b"restult: ok;audio_code_type: AAC\x00;ecdh=AA==",
+    ],
+)
+def test_legacy_metadata_never_bypasses_key_or_ambiguity_checks(body):
+    # Use a valid device packet so bad base64 cannot mask a parser regression.
+    body = body.replace(b"AA==", base64.b64encode(embedded()))
+    state = OfflineTtsProtection(CLIENT, pub(COMMAND), None, 7, 9, allow_unbound_device_key=True)
+    state.start_request(b"synthetic start", session_key=KEY)
+    with pytest.raises(PyEzvizError):
+        state.accept_start(reply(body))
+    assert not state.media_active
+
+
 def test_inner_handshake_failure_never_activates():
     bad = embedded()[:-1] + bytes([embedded()[-1] ^ 1])
     state = model()

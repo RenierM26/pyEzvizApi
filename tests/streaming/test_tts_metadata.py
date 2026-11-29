@@ -168,6 +168,92 @@ def test_actual_https_request_owns_trust_and_exact_selection(harness, monkeypatc
     client.login.assert_not_called()
 
 
+@pytest.mark.parametrize("index", [0, "0"])
+@pytest.mark.parametrize("resource_type", [0, "0"])
+def test_device_level_resource_does_not_hide_selected_video_channel(harness, index, resource_type):
+    """A scoped Husky inventory includes a device row alongside video channel 1."""
+    _, source, state = harness
+    state["payload"]["resourceInfos"].append(
+        {
+            "deviceSerial": "CAMERA-A",
+            "localIndex": index,
+            "resourceType": resource_type,
+            "resourceId": "device-a",
+        }
+    )
+    snapshot = _fetch(source)
+    assert snapshot.resource_id == "resource-a"
+    assert snapshot.channel == 1
+    assert snapshot.public_key_der == base64.b64decode(_key())
+    assert len(state["calls"]) == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"resourceType": 50},
+        {"resourceType": "50"},
+        {"resourceType": None},
+        {"resourceType": False},
+        {"resourceType": 0.0},
+        {"resourceType": "00"},
+        {"localIndex": "00"},
+        {"localIndex": False},
+        {"localIndex": 0.0},
+        {"localIndex": "-1"},
+        {"deviceSerial": "OTHER"},
+        {"resourceId": "resource-a"},
+        {"resourceId": " device-a"},
+    ],
+)
+def test_device_level_resource_exception_preserves_identity_and_shape_checks(harness, changes):
+    _, source, state = harness
+    state["payload"]["resourceInfos"].append(
+        {
+            "deviceSerial": "CAMERA-A",
+            "localIndex": "0",
+            "resourceType": 0,
+            "resourceId": "device-a",
+            **changes,
+        }
+    )
+    with pytest.raises(PyEzvizError):
+        _fetch(source)
+
+
+def test_device_level_resource_is_not_a_fallback_key_or_channel(harness):
+    _, source, state = harness
+    device = {
+        "deviceSerial": "CAMERA-A",
+        "localIndex": "0",
+        "resourceType": 0,
+        "resourceId": "device-a",
+    }
+    state["payload"]["resourceInfos"].append(device)
+    state["payload"]["VTM"]["device-a"] = {"publicKey": {"version": 9, "key": _key(9)}}
+    assert _fetch(source).public_key_der == base64.b64decode(_key())
+    with pytest.raises(PyEzvizError):
+        _fetch(source, channel=0)
+    del state["payload"]["VTM"]["resource-a"]
+    with pytest.raises(PyEzvizError):
+        _fetch(source)
+
+
+def test_duplicate_device_level_resources_remain_ambiguous(harness):
+    _, source, state = harness
+    state["payload"]["resourceInfos"].extend(
+        {
+            "deviceSerial": "CAMERA-A",
+            "localIndex": "0",
+            "resourceType": 0,
+            "resourceId": resource_id,
+        }
+        for resource_id in ("device-a", "device-a-again")
+    )
+    with pytest.raises(PyEzvizError):
+        _fetch(source)
+
+
 def test_exact_channel_not_tts_or_neighbor_key(harness):
     _, source, _ = harness
     snapshot = _fetch(source, channel=2)

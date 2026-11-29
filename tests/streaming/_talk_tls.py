@@ -90,6 +90,28 @@ def trusted(
     return server
 
 
+def _serve[T](
+    listener: socket.socket,
+    server: ssl.SSLContext | None,
+    handle: Callable[[socket.socket, Event], T],
+    finish: Event,
+    reject_certificate: bool,
+) -> T | None:
+    """Serve one synthetic connection; keep the generic result in this scope."""
+    with listener.accept()[0] as raw:
+        raw.settimeout(_BUDGET)
+        if server is None:
+            return handle(raw, finish)
+        try:
+            connection = server.wrap_socket(raw, server_side=True)
+        except ssl.SSLError:
+            if not reject_certificate:
+                raise
+            return None
+        with connection:
+            return handle(connection, finish)
+
+
 @contextmanager
 def peer[T](
     server: ssl.SSLContext | None,
@@ -104,22 +126,8 @@ def peer[T](
         listener.listen(1)
         listener.settimeout(_BUDGET)
 
-        def serve() -> T | None:
-            with listener.accept()[0] as raw:
-                raw.settimeout(_BUDGET)
-                if server is None:
-                    return handle(raw, finish)
-                try:
-                    connection = server.wrap_socket(raw, server_side=True)
-                except ssl.SSLError:
-                    if not reject_certificate:
-                        raise
-                    return None
-                with connection:
-                    return handle(connection, finish)
-
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(serve)
+            future = pool.submit(_serve, listener, server, handle, finish, reject_certificate)
             with socket.socket() as tcp:
                 tcp.connect(listener.getsockname())
                 try:

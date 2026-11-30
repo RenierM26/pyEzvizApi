@@ -1,6 +1,6 @@
 """Shared offline HTTP fixture for device controls."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import json
 from typing import Any
 
@@ -33,3 +33,31 @@ def device_requests(
         yield client, sent, replies
     finally:
         client.close_session()
+
+
+@pytest.fixture
+def battery_profile_page() -> Callable[..., dict[str, Any]]:
+    """Build a fresh pagelist response with the exact camera firmware profile."""
+
+    def build(*, time_lapse: bool = False) -> dict[str, Any]:
+        domains = [{"identifier": "PowerMgr", "props": [{"identifier": "BatteryDetails"}]}]
+        if time_lapse:
+            domains.append(
+                {"identifier": "BatCustomSpecial", "props": [{"identifier": "TimeLapseMode"}]}
+            )
+        return {
+            "meta": {"code": 200},
+            "page": {"hasNext": False},
+            "deviceInfos": [{"deviceSerial": "CAM123", "deviceType": "MODEL1", "version": "V2"}],
+            "PRODUCTS_INFO": {
+                "PV(productId=MODEL1, version=V2)": {
+                    "profile": {
+                        "resources": [
+                            {"identifier": "Video", "localIndex": ["1"], "domains": domains}
+                        ]
+                    }
+                }
+            },
+        }
+
+    return build

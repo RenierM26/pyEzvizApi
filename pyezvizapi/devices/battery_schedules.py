@@ -153,7 +153,7 @@ def set_battery_work_schedule(
     rows = _encode_schedule(slots, modes, overnight=overnight)
     data.update(enable=1, timingPlanQos=json.dumps(rows, separators=(",", ":")))
     with client._battery_config_lock:  # noqa: SLF001 - serialize the mode prerequisite and write
-        _require_time_lapse_inactive(client, serial, device_data)
+        _require_time_lapse_inactive(client, serial)
         if not rows:
             current = integer_code(
                 client.get_dev_config(serial, channel, _MODE_KEY).get("valueInfo")
@@ -201,7 +201,7 @@ def activate_custom_battery_work_mode(
     modes = _custom_modes(serial, device_data)
     _plan_params(serial, channel, overnight)
     with client._battery_config_lock:  # noqa: SLF001 - serialize plan read and activation
-        _require_time_lapse_inactive(client, serial, device_data)
+        _require_time_lapse_inactive(client, serial)
         plan = get_battery_work_schedule(client, serial, channel=channel, overnight=overnight)
         problem = "Configure and enable a valid Custom battery work schedule first"
         if plan is None or not (

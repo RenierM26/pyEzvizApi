@@ -107,6 +107,41 @@ def test_bank_pairing_posts_one_credential_bearing_action_and_returns_on_ack(dev
 
 
 @pytest.mark.parametrize(
+    "row",
+    [
+        {"boundingStatus": "bounding"},
+        {},
+        {**_BANK, "type": "unknown"},
+        {**_BANK, "type": None},
+        {**_BANK, "type": False},
+        {**_BANK, "type": -1},
+    ],
+)
+def test_bank_pairing_rejects_unclassifiable_battery_rows(device_requests, row):
+    client, sent, replies = device_requests
+    replies.append({**_OK, "data": [_INTERNAL, row, {**_BANK, "boundingStatus": "unbound"}]})
+    with pytest.raises(PyEzvizError, match="Missing or invalid type in battery details"):
+        _pair(client)
+    assert [(request.method, urlsplit(request.url).path) for request in sent] == [("GET", _DETAILS)]
+
+
+def test_bank_pairing_does_not_assume_an_untyped_binding_is_absent(device_requests):
+    client, sent, replies = device_requests
+    replies.append({**_OK, "data": [_INTERNAL, {"boundingStatus": "bounding"}]})
+    with pytest.raises(PyEzvizError, match="Missing or invalid type in battery details"):
+        _pair(client)
+    assert [request.method for request in sent] == ["GET"]
+
+
+def test_bank_pairing_requires_explicit_unbound_status_on_reported_accessory(device_requests):
+    client, sent, replies = device_requests
+    replies.append({**_OK, "data": [_INTERNAL, {"type": 2}]})
+    with pytest.raises(PyEzvizError, match="reported an unbound"):
+        _pair(client)
+    assert [request.method for request in sent] == ["GET"]
+
+
+@pytest.mark.parametrize(
     ("action", "operation", "value"),
     [
         ("DeleteDevices", bank.unbind_battery_bank, {"DeviceIDList": ["PACK123"]}),
@@ -137,108 +172,30 @@ def test_bank_operations_confirm_the_serial_from_device_description(
 
 
 @pytest.fixture
-def eb3_bank_context() -> tuple[dict[str, Any], dict[str, Any]]:
+def eb3_bank_profile() -> dict[str, Any]:
     fixture = Path(__file__).parents[1] / "fixtures" / "page_list_response.json"
     page = json.loads(fixture.read_text(encoding="utf-8"))
     device = next(row for row in page["deviceInfos"] if row["deviceType"] == "CS-EB3-R200-1K3WFL")
-    resource = next(
-        row for row in page["resourceInfos"] if row["deviceSerial"] == device["deviceSerial"]
-    )
     key = f"PV(productId={device['deviceType']}, version={device['version']})"
-    profile = page["PRODUCTS_INFO"][key]["profile"]
-    # Keep the actual capabilities and routing fields, but don't use captured
-    # device/account IDs in prepared requests.
-    scoped = {
-        **_OK,
-        "deviceInfos": [{"deviceSerial": "CAM123", "supportExt": device["supportExt"]}],
-        "resourceInfos": [
-            {
-                "deviceSerial": "CAM123",
-                "resourceId": "R1",
-                "resourceIdentifier": resource["resourceIdentifier"],
-                "localIndex": resource["localIndex"],
-            }
-        ],
-    }
-    return profile, scoped
+    return page["PRODUCTS_INFO"][key]["profile"]
 
 
-def test_bank_reconnect_uses_verified_camera_resource_when_search_is_absent(
-    device_requests, eb3_bank_context
+def test_bank_reconnect_requires_search_action_on_refresh_only_eb3(
+    device_requests, eb3_bank_profile
 ):
     client, sent, replies = device_requests
-    profile, inventory = eb3_bank_context
-    replies.extend([inventory, {**_OK, "data": [_BANK]}, {**_OK, "data": _DESCRIPTION}, _OK])
-    bank.reconnect_battery_bank(client, "CAM123", profile, bank_serial="PACK123")
-    prefix = "/v3/iot-feature"
-    assert [(req.method, urlsplit(req.url).path) for req in sent] == [
-        ("GET", "/v3/userdevices/v1/resources/CAM123"),
-        ("GET", f"{prefix}/feature/CAM123/Video/1/PowerMgr/BatteryDetails"),
-        ("GET", f"{prefix}/feature/CAM123/Video/1/InfoMgr/DeviceDescription"),
-        ("PUT", f"{prefix}/action/CAM123/Video/1/DeviceManagement/SearchDevices"),
-    ]
-    assert json.loads(sent[-1].body) == {
-        "value": {
-            "searchID": "1",
-            "searchResultPosition": 1,
-            "maxResults": 1,
-            "Filter": {"deviceID": "PACK123"},
-        }
-    }
-    assert not replies
-
-
-@pytest.mark.parametrize(
-    "problem", ["no bank capability", "different resource", "unnamed resource"]
-)
-def test_bank_reconnect_does_not_guess_an_unverified_camera_resource(
-    device_requests, eb3_bank_context, problem
-):
-    client, sent, replies = device_requests
-    profile, inventory = eb3_bank_context
-    camera = inventory["resourceInfos"][0]
-    if problem == "no bank capability":
-        inventory["deviceInfos"][0]["supportExt"] = {}
-    elif problem == "different resource":
-        camera["localIndex"] = "2"
-    else:
-        del camera["resourceIdentifier"]
-    replies.append(inventory)
-    with pytest.raises(PyEzvizError, match="Could not confirm a single camera resource"):
-        bank.reconnect_battery_bank(client, "CAM123", profile, bank_serial="PACK123")
-    assert [(req.method, urlsplit(req.url).path) for req in sent] == [
-        ("GET", "/v3/userdevices/v1/resources/CAM123")
-    ]
-
-
-def test_bank_reconnect_does_not_choose_between_two_camera_resources(
-    device_requests, eb3_bank_context, monkeypatch
-):
-    client, sent, _ = device_requests
-    profile, live = eb3_bank_context
-    resource = live["resourceInfos"][0]
-    monkeypatch.setattr(
-        client,
-        "get_device_infos",
-        lambda serial: {
-            "deviceInfos": {"deviceSerial": serial, "supportExt": {"742": "1"}},
-            "resourceInfos": [resource, {**resource, "resourceId": "R2", "localIndex": "2"}],
-        },
-    )
-    with pytest.raises(PyEzvizError, match="Could not confirm a single camera resource"):
-        bank.reconnect_battery_bank(client, "CAM123", profile, bank_serial="PACK123")
+    with pytest.raises(PyEzvizError, match="profile route for SearchDevices"):
+        bank.reconnect_battery_bank(client, "CAM123", eb3_bank_profile, bank_serial="PACK123")
     assert not sent
 
-
-def test_bank_reconnect_fallback_still_checks_bound_accessory_serial(
-    device_requests, eb3_bank_context
-):
-    client, sent, replies = device_requests
-    profile, live = eb3_bank_context
-    replies.extend([live, {**_OK, "data": [_BANK]}, {**_OK, "data": _DESCRIPTION}])
-    with pytest.raises(PyEzvizError, match="specified battery bank"):
-        bank.reconnect_battery_bank(client, "CAM123", profile, bank_serial="OTHER123")
-    assert [req.method for req in sent] == ["GET"] * 3
+    replies.append({**_OK, "data": [_BANK]})
+    assert bank.get_battery_bank_details(client, "CAM123", profile=eb3_bank_profile) == _BANK
+    (request,) = sent
+    assert request.method == "GET"
+    assert (
+        urlsplit(request.url).path
+        == "/v3/iot-feature/feature/CAM123/Video/1/PowerMgr/BatteryDetails"
+    )
 
 
 def test_bank_reconnect_never_falls_back_from_an_ambiguous_or_invalid_advertised_route(

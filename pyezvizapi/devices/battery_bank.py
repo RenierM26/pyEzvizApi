@@ -11,8 +11,6 @@ import requests
 from pyezvizapi.cloud.endpoints import API_ENDPOINT_IOT_ACTION
 from pyezvizapi.cloud.responses import object_section
 from pyezvizapi.devices.battery import get_battery_details
-from pyezvizapi.devices.capabilities import SupportExtView
-from pyezvizapi.devices.channels import camera_channels, reported_video_channel_numbers
 from pyezvizapi.devices.firmware import integer_code
 from pyezvizapi.exceptions import PyEzvizError
 
@@ -22,10 +20,10 @@ if TYPE_CHECKING:
 _ROUTE_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 
 
-def _profile_routes(
+def _profile_route(
     profile: Mapping[str, Any], domain: str, identifier: str, *, action: bool = False
-) -> set[tuple[str, str]]:
-    """Find exact points, raising on malformed metadata rather than treating it as absent."""
+) -> tuple[str, str]:
+    """Require a single route for an advertised property or action."""
     resources = profile.get("resources")
     routes: set[tuple[str, str]] = set()
     for resource in resources if isinstance(resources, list) else ():
@@ -52,55 +50,26 @@ def _profile_routes(
                 if index is None or index < 0:
                     raise PyEzvizError(f"Invalid battery bank route for {identifier}")
                 routes.add((name, str(index)))
-    return routes
-
-
-def _single_profile_route(routes: set[tuple[str, str]], identifier: str) -> tuple[str, str]:
     if len(routes) != 1:
         raise PyEzvizError(f"No unambiguous battery bank profile route for {identifier}")
     return next(iter(routes))
 
 
-def _profile_route(profile: Mapping[str, Any], domain: str, identifier: str) -> tuple[str, str]:
-    return _single_profile_route(_profile_routes(profile, domain, identifier), identifier)
-
-
-def _bank_action_route(
-    client: EzvizClient, serial: str, profile: Mapping[str, Any], action: str
-) -> tuple[str, str]:
-    routes = _profile_routes(profile, "DeviceManagement", action, action=True)
-    if routes or action != "SearchDevices":
-        return _single_profile_route(routes, action)
-
-    # With no advertised SearchDevices, Android uses the current camera
-    # resource. Only emulate that default when the live context is unambiguous
-    # and corroborated by the profile's battery-bank properties.
-    details_route = _profile_route(profile, "PowerMgr", "BatteryDetails")
-    description_route = _profile_route(profile, "InfoMgr", "DeviceDescription")
-    inventory = client.get_device_infos(serial)
-    support = SupportExtView.from_camera_data(inventory)
-    channels = camera_channels(inventory)
-    if (
-        len(channels) == 1
-        and reported_video_channel_numbers(inventory) == (channels[0].channel_no,)
-        and any(integer_code(support.get(flag)) == 1 for flag in ("742", "785"))
-    ):
-        channel = channels[0]
-        route = (channel.resource_identifier, channel.local_index)
-        if route == details_route == description_route:
-            return route
-    raise PyEzvizError("Could not confirm a single camera resource for battery bank reconnect")
-
-
 def get_battery_bank_details(
     client: EzvizClient, serial: str, *, profile: Mapping[str, Any] | None = None
 ) -> dict[str, Any] | None:
-    """Read the type-2 battery row, or None if the camera reports no such row."""
+    """Read the type-2 row, or None if all reported rows are of other types."""
     route = (
         ("Video", "1") if profile is None else _profile_route(profile, "PowerMgr", "BatteryDetails")
     )
     rows = get_battery_details(client, serial, resource_identifier=route[0], local_index=route[1])
-    banks = [row for row in rows if integer_code(row.get("type")) == 2]
+    banks = []
+    for row in rows:
+        kind = integer_code(row.get("type"))
+        if kind is None or kind < 0:
+            raise PyEzvizError("Missing or invalid type in battery details")
+        if kind == 2:
+            banks.append(row)
     if len(banks) > 1:
         raise PyEzvizError("Camera reported more than one battery bank")
     return banks[0] if banks else None
@@ -140,7 +109,7 @@ def _bank_action(
     if serial == bank_serial.upper():
         raise ValueError("Accessory and camera serial numbers must be different")
     with client._battery_config_lock:  # noqa: SLF001 - serialize accessory read and write
-        resource, index = _bank_action_route(client, serial, profile, action)
+        resource, index = _profile_route(profile, "DeviceManagement", action, action=True)
         path = f"{API_ENDPOINT_IOT_ACTION}{serial}/{resource}/{index}/DeviceManagement/{action}"
         bank = get_battery_bank_details(client, serial, profile=profile)
         if action == "AddDevices":
@@ -229,8 +198,9 @@ def reconnect_battery_bank(
 ) -> None:
     """Ask the camera to search for its confirmed bound accessory.
 
-    Use the profile's SearchDevices route or a uniquely confirmed battery-bank
-    camera resource. Acknowledgment is not a connection.
+    Require an advertised SearchDevices route. On other profiles, use
+    get_battery_bank_details to refresh status instead. Acknowledgment is not
+    a connection.
     """
     bank_serial = _serial(bank_serial, "Accessory serial")
     _bank_action(

@@ -11,6 +11,8 @@ from pyezvizapi.devices import battery
 from pyezvizapi.exceptions import PyEzvizError
 
 _OK = {"meta": {"code": 200}}
+_PAGELIST = "/v3/userdevices/v1/resources/pagelist"
+_TIME_LAPSE = "/v3/iot-feature/feature/CAM123/Video/1/BatCustomSpecial/TimeLapseMode"
 
 
 @pytest.mark.parametrize(
@@ -49,7 +51,37 @@ def test_reported_zero_and_charging():
     assert battery.reported_battery_work_mode(data) is Mode.ALWAYS_ON_VIDEO
 
 
-def test_numeric_selector_is_scoped_and_keeps_custom_out_of_generic_writes(device_requests):
+@pytest.mark.parametrize(
+    ("supply", "status", "charging"),
+    [
+        (0, 0, True),
+        ("0", "1", True),
+        (0, 2, False),
+        (1, 0, None),
+        (1, 1, True),
+        (1, 2, False),
+        (2, 0, True),
+        (2, 1, True),
+        ("2", "2", False),
+        (0, 5, None),
+        (2, 6, None),
+        (0, None, None),
+        (2, "", None),
+        (2, 99, None),
+        (2, True, None),
+        (99, 2, None),
+        (True, 1, None),
+        (None, 1, None),
+    ],
+)
+def test_charging_uses_recognized_app_supply_and_status_combinations(supply, status, charging):
+    state = battery.battery_telemetry({"optionals": {"powerType": supply, "powerStatus": status}})
+    assert state.charging is charging
+
+
+def test_numeric_selector_is_scoped_and_keeps_custom_out_of_generic_writes(
+    device_requests, battery_profile_page
+):
     client, sent, replies = device_requests
     data = {
         "channelNo": 2,
@@ -62,9 +94,10 @@ def test_numeric_selector_is_scoped_and_keeps_custom_out_of_generic_writes(devic
     with pytest.raises(ValueError, match="requested device"):
         battery.set_battery_work_mode(client, "OTHER", Mode.ALWAYS_ON_VIDEO, data)
     assert not sent
-    replies.append(_OK)
+    replies.extend([battery_profile_page(), _OK])
     battery.set_battery_work_mode(client, "CAM123", Mode.ALWAYS_ON_VIDEO, data)
-    (request,) = sent
+    profile, request = sent
+    assert profile.method == "GET" and urlsplit(profile.url).path == _PAGELIST
     url = urlsplit(request.url)
     assert request.method == "PUT" and request.body is None
     assert url.path == "/v3/devconfig/v1/keyValue/CAM123/2/op"
@@ -75,12 +108,15 @@ def test_numeric_selector_is_scoped_and_keeps_custom_out_of_generic_writes(devic
     ("fields", "expected"),
     [({"channelNo": 0, "channel_no": 2}, 0), ({"channel_no": 0}, 0), ({}, 1)],
 )
-def test_numeric_selector_preserves_zero_in_inventory(device_requests, fields, expected):
+def test_numeric_selector_preserves_zero_in_inventory(
+    device_requests, battery_profile_page, fields, expected
+):
     client, sent, replies = device_requests
     data = {**fields, "deviceInfos": {"deviceSerial": "CAM123", "supportExt": {"687": "3"}}}
-    replies.append(_OK)
+    replies.extend([battery_profile_page(), _OK])
     battery.set_battery_work_mode(client, "CAM123", Mode.PLUGGED_IN, data)
-    (request,) = sent
+    profile, request = sent
+    assert profile.method == "GET" and urlsplit(profile.url).path == _PAGELIST
     assert urlsplit(request.url).path == f"/v3/devconfig/v1/keyValue/CAM123/{expected}/op"
 
 
@@ -346,16 +382,94 @@ def test_lapse_refuses_unrecognized_state_and_bad_arguments(device_requests):
     assert [request.method for request in sent] == ["GET", "GET"]
 
 
-def test_work_mode_changes_are_blocked_by_fresh_active_time_lapse(device_requests):
+@pytest.mark.parametrize("state", [1, 2])
+@pytest.mark.parametrize(
+    "feature_info", [{}, {"1": {"Video": {"BatCustomSpecial": {"TimeLapseMode": {"enable": 0}}}}}]
+)
+def test_work_mode_changes_are_blocked_by_fresh_active_time_lapse(
+    device_requests, battery_profile_page, state, feature_info
+):
     client, sent, replies = device_requests
     data = {
-        "deviceInfos": {"supportExt": {"687": "8"}},
-        "FEATURE_INFO": {"1": {"Video": {"BatCustomSpecial": {"TimeLapseMode": {"enable": 0}}}}},
+        "deviceInfos": {"supportExt": {"687": "8"}, "deviceType": "MODEL1", "version": "V1"},
+        "FEATURE_INFO": feature_info,
     }
-    replies.append({**_OK, "data": {"enable": 2, "interval": 12}})
+    replies.extend(
+        [battery_profile_page(time_lapse=True), {**_OK, "data": {"enable": state, "interval": 12}}]
+    )
     with pytest.raises(PyEzvizError, match="Turn off time-lapse"):
-        battery.set_battery_work_mode(client, "CAM123", Mode.ALWAYS_ON_VIDEO, data)
-    assert [request.method for request in sent] == ["GET"]
+        battery.set_battery_work_mode(client, "CAM123", Mode.ALWAYS_ON_VIDEO, data, channel=0)
+    assert [(req.method, urlsplit(req.url).path) for req in sent] == [
+        ("GET", _PAGELIST),
+        ("GET", _TIME_LAPSE),
+    ]
+
+
+@pytest.mark.parametrize("section", ["props", "actions", "events"])
+def test_work_mode_accepts_live_off_and_checks_only_the_current_profile(
+    device_requests, battery_profile_page, section
+):
+    client, sent, replies = device_requests
+    page = battery_profile_page(time_lapse=True)
+    key = "PV(productId=MODEL1, version=V2)"
+    product = page["PRODUCTS_INFO"][key]
+    domain = product["profile"]["resources"][0]["domains"][-1]
+    domain[section] = domain.pop("props")
+    product["profile"] = json.dumps(product["profile"])
+    page["PRODUCTS_INFO"]["PV(productId=MODEL1, version=V1)"] = {"profile": {}}
+    replies.extend([page, {**_OK, "data": {"enable": 0, "interval": 12}}, _OK])
+    data = {"deviceInfos": {"deviceSerial": "CAM123", "supportExt": {"687": "8"}, "version": "V1"}}
+    battery.set_battery_work_mode(client, "CAM123", Mode.ALWAYS_ON_VIDEO, data, channel=0)
+    assert [(req.method, urlsplit(req.url).path) for req in sent] == [
+        ("GET", _PAGELIST),
+        ("GET", _TIME_LAPSE),
+        ("PUT", "/v3/devconfig/v1/keyValue/CAM123/0/op"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "problem", ["other device", "duplicate device", "no version", "other version", "bad definition"]
+)
+def test_work_mode_requires_a_valid_exact_firmware_profile(
+    device_requests, battery_profile_page, problem
+):
+    client, sent, replies = device_requests
+    page = battery_profile_page()
+    devices = page["deviceInfos"]
+    if problem == "other device":
+        devices[0]["deviceSerial"] = "OTHER"
+    elif problem == "duplicate device":
+        devices.append(dict(devices[0]))
+    elif problem == "no version":
+        devices[0].pop("version")
+    elif problem == "other version":
+        devices[0]["version"] = "V3"
+    else:
+        product = page["PRODUCTS_INFO"]["PV(productId=MODEL1, version=V2)"]
+        product["profile"]["resources"][0]["domains"] = None
+    replies.append(page)
+    with pytest.raises(PyEzvizError, match="battery product profile"):
+        battery.set_battery_work_mode(
+            client, "CAM123", Mode.ALWAYS_ON_VIDEO, {"deviceInfos": {"supportExt": {"687": "8"}}}
+        )
+    assert [(req.method, urlsplit(req.url).path) for req in sent] == [("GET", _PAGELIST)]
+
+
+def test_work_mode_does_not_write_if_live_time_lapse_cannot_be_read(
+    device_requests, battery_profile_page
+):
+    client, sent, replies = device_requests
+    replies.extend(
+        [battery_profile_page(time_lapse=True), {**_OK, "data": {"enable": None, "interval": 12}}]
+    )
+    with pytest.raises(PyEzvizError, match="Invalid TimeLapseMode"):
+        battery.set_battery_work_mode(
+            client, "CAM123", Mode.ALWAYS_ON_VIDEO, {"deviceInfos": {"supportExt": {"687": "8"}}}
+        )
+    assert [(req.method, urlsplit(req.url).path) for req in sent] == [
+        ("GET", _PAGELIST),
+        ("GET", _TIME_LAPSE),
+    ]
 
 
 def test_peak_reads_inventory_and_does_not_infer_state_from_capability():

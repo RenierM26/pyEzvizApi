@@ -7,7 +7,7 @@ controls have not been validated with live hardware writes.
 
 | App surface | SDK module and helpers |
 | --- | --- |
-| Percentage, charging, and reported camera mode | `devices.battery`: `battery_telemetry` and `reported_battery_work_mode` use the device snapshot without I/O. Missing or invalid readings stay unknown. Supply type 1/status 1 is charging; type 1/status 2 is full. |
+| Percentage, charging, and reported camera mode | `devices.battery`: `battery_telemetry` and `reported_battery_work_mode` use the device snapshot without I/O. Missing or invalid readings stay unknown. Status 1 is charging and status 2 is full on supply types 0, 1, and 2. Status 0 also indicates charging on external (type 0) and solar (type 2) supply. |
 | Camera work-mode picker | `devices.battery`: `battery_work_mode_options` and `set_battery_work_mode` validate advertised non-Custom choices. The legacy client and camera methods keep their contracts. |
 | Lock energy-mode picker | `devices.battery`: `get_battery_energy_mode` and `set_battery_energy_mode` use `Video/1/EnergySaving/EnergyModeCfg` on a profile exposing it. The values are `normal`, `super-saving`, and `user`, not numeric camera modes. |
 | Keep-alive and health | `devices.battery`: `get_battery_status` reads `BatteryMgr/BatteryStatus` at the profile's `Video/1` or `global/0` route. `get_battery_details` returns separate `PowerMgr/BatteryDetails` rows. Neither guesses a route after failure. |
@@ -108,9 +108,12 @@ def clear_weeknight_schedule(client, serial, inventory, channel):
 - **Time-lapse:** On a profile exposing
   `Video/1/BatCustomSpecial/TimeLapseMode`, code 0 is off, 1 is on, and 2 is
   locked on. The switch cannot change state 2. When on, the interval can be
-  set to 4, 12, 24, 60, or 300 seconds without clearing state 2. On inventory
-  advertising time-lapse, the checked numeric work-mode writers read the
-  live setting and refuse work-mode changes while it is active.
+  set to 4, 12, 24, 60, or 300 seconds without clearing state 2. The numeric
+  work-mode and Custom schedule writers resolve the current model and firmware
+  profile from the pagelist before writing. If the profile defines time-lapse,
+  they read the live setting and require it to be off, even when the caller's
+  snapshot omits `FEATURE_INFO`. If the profile or required state cannot be
+  read, they do not write.
 
 Both setters read the current object before updating it, keep unrelated fields,
 and skip unchanged writes. The generic [camera property APIs](camera-app-controls.md)
@@ -174,15 +177,15 @@ Each profile-selected property or action must identify one valid route.
 If a matching resource lists multiple distinct local indexes, the SDK
 rejects the route instead of choosing the first index.
 
-Reconnect prefers the profile's `SearchDevices` action. If it is absent,
-the SDK follows the Android app's camera-resource route only when fresh
-inventory advertises battery-bank or battery-bar support and identifies a
-single camera resource matching both battery properties. It does not guess
-between resources or try another route after an action fails.
+Reconnect requires the profile to advertise `SearchDevices`. If it is
+absent, the Android UI only refreshes battery-bank status. Use
+`get_battery_bank_details` to do that on refresh-only profiles such as the
+EB3 fixture; the SDK does not send a reconnect write.
 
 Binding requires the serial, verification code, and `CS-PB…` or `CS-PBC…`
-model from the accessory label/QR. It will not replace a reported bound
-accessory. Keep the verification code private. Accessory actions do not
+model from the accessory label/QR. Pairing stops if any battery row has a
+missing or invalid type, or if the reported accessory is not explicitly
+unbound. Keep the verification code private. Accessory actions do not
 follow redirects or retry on authorization failure. A successful action
 response acknowledges the request, not the physical pairing, reconnection,
 or removal. Read `get_battery_bank_details` again to check the outcome

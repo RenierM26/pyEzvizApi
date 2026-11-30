@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from pyezvizapi._shared.coercion import decode_json
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType, SupportExt
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.features import optionals_mapping
@@ -35,8 +36,11 @@ class BatteryTelemetry:
     @property
     def charging(self) -> bool | None:
         """Report charging for the app's recognized charging/full cases."""
-        if self.power_type == 1 and self.power_status in (1, 2):
-            return self.power_status == 1
+        if self.power_type in (0, 1, 2):
+            if self.power_status in (1, 2):
+                return self.power_status == 1
+            if self.power_type in (0, 2) and self.power_status == 0:
+                return True
         return None
 
 
@@ -108,17 +112,70 @@ def _require_battery_inventory(serial: str, device_data: Mapping[str, Any]) -> N
         raise ValueError("Battery inventory must match the requested device")
 
 
-def _require_time_lapse_inactive(
-    client: EzvizClient, serial: str, device_data: Mapping[str, Any]
-) -> None:
-    # The picker is disabled while time-lapse is active. Read only on a
-    # snapshot that actually reports the property; never probe other profiles.
-    feature: Any = device_data.get("FEATURE_INFO")
-    for key in ("1", "Video", "BatCustomSpecial"):
-        feature = feature.get(key) if isinstance(feature, Mapping) else None
+def _battery_product_profile(client: EzvizClient, serial: str) -> Mapping[str, Any]:
+    page = client.get_page_list()
+    devices = page.get("deviceInfos") if isinstance(page, Mapping) else None
+    matches = [
+        row
+        for row in (devices if isinstance(devices, list) else ())
+        if isinstance(row, Mapping) and row.get("deviceSerial") == serial
+    ]
+    if len(matches) != 1:
+        raise PyEzvizError("Missing or ambiguous device for the battery product profile")
+    model, version = matches[0].get("deviceType"), matches[0].get("version")
+    if not (isinstance(model, str) and model and isinstance(version, str) and version):
+        raise PyEzvizError("Missing device type or firmware for the battery product profile")
+    products = page.get("PRODUCTS_INFO")
+    key = f"PV(productId={model}, version={version})"
+    product = products.get(key) if isinstance(products, Mapping) else None
+    profile = decode_json(product.get("profile")) if isinstance(product, Mapping) else None
+    if not isinstance(profile, Mapping):
+        raise PyEzvizError("Missing or invalid battery product profile")
+    return profile
+
+
+def _profile_points(value: object) -> list[Mapping[str, Any]]:
+    if not isinstance(value, list) or not all(
+        isinstance(row, Mapping) and isinstance(row.get("identifier"), str) and row["identifier"]
+        for row in value
+    ):
+        raise PyEzvizError("Invalid battery product profile definition")
+    return value
+
+
+def _profile_supports_time_lapse(profile: Mapping[str, Any]) -> bool:
+    # The app checks the Video/1 definition independently of the devconfig channel.
+    for resource in _profile_points(profile.get("resources")):
+        if resource["identifier"] != "Video":
+            continue
+        indexes = resource.get("localIndex")
+        if (
+            not isinstance(indexes, list)
+            or not indexes
+            or any((code := integer_code(index)) is None or code < 0 for index in indexes)
+        ):
+            raise PyEzvizError("Invalid battery product profile local index")
+        if not any(integer_code(index) == 1 for index in indexes):
+            continue
+        for domain in _profile_points(resource.get("domains")):
+            if domain["identifier"] != "BatCustomSpecial":
+                continue
+            # Android's support lookup checks all three definition lists.
+            for section in ("props", "actions", "events"):
+                if any(
+                    point["identifier"] == "TimeLapseMode"
+                    for point in _profile_points(domain.get(section, []))
+                ):
+                    return True
+    return False
+
+
+def _require_time_lapse_inactive(client: EzvizClient, serial: str) -> None:
+    # FEATURE_INFO can omit a supported property. Resolve support from the
+    # current firmware profile, then check the live value before writing.
+    profile = _battery_product_profile(client, serial)
     if (
-        isinstance(feature, Mapping)
-        and "TimeLapseMode" in feature
+        _profile_supports_time_lapse(profile)
         and get_battery_time_lapse(client, serial)["enable"] != 0
     ):
         raise PyEzvizError("Turn off time-lapse before changing the battery work mode")
@@ -148,6 +205,7 @@ def set_battery_work_mode(
 
     When omitted, use the top-level inventory channel (including 0), or 1 if
     absent. Pass the same explicit channel used to configure a Custom plan.
+    Check the current product profile and require time-lapse to be off if supported.
     """
     channel = _battery_work_channel(device_data, channel)
     if not isinstance(mode, BatteryCameraWorkMode):
@@ -158,7 +216,7 @@ def set_battery_work_mode(
     if mode is BatteryCameraWorkMode.CUSTOM:
         raise PyEzvizError("Custom work mode requires a configured device schedule")
     with client._battery_config_lock:  # noqa: SLF001 - serialize with Custom schedule edits
-        _require_time_lapse_inactive(client, serial, device_data)
+        _require_time_lapse_inactive(client, serial)
         client.set_device_key_value(serial, channel, _MODE_KEY, str(mode.value))
 
 

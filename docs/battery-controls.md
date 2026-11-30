@@ -170,6 +170,9 @@ model and firmware. In `client.get_page_list()`, find `deviceType` and
 The profile must expose `PowerMgr/BatteryDetails` and advertise the bind
 or unbind action. Reconnect and unbind also require `InfoMgr/DeviceDescription`
 and check its fresh serial against the caller's explicit accessory serial.
+Each profile-selected property or action must identify one valid route.
+If a matching resource lists multiple distinct local indexes, the SDK
+rejects the route instead of choosing the first index.
 
 Reconnect prefers the profile's `SearchDevices` action. If it is absent,
 the SDK follows the Android app's camera-resource route only when fresh

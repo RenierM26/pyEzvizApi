@@ -300,6 +300,61 @@ def test_bank_does_not_pick_a_missing_ambiguous_or_malformed_action_route(device
     assert not sent
 
 
+@pytest.mark.parametrize(
+    ("indexes", "message"),
+    [
+        ([0, "1"], "No unambiguous"),
+        (["1", 0], "No unambiguous"),
+        ([0, "unknown"], "Invalid battery bank route"),
+    ],
+)
+def test_bank_readers_check_every_advertised_index(device_requests, indexes, message):
+    client, sent, _ = device_requests
+    properties, actions = _PROFILE["resources"]
+    profile = {"resources": [{**properties, "localIndex": indexes}, actions]}
+    for getter in (bank.get_battery_bank_details, bank.get_battery_bank_description):
+        with pytest.raises(PyEzvizError, match=message):
+            getter(client, "CAM123", profile=profile)
+    assert not sent
+
+
+@pytest.mark.parametrize(
+    ("indexes", "message"),
+    [
+        (["2", 3], "No unambiguous"),
+        ([3, "2"], "No unambiguous"),
+        (["2", "unknown"], "Invalid battery bank route"),
+    ],
+)
+def test_bank_actions_check_every_advertised_index(device_requests, indexes, message):
+    client, sent, _ = device_requests
+    properties, actions = _PROFILE["resources"]
+    profile = {"resources": [properties, {**actions, "localIndex": indexes}]}
+    with pytest.raises(PyEzvizError, match=message):
+        _pair(client, profile)
+    for action in (bank.unbind_battery_bank, bank.reconnect_battery_bank):
+        with pytest.raises(PyEzvizError, match=message):
+            action(client, "CAM123", profile, bank_serial="PACK123")
+    assert not sent
+
+
+def test_bank_repeated_index_denotes_one_route(device_requests):
+    client, sent, replies = device_requests
+    properties, actions = _PROFILE["resources"]
+    profile = {
+        "resources": [
+            {**properties, "localIndex": [0, "0"]},
+            {**actions, "localIndex": ["2", 2]},
+        ]
+    }
+    replies.extend([{**_OK, "data": [_INTERNAL]}, _OK])
+    _pair(client, profile)
+    assert [(req.method, urlsplit(req.url).path) for req in sent] == [
+        ("GET", _DETAILS),
+        ("PUT", f"{_ACTION}/AddDevices"),
+    ]
+
+
 def test_bank_refuses_duplicate_rows_and_rejection_does_not_echo_code(device_requests):
     client, sent, replies = device_requests
     replies.extend(

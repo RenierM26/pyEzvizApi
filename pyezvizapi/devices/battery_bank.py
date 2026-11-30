@@ -45,11 +45,13 @@ def _profile_routes(
                 and _ROUTE_SEGMENT.fullmatch(name)
                 and isinstance(indexes, list)
                 and indexes
-                and (index := integer_code(indexes[0])) is not None
-                and index >= 0
             ):
                 raise PyEzvizError(f"Invalid battery bank route for {identifier}")
-            routes.add((name, str(index)))
+            for candidate in indexes:
+                index = integer_code(candidate)
+                if index is None or index < 0:
+                    raise PyEzvizError(f"Invalid battery bank route for {identifier}")
+                routes.add((name, str(index)))
     return routes
 
 

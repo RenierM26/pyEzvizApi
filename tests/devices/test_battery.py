@@ -1,6 +1,7 @@
 """Prepared request tests for the app-backed battery helpers."""
 
 import json
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -68,6 +69,28 @@ def test_numeric_selector_is_scoped_and_keeps_custom_out_of_generic_writes(devic
     assert request.method == "PUT" and request.body is None
     assert url.path == "/v3/devconfig/v1/keyValue/CAM123/2/op"
     assert parse_qs(url.query) == {"key": ["batteryCameraWorkMode"], "value": ["7"]}
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [({"channelNo": 0, "channel_no": 2}, 0), ({"channel_no": 0}, 0), ({}, 1)],
+)
+def test_numeric_selector_preserves_zero_in_inventory(device_requests, fields, expected):
+    client, sent, replies = device_requests
+    data = {**fields, "deviceInfos": {"deviceSerial": "CAM123", "supportExt": {"687": "3"}}}
+    replies.append(_OK)
+    battery.set_battery_work_mode(client, "CAM123", Mode.PLUGGED_IN, data)
+    (request,) = sent
+    assert urlsplit(request.url).path == f"/v3/devconfig/v1/keyValue/CAM123/{expected}/op"
+
+
+@pytest.mark.parametrize("channel", [True, -1, "0"])
+def test_numeric_selector_rejects_invalid_explicit_channel(device_requests, channel):
+    client, sent, _ = device_requests
+    data = {"deviceInfos": {"deviceSerial": "CAM123", "supportExt": {"687": "3"}}}
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        battery.set_battery_work_mode(client, "CAM123", Mode.PLUGGED_IN, data, channel=channel)
+    assert not sent
 
 
 def test_lock_energy_mode_uses_distinct_iot_property(device_requests):
@@ -171,19 +194,92 @@ def test_wakeup_updates_only_requested_fields_using_a_fresh_read(device_requests
     assert json.loads(sent[3].body) == {"value": {**first, "interval": 666}}
 
 
+_MIC_PATH = "/v3/userdevices/v1/resources/CAM123"
+
+
+def _microphone_inventory(rows: list[dict[str, Any]], *, support: str = "1") -> dict[str, Any]:
+    return {
+        **_OK,
+        "deviceInfos": [{"deviceSerial": "CAM123", "supportExt": {"63": support}}],
+        "resourceInfos": [{"deviceSerial": "CAM123", "resourceId": "R1"}],
+        "SWITCH": {"CAM123": rows},
+    }
+
+
 def test_wakeup_aov_audio_preserves_half_on_until_explicitly_disabled(device_requests):
     client, sent, replies = device_requests
     half_on = {"enabled": True, "interval": 20, "audioEnable": "halfOn"}
     off = {**half_on, "audioEnable": "off", "interval": 40}
-    replies.extend([{**_OK, "data": half_on}] * 3 + [_OK, {**_OK, "data": off}, _OK])
+    mic_on = _microphone_inventory([{"type": 22, "channelNo": 0, "enable": "1"}])
+    live = {**_OK, "data": half_on}
+    replies.extend([live, mic_on, live, mic_on, live, _OK, {**_OK, "data": off}, mic_on, _OK])
     battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=True)
     with pytest.raises(PyEzvizError, match="Turn off AOV audio"):
         battery.set_battery_wakeup_strategy(client, "CAM123", interval=40)
     battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=False, interval=40)
     battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=True)
-    assert [request.method for request in sent] == ["GET", "GET", "GET", "PUT", "GET", "PUT"]
-    assert json.loads(sent[3].body) == {"value": off}
-    assert json.loads(sent[5].body) == {"value": {**off, "audioEnable": "on"}}
+    assert [i for i, req in enumerate(sent) if urlsplit(req.url).path == _MIC_PATH] == [1, 3, 7]
+    assert [i for i, req in enumerate(sent) if req.method == "PUT"] == [5, 8]
+    assert json.loads(sent[5].body) == {"value": off}
+    assert json.loads(sent[8].body) == {"value": {**off, "audioEnable": "on"}}
+
+
+def test_wakeup_uses_the_live_master_microphone_not_a_stale_snapshot(device_requests):
+    client, sent, replies = device_requests
+    stale = {
+        "deviceInfos": {"deviceSerial": "CAM123", "supportExt": {"63": "1", "809": "1"}},
+        "SWITCH": [{"type": 22, "channelNo": 0, "enable": True}],
+    }
+    mic_off = _microphone_inventory(
+        [
+            {"type": 22, "channelNo": 1, "enable": True},
+            {"type": 22, "channelNo": 0, "enable": False},
+        ]
+    )
+    saved = {"enabled": True, "interval": 20, "audioEnable": "halfOn"}
+    replies.extend(
+        [
+            {**_OK, "data": saved},
+            mic_off,
+            _OK,
+            {**_OK, "data": {**saved, "audioEnable": "off"}},
+            mic_off,
+        ]
+    )
+    battery.set_battery_wakeup_strategy(client, "CAM123", device_data=stale, interval=666)
+    with pytest.raises(PyEzvizError, match="Turn on the camera microphone"):
+        battery.set_battery_wakeup_strategy(client, "CAM123", device_data=stale, audio_enabled=True)
+    assert [req.method for req in sent] == ["GET", "GET", "PUT", "GET", "GET"]
+    assert urlsplit(sent[2].url).path.endswith("/EnergySaving/WakeupStrategyCfg")
+    assert json.loads(sent[2].body) == {"value": {**saved, "interval": 666}}
+
+
+@pytest.mark.parametrize("rows", [[], [{"type": 22, "channelNo": 0, "enable": 7}]])
+def test_wakeup_does_not_guess_a_missing_or_malformed_master_switch(device_requests, rows):
+    client, sent, replies = device_requests
+    mic_unknown = _microphone_inventory(rows)
+    replies.extend(
+        [
+            {**_OK, "data": {"enabled": True, "interval": 20, "audioEnable": "off"}},
+            mic_unknown,
+            {**_OK, "data": {"enabled": True, "interval": 20, "audioEnable": "on"}},
+            mic_unknown,
+        ]
+    )
+    with pytest.raises(PyEzvizError, match="Could not confirm the camera microphone"):
+        battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=True)
+    with pytest.raises(PyEzvizError, match="Could not confirm the camera microphone"):
+        battery.set_battery_wakeup_strategy(client, "CAM123", interval=40)
+    assert [req.method for req in sent] == ["GET"] * 4
+
+
+def test_wakeup_can_enable_audio_when_the_camera_reports_no_master_switch(device_requests):
+    client, sent, replies = device_requests
+    off = {"enabled": True, "interval": 20, "audioEnable": "off"}
+    replies.extend([{**_OK, "data": off}, _microphone_inventory([], support="0"), _OK])
+    battery.set_battery_wakeup_strategy(client, "CAM123", audio_enabled=True)
+    assert [req.method for req in sent] == ["GET", "GET", "PUT"]
+    assert json.loads(sent[-1].body) == {"value": {**off, "audioEnable": "on"}}
 
 
 def test_wakeup_rejects_unknown_audio_schema_or_variant(device_requests):

@@ -52,9 +52,10 @@ towards both days; slots must not overlap or share endpoints.
 (`enable` and `timingBasicPlanVos`), or `None` if no plan is returned.
 Replacing the slots does not select Custom. Activation re-reads the chosen
 channel's plan and requires an enabled, valid, nonempty plan. To clear it,
-first switch to a non-Custom mode on that channel, then pass an empty list.
-The SDK checks the current mode before clearing. This is not an atomic
-transaction with other app or SDK clients.
+first call `set_battery_work_mode(..., channel=channel)` with an advertised
+non-Custom mode and the same channel, then pass an empty list. The SDK checks
+the current mode before clearing. These calls are not an atomic transaction
+with other app or SDK clients.
 
 For example, this explicit device write uses the overnight editor and
 assumes the inventory advertises both code 2 and Custom:
@@ -63,6 +64,7 @@ assumes the inventory advertises both code 2 and Custom:
 from datetime import time
 
 from pyezvizapi.constants import BatteryCameraWorkMode
+from pyezvizapi.devices.battery import set_battery_work_mode
 from pyezvizapi.devices.battery_schedules import (
     BatteryWorkSlot,
     activate_custom_battery_work_mode,
@@ -77,6 +79,13 @@ def configure_weeknight_schedule(client, serial, inventory, channel):
     ]
     set_battery_work_schedule(client, serial, slots, inventory, channel=channel, overnight=True)
     activate_custom_battery_work_mode(client, serial, inventory, channel=channel, overnight=True)
+
+
+def clear_weeknight_schedule(client, serial, inventory, channel):
+    set_battery_work_mode(
+        client, serial, BatteryCameraWorkMode.PLUGGED_IN, inventory, channel=channel
+    )
+    set_battery_work_schedule(client, serial, [], inventory, channel=channel, overnight=True)
 ```
 
 ## Timed wake-up and time-lapse
@@ -87,10 +96,14 @@ def configure_weeknight_schedule(client, serial, inventory, channel):
   is the app's Auto choice). Use `legacy_picker=True` on both the options
   helper and the setter only if the device uses the older dedicated picker.
   The optional `audio_enabled` patches the profile's AOV audio setting only
-  when the device reports a recognized `audioEnable` value. It does not
-  toggle the global microphone. Turn AOV audio off before changing timed
-  wake-up if the device reports AOV audio active. This property is separate
-  from PIR/radar event sensitivity and the legacy
+  when the device reports a recognized `audioEnable` value. When needed, the
+  setter reads the current main microphone switch but never changes it.
+  It refuses to enable AOV audio while the microphone is off. A saved AOV
+  audio flag does not lock the wake-up interval while the mic is off. If
+  the mic is on, disable AOV audio before changing the timing. An unknown
+  mic state blocks those changes unless the device explicitly reports no
+  master microphone switch. Timed wake-up is separate from PIR/radar
+  event sensitivity and the legacy
   `delay_battery_device_sleep` awake-time extension.
 - **Time-lapse:** On a profile exposing
   `Video/1/BatCustomSpecial/TimeLapseMode`, code 0 is off, 1 is on, and 2 is
@@ -154,9 +167,15 @@ For **writes**, pass the camera's decoded product profile for its actual
 model and firmware. In `client.get_page_list()`, find `deviceType` and
 `version` for the serial in `deviceInfos`, then select
 `PRODUCTS_INFO["PV(productId=<deviceType>, version=<version>)"]["profile"]`.
-The profile must advertise the action and `PowerMgr/BatteryDetails`.
-Reconnect and unbind also require `InfoMgr/DeviceDescription` and check its
-fresh serial against the caller's explicit accessory serial.
+The profile must expose `PowerMgr/BatteryDetails` and advertise the bind
+or unbind action. Reconnect and unbind also require `InfoMgr/DeviceDescription`
+and check its fresh serial against the caller's explicit accessory serial.
+
+Reconnect prefers the profile's `SearchDevices` action. If it is absent,
+the SDK follows the Android app's camera-resource route only when fresh
+inventory advertises battery-bank or battery-bar support and identifies a
+single camera resource matching both battery properties. It does not guess
+between resources or try another route after an action fails.
 
 Binding requires the serial, verification code, and `CS-PB…` or `CS-PBC…`
 model from the accessory label/QR. It will not replace a reported bound

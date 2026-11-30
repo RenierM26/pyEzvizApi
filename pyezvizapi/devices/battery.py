@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from pyezvizapi.constants import BatteryCameraWorkMode, SupportExt
+from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType, SupportExt
 from pyezvizapi.devices.capabilities import SupportExtView
-from pyezvizapi.devices.features import optionals_mapping, resolve_channel
+from pyezvizapi.devices.features import optionals_mapping
 from pyezvizapi.devices.firmware import integer_code
+from pyezvizapi.devices.observation import power_state
 from pyezvizapi.devices.payload import switch_rows
 from pyezvizapi.exceptions import PyEzvizError
 
@@ -123,10 +124,32 @@ def _require_time_lapse_inactive(
         raise PyEzvizError("Turn off time-lapse before changing the battery work mode")
 
 
+def _battery_work_channel(device_data: Mapping[str, Any], channel: int | None) -> int:
+    if channel is not None:
+        if type(channel) is not int or channel < 0:
+            raise ValueError("channel must be a nonnegative integer")
+        return channel
+    for key in ("channelNo", "channel_no"):
+        candidate = integer_code(device_data.get(key))
+        if candidate is not None and candidate >= 0:
+            return candidate
+    return 1
+
+
 def set_battery_work_mode(
-    client: EzvizClient, serial: str, mode: BatteryCameraWorkMode, device_data: Mapping[str, Any]
+    client: EzvizClient,
+    serial: str,
+    mode: BatteryCameraWorkMode,
+    device_data: Mapping[str, Any],
+    *,
+    channel: int | None = None,
 ) -> None:
-    """Select an advertised non-custom mode via Android's query-based route."""
+    """Select an advertised non-Custom mode on the specified devconfig channel.
+
+    When omitted, use the top-level inventory channel (including 0), or 1 if
+    absent. Pass the same explicit channel used to configure a Custom plan.
+    """
+    channel = _battery_work_channel(device_data, channel)
     if not isinstance(mode, BatteryCameraWorkMode):
         raise ValueError("mode must be a BatteryCameraWorkMode")
     _require_battery_inventory(serial, device_data)
@@ -136,9 +159,7 @@ def set_battery_work_mode(
         raise PyEzvizError("Custom work mode requires a configured device schedule")
     with client._battery_config_lock:  # noqa: SLF001 - serialize with Custom schedule edits
         _require_time_lapse_inactive(client, serial, device_data)
-        client.set_device_key_value(
-            serial, resolve_channel(device_data), _MODE_KEY, str(mode.value)
-        )
+        client.set_device_key_value(serial, channel, _MODE_KEY, str(mode.value))
 
 
 class BatteryEnergyMode(StrEnum):
@@ -283,6 +304,28 @@ def _check_interval_update(
         raise ValueError(f"interval must be a supported picker value: {choices}")
 
 
+def _check_aov_microphone(
+    client: EzvizClient, serial: str, *, enabling_audio: bool, changing_wakeup: bool
+) -> None:
+    # Android uses the device-wide Sound switch (22), not the saved AOV flag
+    # on its own. Refresh it before a write; a coordinator snapshot may be old.
+    inventory = client.get_device_infos(serial)
+    row = switch_rows(inventory.get("SWITCH")).get(DeviceSwitchType.SOUND.value)
+    if row is None:
+        capability = SupportExtView.from_camera_data(inventory).get(
+            str(SupportExt.SupportAudioOnoff.value)
+        )
+        if integer_code(capability) in (0, -1):
+            return  # Reported to have no master switch, not just a missing state.
+    microphone = power_state(row.get("enable")) if row is not None else None
+    if microphone is None:
+        raise PyEzvizError("Could not confirm the camera microphone switch")
+    if enabling_audio and not microphone:
+        raise PyEzvizError("Turn on the camera microphone before enabling AOV audio")
+    if changing_wakeup and microphone:
+        raise PyEzvizError("Turn off AOV audio before changing the timed wake-up strategy")
+
+
 def set_battery_wakeup_strategy(
     client: EzvizClient,
     serial: str,
@@ -296,7 +339,8 @@ def set_battery_wakeup_strategy(
     """Patch timed wake-up and optional AOV audio without overwriting sibling fields.
 
     Use the matching inventory for model-specific intervals. AOV audio is a
-    separate option within this property, not a change to the microphone switch.
+    separate option. Check the current master microphone state when needed,
+    but never change that switch.
     """
     if enabled is None and interval is None and audio_enabled is None:
         raise ValueError("Specify enabled, interval or audio_enabled")
@@ -322,10 +366,14 @@ def set_battery_wakeup_strategy(
             updated["enabled"] = enabled
         if interval is not None:
             updated["interval"] = interval
-        if updated.get("audioEnable") in ("on", "halfOn") and any(
-            updated[field] != current[field] for field in ("enabled", "interval")
-        ):
-            raise PyEzvizError("Turn off AOV audio before changing the timed wake-up strategy")
+        changing_wakeup = any(updated[key] != current[key] for key in ("enabled", "interval"))
+        if updated.get("audioEnable") in ("on", "halfOn") and (audio_enabled or changing_wakeup):
+            _check_aov_microphone(
+                client,
+                serial,
+                enabling_audio=audio_enabled is True,
+                changing_wakeup=changing_wakeup,
+            )
         if updated != current:
             client.set_iot_feature(
                 serial, "Video", "1", "EnergySaving", "WakeupStrategyCfg", {"value": updated}

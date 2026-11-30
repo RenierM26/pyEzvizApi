@@ -8,6 +8,7 @@ import pytest
 
 from pyezvizapi.constants import BatteryCameraWorkMode as Mode
 from pyezvizapi.devices import battery_schedules as schedules
+from pyezvizapi.devices.battery import set_battery_work_mode
 from pyezvizapi.devices.battery_schedules import BatteryWorkSlot as Slot
 from pyezvizapi.exceptions import PyEzvizError
 
@@ -141,3 +142,34 @@ def test_custom_activation_verifies_schedule_on_the_same_channel(device_requests
         "value": ["4"],
     }
     assert activation.body is None
+
+
+@pytest.mark.parametrize("channel", [0, 2])
+def test_custom_activate_exit_and_clear_use_the_same_channel(device_requests, channel):
+    client, sent, replies = device_requests
+    replies.extend(
+        [
+            {**_OK, "timingPlanVos": [{"enable": "1", "timingBasicPlanVos": [_NIGHT_WIRE]}]},
+            _OK,
+            _OK,
+            {**_OK, "valueInfo": "2"},
+            _OK,
+        ]
+    )
+    # An explicit plan channel takes precedence over a channel in the snapshot.
+    inventory = {**_DATA, "channelNo": 1}
+    schedules.activate_custom_battery_work_mode(
+        client, "CAM123", inventory, channel=channel, overnight=True
+    )
+    set_battery_work_mode(client, "CAM123", Mode.PLUGGED_IN, inventory, channel=channel)
+    schedules.set_battery_work_schedule(
+        client, "CAM123", [], inventory, channel=channel, overnight=True
+    )
+    plan, activate, change, check, clear = sent
+    mode_path = f"/v3/devconfig/v1/keyValue/CAM123/{channel}/op"
+    assert [urlsplit(req.url).path for req in (activate, change, check)] == [mode_path] * 3
+    assert parse_qs(urlsplit(activate.url).query)["value"] == ["4"]
+    assert parse_qs(urlsplit(change.url).query)["value"] == ["2"]
+    assert check.method == "GET"
+    assert parse_qs(urlsplit(plan.url).query)["channelNo"] == [str(channel)]
+    assert parse_qs(clear.body)["channelNo"] == [str(channel)]

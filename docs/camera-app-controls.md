@@ -170,6 +170,9 @@ model-specific schemas.
 | `ENERGY_MODE` | `Video/1/EnergySaving/EnergyModeCfg` | App sends `energyMode`; distinct from the legacy battery work mode. |
 | `TIME_LAPSE` | `Video/1/BatCustomSpecial/TimeLapseMode` | Interval changes preserve the current `enable` value. |
 
+For model-aware interval choices and read/modify/write safeguards for timed
+wake-up and time-lapse, use the [dedicated battery controls](battery-controls.md#timed-wake-up-and-time-lapse).
+
 ## Additional model-gated switches
 
 Use `get_camera_app_switch` and `set_camera_app_switch` with these

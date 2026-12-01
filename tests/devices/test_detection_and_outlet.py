@@ -141,3 +141,34 @@ def test_notification_type_preserves_fields_and_checks_active_mode(device_reques
     assert url.path.endswith("/CAM123/0/op")
     assert query["key"] == ["Message_Notify"]
     assert json.loads(query["value"][0]) == {**prior, "pir": 1}
+
+
+def test_scheduled_light_toggle_preserves_overnight_window(device_requests, monkeypatch):
+    client, requests, replies = device_requests
+    snapshot = {"supportExt": {"384": 1}}
+    monkeypatch.setattr(client, "get_device_infos", lambda _: snapshot)
+    camera = EzvizCamera(client, "CAM123", snapshot)
+    times = {"startTime": "22:00", "endTime": "n02:00"}
+    plan = {"enable": 0, "timingPlanInfos": [{"week": "1,2", "timeVos": [times]}]}
+    replies.extend([{**_OK, "timingPlanInfos": [plan]}, _OK])
+    camera.set_scheduled_light_enabled(True)
+    read, write = requests
+    assert read.method == "GET"
+    assert urlsplit(read.url).path == "/v3/devconfig/v2/plan"
+    assert write.method == "PUT"
+    url = urlsplit(write.url)
+    assert url.path == "/v3/devconfig/v3/plan"
+    query = parse_qs(url.query)
+    assert json.loads(query.pop("timerDefenceQos")[0]) == [{"week": "1,2", **times}]
+    assert query == {
+        "deviceSerial": ["CAM123"],
+        "channelNo": ["0"],
+        "timingPlanType": ["11"],
+        "enable": ["1"],
+    }
+    assert not write.body
+    plan["timingPlanInfos"][0]["timeVos"].append(times)
+    replies.append({**_OK, "timingPlanInfos": [plan]})
+    with pytest.raises(PyEzvizError, match="round-trip"):
+        camera.set_scheduled_light_enabled(True)
+    assert [req.method for req in requests] == ["GET", "PUT", "GET"]

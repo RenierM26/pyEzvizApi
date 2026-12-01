@@ -53,6 +53,21 @@ def _detection_seconds(value: object) -> int:
     return value
 
 
+class ScheduledLightWindow(TypedDict):
+    """One legacy scheduled light window in device-local time."""
+
+    week: str
+    startTime: str
+    endTime: str
+
+
+class ScheduledLightPlan(TypedDict):
+    """Legacy scheduled light state and windows."""
+
+    enabled: bool
+    windows: list[ScheduledLightWindow]
+
+
 class CameraStatus(TypedDict, total=False):
     """Typed mapping for Ezviz camera status payload."""
 
@@ -816,6 +831,58 @@ class EzvizCamera:
         if seconds not in options[variant]:
             raise ValueError("Duration is not supported by this camera")
         self._client.set_body_detect_time_interval(self._serial, channel, seconds)
+
+    def get_scheduled_light_plan(self) -> ScheduledLightPlan:
+        """Read the legacy Android scheduled light plan on channel zero."""
+        data = self._client.get_time_plan_infos(self._serial, 0, 11)
+        plans = data.get("timingPlanInfos")
+        if not isinstance(plans, list) or len(plans) != 1 or not isinstance(plans[0], Mapping):
+            raise PyEzvizError("Expected one legacy scheduled light plan")
+        plan = plans[0]
+        enabled, rows = plan.get("enable"), plan.get("timingPlanInfos")
+        if type(enabled) is not int or enabled not in (0, 1) or not isinstance(rows, list):
+            raise PyEzvizError("Invalid scheduled light plan")
+        windows: list[ScheduledLightWindow] = []
+        for row in rows:
+            times = row.get("timeVos") if isinstance(row, Mapping) else None
+            if not isinstance(times, list) or len(times) != 1 or not isinstance(times[0], Mapping):
+                raise PyEzvizError("Cannot round-trip scheduled light windows")
+            week = row.get("week")
+            start, end = times[0].get("startTime"), times[0].get("endTime")
+            if not (
+                isinstance(week, str)
+                and week
+                and isinstance(start, str)
+                and start
+                and isinstance(end, str)
+                and end
+            ):
+                raise PyEzvizError("Invalid scheduled light window")
+            windows.append({"week": week, "startTime": start, "endTime": end})
+        return {"enabled": bool(enabled), "windows": windows}
+
+    def set_scheduled_light_enabled(self, enabled: bool) -> None:
+        """Toggle a legacy plan after the caller verifies the camera uses this editor."""
+        if type(enabled) is not bool:
+            raise ValueError("Expected a boolean scheduled light state")
+        device = self._client.get_device_infos(self._serial)
+        if str(SupportExtView.from_camera_data(device).get("384")) != "1":
+            raise PyEzvizError("Scheduled light is not advertised")
+        plan = self.get_scheduled_light_plan()
+        if plan["enabled"] == enabled:
+            return
+        result = self._client._request_json(  # noqa: SLF001 - legacy light-specific transport
+            "PUT",
+            "/v3/devconfig/v3/plan",
+            params={
+                "timingPlanType": 11,
+                "deviceSerial": self._serial,
+                "channelNo": 0,
+                "enable": int(enabled),
+                "timerDefenceQos": json.dumps(plan["windows"]),
+            },
+        )
+        self._client._ensure_ok(result, "Could not set scheduled light state")  # noqa: SLF001
 
     def get_human_lingering_duration(self) -> int:
         """Read the human lingering threshold in seconds on the app's Video/1 route."""

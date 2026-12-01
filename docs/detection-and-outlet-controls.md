@@ -21,6 +21,12 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   accepts `"pir"` or `"humanoid"` and a boolean. It checks the advertised
   types and, when both are supported, checks the active detection mode.
   It preserves all other fields, including face notifications.
+- `get_scheduled_light_plan()` reads the legacy channel-0 type-11 plan.
+  `set_scheduled_light_enabled(enabled)` toggles it with the Android v3
+  writer while preserving its schedule windows, including overnight times.
+  Use these only on cameras known to use the legacy editor, not the
+  location-aware editor. The setter requires capability 384 and refuses
+  plans with multiple entries or multiple time windows per row.
 - `EzvizSmartPlug.get_weekly_schedules()` returns the server's rows.
   `replace_weekly_schedules(rows)` replaces **all** rows; read first and
   preserve any rows and fields you are not changing. An empty list clears

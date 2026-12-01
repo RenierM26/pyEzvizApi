@@ -16,6 +16,7 @@ from pyezvizapi._shared.utils import (
     string_to_list,
 )
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
+from pyezvizapi.devices._app_config import set_intelligent_app_config
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
@@ -996,9 +997,6 @@ class EzvizCamera:
             raise ValueError("Expected a boolean linkage state")
         if self.get_event_light_enabled(app_id) == enabled:
             return
-        # Import lazily to avoid the camera/client import cycle.
-        from pyezvizapi.devices.tracking import set_intelligent_app_config  # noqa: PLC0415
-
         set_intelligent_app_config(
             self._client,
             self._serial,

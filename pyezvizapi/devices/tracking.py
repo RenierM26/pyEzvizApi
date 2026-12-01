@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 from pyezvizapi._shared.utils import WILDCARD_STEP, decode_json, first_nested, iter_nested
+from pyezvizapi.devices._app_config import set_intelligent_app_config
 from pyezvizapi.devices.metadata import coerce_bool
 from pyezvizapi.exceptions import PyEzvizError
 
@@ -173,36 +174,6 @@ def intelligent_app_available(camera_data: dict[str, Any], app_name: str) -> boo
     """Return True if the intelligent app is present in the payload."""
 
     return any(name == app_name for name, _enabled in iter_intelligent_apps(camera_data) or [])
-
-
-def set_intelligent_app_config(
-    client: EzvizClient,
-    serial: str,
-    app_id: str,
-    *,
-    resource_identifier: str,
-    local_index: str,
-    path: str,
-    payload: str,
-) -> None:
-    """Write one app property using the reported resource, full app ID and encoded value."""
-    if not all(
-        isinstance(value, str) and value.strip()
-        for value in (app_id, resource_identifier, local_index)
-    ):
-        raise PyEzvizError("App config requires a reported app ID and resource route")
-    if not isinstance(path, str) or not path.startswith("/") or not path.strip("/").strip():
-        raise PyEzvizError("App config requires an absolute property path")
-    if not isinstance(payload, str):
-        raise PyEzvizError("App config requires a device-encoded string payload")
-    client.set_iot_action(
-        serial,
-        resource_identifier,
-        local_index,
-        "IntelligentAPP",
-        "ModifyAppFunctionCfgs",
-        {"value": {"configLists": [{"appId": app_id, "path": path, "payload": payload}]}},
-    )
 
 
 def set_app_auto_tracking(

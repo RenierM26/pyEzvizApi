@@ -193,6 +193,37 @@ def test_noise_sensitivity_variant(device_requests, monkeypatch, flags):
         assert json.loads(parse_qs(url.query)["value"][0]) == {"type": 0, "db": 55, "other": 1}
 
 
+def test_spotlight_auto_exposure_uses_video_one_and_android_envelope(device_requests):
+    client, requests, replies = device_requests
+    camera = EzvizCamera(client, "CAM123", {})
+    replies.extend([{**_OK, "data": {"enabled": False}}, _OK, {**_OK, "data": {"enabled": True}}])
+    camera.set_spotlight_auto_exposure_enabled(True)
+    assert camera.get_spotlight_auto_exposure_enabled() is True
+    assert [request.method for request in requests] == ["GET", "PUT", "GET"]
+    assert all(
+        urlsplit(request.url).path
+        == "/v3/iot-feature/feature/CAM123/Video/1/SupplementLightMgr/"
+        "ImageSupplementLightEventIntelligenceModeParams"
+        for request in requests
+    )
+    assert json.loads(requests[1].body) == {
+        "value": {"enabled": True, "brightnessAdjustmentMode": "auto"}
+    }
+
+
+@pytest.mark.parametrize("data", [{"enabled": True}, {"enabled": "true"}, {}])
+def test_spotlight_auto_exposure_skips_unnecessary_or_unqualified_write(device_requests, data):
+    client, requests, replies = device_requests
+    camera = EzvizCamera(client, "CAM123", {})
+    replies.append({**_OK, "data": data})
+    if data.get("enabled") is True:
+        camera.set_spotlight_auto_exposure_enabled(True)
+    else:
+        with pytest.raises(PyEzvizError, match="Invalid spotlight exposure compensation"):
+            camera.set_spotlight_auto_exposure_enabled(True)
+    assert [request.method for request in requests] == ["GET"]
+
+
 def test_spotlight_preserves_night_vision_config(device_requests):
     client, requests, replies = device_requests
     camera = EzvizCamera(client, "CAM123", {})

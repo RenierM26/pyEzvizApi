@@ -40,6 +40,12 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   rest of the night-vision object. Only use the setter when the app shows
   the manual slider enabled, including when automatic exposure compensation
   is off. This is not the alarm floodlight control.
+- `get_spotlight_auto_exposure_enabled()` and
+  `set_spotlight_auto_exposure_enabled(enabled)` use the separate exposure
+  compensation property on Video/1. Use them only on devices that expose
+  this control in the app. The setter requires a readable boolean state.
+  When enabled, Android disables its manual brightness slider; the SDK
+  brightness setter does not change exposure compensation.
 - `get_event_light_enabled(app_id)` and
   `set_event_light_enabled(app_id, enabled)` use a single Video/1 app
   property. Pass the full advertised app ID, and write only while the

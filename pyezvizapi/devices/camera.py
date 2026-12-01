@@ -922,6 +922,20 @@ class EzvizCamera:
         )
         self._client._ensure_ok(result, "Could not set loud-noise sensitivity")  # noqa: SLF001
 
+    def get_spotlight_auto_exposure_enabled(self) -> bool:
+        """Read the Android spotlight exposure compensation setting on Video/1."""
+        data = self._client.get_spotlight_auto_exposure(self._serial).get("data")
+        if not isinstance(data, Mapping) or type(data.get("enabled")) is not bool:
+            raise PyEzvizError("Invalid spotlight exposure compensation payload")
+        return data["enabled"]
+
+    def set_spotlight_auto_exposure_enabled(self, enabled: bool) -> None:
+        """Set exposure compensation on devices where the property is readable."""
+        if type(enabled) is not bool:
+            raise ValueError("Expected a boolean exposure compensation state")
+        if self.get_spotlight_auto_exposure_enabled() != enabled:
+            self._client.set_spotlight_auto_exposure(self._serial, enabled)
+
     def get_spotlight_brightness(self, *, channel: int) -> int:
         """Read the luminance field from the night-vision object."""
         config = self._notification_config(channel, "NightVision_Model")

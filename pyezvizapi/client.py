@@ -2520,6 +2520,32 @@ class EzvizClient:
             self, serial, local_index, max_retries=max_retries, _owner=_sys.modules[__name__]
         )
 
+    @staticmethod
+    def _spotlight_auto_exposure_path(serial: str) -> str:
+        return (
+            f"{API_ENDPOINT_IOT_FEATURE}{serial}/Video/1/"
+            "SupplementLightMgr/ImageSupplementLightEventIntelligenceModeParams"
+        )
+
+    def get_spotlight_auto_exposure(self, serial: str) -> JsonDict:
+        """Read the Video/1 spotlight exposure property."""
+        response = self._request_json("GET", self._spotlight_auto_exposure_path(serial))
+        self._ensure_ok(response, "Could not read spotlight exposure compensation")
+        return response
+
+    def set_spotlight_auto_exposure(self, serial: str, enabled: bool) -> None:
+        """Write the Video/1 spotlight exposure property."""
+        if type(enabled) is not bool:
+            raise ValueError("Expected a boolean exposure compensation state")
+        response = self._request_json(
+            "PUT",
+            self._spotlight_auto_exposure_path(serial),
+            json_body={"value": {"enabled": enabled, "brightnessAdjustmentMode": "auto"}},
+            retry_401=False,
+            allow_redirects=False,
+        )
+        self._ensure_ok(response, "Could not set spotlight exposure compensation")
+
     def get_alarm_interval(self, serial: str, channel: int) -> JsonDict:
         """Read the notification cooldown for an explicit channel."""
         payload = self._request_json(

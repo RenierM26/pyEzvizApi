@@ -20,6 +20,7 @@ from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
 from pyezvizapi.devices.payload import local_ip_address, reported_alarm_sound_mode, switch_values
+from pyezvizapi.devices.tracking import set_intelligent_app_config
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.models import EzvizChimeMusic, EzvizDeviceChimeInfo, EzvizDeviceRecord
 
@@ -831,6 +832,135 @@ class EzvizCamera:
         if seconds not in options[variant]:
             raise ValueError("Duration is not supported by this camera")
         self._client.set_body_detect_time_interval(self._serial, channel, seconds)
+
+    def get_sound_detection(self, *, channel: int) -> dict[str, Any]:
+        """Read the sound classification and its stored dB threshold."""
+        return self._notification_config(channel, "sound_detect_type")
+
+    def set_sound_detection_type(self, sound_type: int, *, channel: int) -> None:
+        """Select an advertised sound classification without changing its threshold."""
+        self._validate_detection_channel(channel)
+        tokens = {0: "2", 1: "1", 3: "4"}
+        if type(sound_type) is not int or sound_type not in tokens:
+            raise ValueError("Sound type must be 0 (noise), 1 (crying), or 3 (pets)")
+        support = SupportExtView.from_camera_data(self._client.get_device_infos(self._serial))
+        if not support.match_any(("548",), (tokens[sound_type],)):
+            raise PyEzvizError("Sound type is not advertised")
+        config = self.get_sound_detection(channel=channel)
+        if type(config.get("db")) is not int:
+            raise PyEzvizError("Missing sound detection threshold")
+        config["type"] = sound_type
+        self._client.set_device_key_value(
+            self._serial, channel, "sound_detect_type", json.dumps(config)
+        )
+
+    def set_loud_noise_sensitivity(
+        self, level: Literal["low", "medium", "high"], *, channel: int
+    ) -> None:
+        """Adjust loud-noise sensitivity on the advertised Android firmware path."""
+        self._validate_detection_channel(channel)
+        levels = {"low": (1, 90), "medium": (50, 75), "high": (100, 55)}
+        if level not in levels:
+            raise ValueError("Expected low, medium, or high")
+        support = SupportExtView.from_camera_data(self._client.get_device_infos(self._serial))
+        flags = {token.strip() for token in str(support.get("549", "")).split(",")} - {""}
+        if not support.match_any(("548",), ("2",)) or not flags or "-1" in flags:
+            raise PyEzvizError("Loud-noise sensitivity is not advertised")
+        if "2" not in flags and flags != {"0"}:
+            raise PyEzvizError("Loud-noise sensitivity is not advertised")
+        config = self.get_sound_detection(channel=channel)
+        if str(config.get("type")) != "0":
+            raise PyEzvizError("Loud-noise detection must be selected first")
+        sensitivity, threshold = levels[level]
+        if "0" in flags:
+            config["db"] = threshold
+            self._client.set_device_key_value(
+                self._serial, channel, "sound_detect_type", json.dumps(config)
+            )
+            return
+        result = self._client._request_json(  # noqa: SLF001 - sound-specific form variant
+            "PUT",
+            f"/v3/devconfig/v1/sensitivity/{self._serial}/{channel}/7/{sensitivity}",
+            data={"deviceSerial": self._serial, "channelNo": channel},
+        )
+        self._client._ensure_ok(result, "Could not set loud-noise sensitivity")  # noqa: SLF001
+
+    def get_spotlight_brightness(self, *, channel: int) -> int:
+        """Read the luminance field from the night-vision object."""
+        config = self._notification_config(channel, "NightVision_Model")
+        return _detection_seconds(config.get("luminance"))
+
+    def set_spotlight_brightness(self, brightness: int, *, channel: int) -> None:
+        """Adjust brightness after verifying the app's manual slider is available."""
+        if type(brightness) is not int or not 20 <= brightness <= 100:
+            raise ValueError("Brightness must be an integer from 20 to 100")
+        config = self._notification_config(channel, "NightVision_Model")
+        if str(config.get("graphicType")) == "5" or type(config.get("luminance")) is not int:
+            raise PyEzvizError("Manual spotlight luminance is unavailable")
+        config["luminance"] = brightness
+        self._client.set_device_key_value(
+            self._serial, channel, "NightVision_Model", json.dumps(config)
+        )
+
+    def _read_event_config(self, app_id: str, path: str) -> str:
+        if not isinstance(app_id, str) or not app_id.strip():
+            raise ValueError("Expected the full advertised app ID")
+        result = self._client.set_iot_action(
+            self._serial,
+            "Video",
+            "1",
+            "IntelligentAPP",
+            "QueryAppFunctionCfgs",
+            {"value": {"conditions": {"conditionList": [{"appId": app_id, "path": path}]}}},
+        ).get("data")
+        rows = result.get("configLists") if isinstance(result, Mapping) else None
+        matches = (
+            [
+                row.get("payload")
+                for row in rows
+                if isinstance(row, Mapping)
+                and row.get("appId") == app_id
+                and row.get("path") == path
+            ]
+            if isinstance(rows, list)
+            else []
+        )
+        if len(matches) != 1 or not isinstance(matches[0], str):
+            raise PyEzvizError("Missing or ambiguous event configuration")
+        return matches[0]
+
+    def get_event_light_enabled(self, app_id: str) -> bool:
+        """Read the fill-light linkage for one advertised Video/1 app."""
+        payload = self._read_event_config(app_id, "/FillLight/MixFillLightEnabled/prop")
+        if payload not in ("true", "false"):
+            raise PyEzvizError("Invalid event light payload")
+        return payload == "true"
+
+    def set_event_light_enabled(self, app_id: str, enabled: bool) -> None:
+        """Edit one advertised linkage after verifying that the app is active."""
+        if type(enabled) is not bool:
+            raise ValueError("Expected a boolean linkage state")
+        if self.get_event_light_enabled(app_id) == enabled:
+            return
+        set_intelligent_app_config(
+            self._client,
+            self._serial,
+            app_id=app_id,
+            resource_identifier="Video",
+            local_index="1",
+            path="/FillLight/MixFillLightEnabled/prop",
+            payload=json.dumps(enabled),
+        )
+
+    def get_event_recording_enabled(self, app_id: str) -> bool:
+        """Read recording for one Video/1 app that advertises the record property."""
+        payload = self._read_event_config(
+            app_id, "/IntelligentAPP/AlgorithmLanguageRecordSwitch/prop"
+        )
+        config = decode_json(payload)
+        if not isinstance(config, Mapping) or type(config.get("enabled")) is not bool:
+            raise PyEzvizError("Invalid event recording payload")
+        return config["enabled"]
 
     def get_scheduled_light_plan(self) -> ScheduledLightPlan:
         """Read the legacy Android scheduled light plan on channel zero."""

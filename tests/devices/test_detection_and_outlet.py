@@ -172,3 +172,56 @@ def test_scheduled_light_toggle_preserves_overnight_window(device_requests, monk
     with pytest.raises(PyEzvizError, match="round-trip"):
         camera.set_scheduled_light_enabled(True)
     assert [req.method for req in requests] == ["GET", "PUT", "GET"]
+
+
+@pytest.mark.parametrize("flags", ["2", "0"])
+def test_noise_sensitivity_variant(device_requests, monkeypatch, flags):
+    client, requests, replies = device_requests
+    snapshot = {"supportExt": {"548": "2", "549": flags}}
+    monkeypatch.setattr(client, "get_device_infos", lambda _: snapshot)
+    camera = EzvizCamera(client, "CAM123", snapshot)
+    replies.extend([{**_OK, "valueInfo": '{"type":0,"db":75,"other":1}'}, _OK])
+    camera.set_loud_noise_sensitivity("high", channel=0)
+    read, write = requests
+    assert read.method == "GET"
+    assert write.method == "PUT"
+    url = urlsplit(write.url)
+    if flags == "2":
+        assert url.path.endswith("/CAM123/0/7/100")
+        assert parse_qs(write.body) == {"deviceSerial": ["CAM123"], "channelNo": ["0"]}
+    else:
+        assert json.loads(parse_qs(url.query)["value"][0]) == {"type": 0, "db": 55, "other": 1}
+
+
+def test_spotlight_preserves_night_vision_config(device_requests):
+    client, requests, replies = device_requests
+    camera = EzvizCamera(client, "CAM123", {})
+    config = {"graphicType": 1, "luminance": 22, "custom": {"active": True}}
+    replies.extend([{**_OK, "valueInfo": json.dumps(config)}, _OK])
+    camera.set_spotlight_brightness(80, channel=0)
+    query = parse_qs(urlsplit(requests[-1].url).query)
+    assert query["key"] == ["NightVision_Model"]
+    assert json.loads(query["value"][0]) == {**config, "luminance": 80}
+
+
+def test_event_config_keeps_scalar_and_recording_payloads_distinct(device_requests):
+    client, requests, replies = device_requests
+    camera = EzvizCamera(client, "CAM123", {})
+    app_id = "app_car_detect$:$MSY72"
+    light = {"appId": app_id, "path": "/FillLight/MixFillLightEnabled/prop"}
+    record = {"appId": app_id, "path": "/IntelligentAPP/AlgorithmLanguageRecordSwitch/prop"}
+    replies.extend(
+        [
+            {**_OK, "data": {"configLists": [{**light, "payload": "false"}]}},
+            _OK,
+            {**_OK, "data": {"configLists": [{**record, "payload": '{"enabled":true}'}]}},
+        ]
+    )
+    camera.set_event_light_enabled(app_id, True)
+    assert camera.get_event_recording_enabled(app_id) is True
+    read, write, recording = requests
+    assert read.method == write.method == recording.method == "PUT"
+    assert urlsplit(read.url).path.endswith("/Video/1/IntelligentAPP/QueryAppFunctionCfgs")
+    assert urlsplit(write.url).path.endswith("/Video/1/IntelligentAPP/ModifyAppFunctionCfgs")
+    assert json.loads(read.body) == {"value": {"conditions": {"conditionList": [light]}}}
+    assert json.loads(write.body) == {"value": {"configLists": [{**light, "payload": "true"}]}}

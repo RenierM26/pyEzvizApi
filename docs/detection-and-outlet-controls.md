@@ -27,6 +27,25 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   Use these only on cameras known to use the legacy editor, not the
   location-aware editor. The setter requires capability 384 and refuses
   plans with multiple entries or multiple time windows per row.
+- `get_sound_detection(channel=...)` reads the configured type and stored
+  threshold. `set_sound_detection_type(type, channel=...)` changes the
+  advertised selection: 0 is loud noise, 1 is baby crying, and 3 is pets.
+  `set_loud_noise_sensitivity(level, channel=...)` accepts `"low"`,
+  `"medium"`, or `"high"` once loud-noise detection is selected. The SDK
+  uses the firmware's subtype-7 form request or the legacy dB field.
+- `get_spotlight_brightness(channel=...)` and
+  `set_spotlight_brightness(brightness, channel=...)` work on the night-vision
+  luminance field. Writes accept integers from 20 to 100 and preserve the
+  rest of the night-vision object. Only use the setter when the app shows
+  the manual slider enabled, including when automatic exposure compensation
+  is off. This is not the alarm floodlight control.
+- `get_event_light_enabled(app_id)` and
+  `set_event_light_enabled(app_id, enabled)` use a single Video/1 app
+  property. Pass the full advertised app ID, and write only while the
+  app is active and advertises the linkage property.
+  `get_event_recording_enabled(app_id)` reads the separate recording
+  property for a qualifying app. Recording writes are not exposed here:
+  the app checks model-specific recording prerequisites before writing.
 - `EzvizSmartPlug.get_weekly_schedules()` returns the server's rows.
   `replace_weekly_schedules(rows)` replaces **all** rows; read first and
   preserve any rows and fields you are not changing. An empty list clears

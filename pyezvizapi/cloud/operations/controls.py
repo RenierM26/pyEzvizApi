@@ -485,11 +485,11 @@ def audition_request(
     fields = {"deviceSerial": serial, "channelNo": channel, "request": request, "data": payload}
     # The Android audition action puts its inputs in the query. Keep form
     # encoding for other legacy operations exposed through this generic API.
-    arguments = {"params": fields} if request == "audition" else {"data": fields}
     json_output = self._request_json(
         "POST",
         _owner.API_ENDPOINT_DEVCONFIG_OP,
-        **arguments,
+        params=fields if request == "audition" else None,
+        data=None if request == "audition" else fields,
         retry_401=True,
         max_retries=max_retries,
     )

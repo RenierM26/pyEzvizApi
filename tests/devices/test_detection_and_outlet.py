@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from pyezvizapi.devices.camera import EzvizCamera
-from pyezvizapi.devices.smart_plug import EzvizSmartPlug
+from pyezvizapi.devices.smart_plug import EzvizSmartPlug, OutletSchedule
 from pyezvizapi.exceptions import PyEzvizError
 
 _OK = {"meta": {"code": 200}}
@@ -61,7 +61,7 @@ def test_human_detection_uses_reported_variant_and_explicit_channel(device_reque
 def test_plug_schedule_countdown_and_history_wire(device_requests):
     client, requests, replies = device_requests
     plug = EzvizSmartPlug(client, "PLUG", {})
-    schedules = [
+    schedules: list[OutletSchedule] = [
         {
             "index": 0,
             "weekDay": "1,2",
@@ -151,7 +151,8 @@ def test_scheduled_light_toggle_preserves_overnight_window(device_requests, monk
     monkeypatch.setattr(client, "get_device_infos", lambda _: snapshot)
     camera = EzvizCamera(client, "CAM123", snapshot)
     times = {"startTime": "22:00", "endTime": "n02:00"}
-    plan = {"enable": 0, "timingPlanInfos": [{"week": "1,2", "timeVos": [times]}]}
+    windows = [times]
+    plan = {"enable": 0, "timingPlanInfos": [{"week": "1,2", "timeVos": windows}]}
     replies.extend([{**_OK, "timingPlanInfos": [plan]}, _OK])
     camera.set_scheduled_light_enabled(True)
     read, write = requests
@@ -169,7 +170,7 @@ def test_scheduled_light_toggle_preserves_overnight_window(device_requests, monk
         "enable": ["1"],
     }
     assert not write.body
-    plan["timingPlanInfos"][0]["timeVos"].append(times)
+    windows.append(times)
     replies.append({**_OK, "timingPlanInfos": [plan]})
     with pytest.raises(PyEzvizError, match="round-trip"):
         camera.set_scheduled_light_enabled(True)

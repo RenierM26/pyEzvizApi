@@ -33,6 +33,7 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   `set_loud_noise_sensitivity(level, channel=...)` accepts `"low"`,
   `"medium"`, or `"high"` once loud-noise detection is selected. The SDK
   uses the firmware's subtype-7 form request or the legacy dB field.
+  `get_loud_noise_sensitivity(channel=...)` reads the matching slider level.
 - `get_spotlight_brightness(channel=...)` and
   `set_spotlight_brightness(brightness, channel=...)` work on the night-vision
   luminance field. Writes accept integers from 20 to 100 and preserve the
@@ -57,3 +58,18 @@ offline HTTP coverage; live firmware acceptance has not been verified.
 
 Write success means the cloud acknowledged the request. Use the matching
 getter when subsequent behavior depends on the applied setting.
+
+
+## Android parity limits
+
+The per-event recording screen checks a working disk and an active
+algorithm. On cameras advertising stop-recording or area recording, it
+also checks the live `Record_Mode` value (0 or 3); otherwise it checks
+that switch 29 is off. Recording writes remain out of scope until these
+prerequisites can be established reliably from SDK responses.
+
+The legacy scheduled-light setter toggles an existing schedule; it does
+not edit windows or configure the location-aware editor. The vehicle
+lingering writer remains unverified for multi-rule parking configurations.
+No matching writer has been established for SD schedules or storage
+allocation.

@@ -854,6 +854,48 @@ class EzvizCamera:
             self._serial, channel, "sound_detect_type", json.dumps(config)
         )
 
+    def _loud_noise_uses_legacy_threshold(self) -> bool:
+        support = SupportExtView.from_camera_data(self._client.get_device_infos(self._serial))
+        flags = {token.strip() for token in str(support.get("549", "")).split(",")} - {""}
+        if (
+            not support.match_any(("548",), ("2",))
+            or "-1" in flags
+            or ("2" not in flags and flags != {"0"})
+        ):
+            raise PyEzvizError("Loud-noise sensitivity is not advertised")
+        return "0" in flags
+
+    def get_loud_noise_sensitivity(self, *, channel: int) -> Literal["low", "medium", "high"]:
+        """Read the current loud-noise slider level on the matching firmware path."""
+        self._validate_detection_channel(channel)
+        legacy = self._loud_noise_uses_legacy_threshold()
+        config = self.get_sound_detection(channel=channel)
+        if str(config.get("type")) != "0":
+            raise PyEzvizError("Loud-noise detection must be selected first")
+        if legacy:
+            value = _detection_seconds(config.get("db"))
+            if value <= 90:
+                return "high" if value <= 55 else "medium" if value <= 75 else "low"
+        else:
+            rows = self._client.get_motion_detect_sensitivity(self._serial, channel).get(
+                "sensitivityInfos"
+            )
+            matches = (
+                [
+                    row
+                    for row in rows
+                    if isinstance(row, Mapping)
+                    and "7" in (str(row.get("SubType")), str(row.get("sensitivityType")))
+                ]
+                if isinstance(rows, list)
+                else []
+            )
+            if len(matches) == 1:
+                value = _detection_seconds(matches[0].get("Value"))
+                if 1 <= value <= 100:
+                    return "low" if value <= 25 else "medium" if value <= 75 else "high"
+        raise PyEzvizError("Missing or invalid loud-noise sensitivity")
+
     def set_loud_noise_sensitivity(
         self, level: Literal["low", "medium", "high"], *, channel: int
     ) -> None:
@@ -862,17 +904,12 @@ class EzvizCamera:
         levels = {"low": (1, 90), "medium": (50, 75), "high": (100, 55)}
         if level not in levels:
             raise ValueError("Expected low, medium, or high")
-        support = SupportExtView.from_camera_data(self._client.get_device_infos(self._serial))
-        flags = {token.strip() for token in str(support.get("549", "")).split(",")} - {""}
-        if not support.match_any(("548",), ("2",)) or not flags or "-1" in flags:
-            raise PyEzvizError("Loud-noise sensitivity is not advertised")
-        if "2" not in flags and flags != {"0"}:
-            raise PyEzvizError("Loud-noise sensitivity is not advertised")
+        legacy = self._loud_noise_uses_legacy_threshold()
         config = self.get_sound_detection(channel=channel)
         if str(config.get("type")) != "0":
             raise PyEzvizError("Loud-noise detection must be selected first")
         sensitivity, threshold = levels[level]
-        if "0" in flags:
+        if legacy:
             config["db"] = threshold
             self._client.set_device_key_value(
                 self._serial, channel, "sound_detect_type", json.dumps(config)

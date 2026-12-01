@@ -225,3 +225,18 @@ def test_event_config_keeps_scalar_and_recording_payloads_distinct(device_reques
     assert urlsplit(write.url).path.endswith("/Video/1/IntelligentAPP/ModifyAppFunctionCfgs")
     assert json.loads(read.body) == {"value": {"conditions": {"conditionList": [light]}}}
     assert json.loads(write.body) == {"value": {"configLists": [{**light, "payload": "true"}]}}
+
+
+@pytest.mark.parametrize("flag", ["0", "2"])
+def test_noise_sensitivity_readback(device_requests, monkeypatch, flag):
+    client, requests, replies = device_requests
+    snapshot = {"supportExt": {"548": "2", "549": flag}}
+    monkeypatch.setattr(client, "get_device_infos", lambda _: snapshot)
+    camera = EzvizCamera(client, "CAM123", snapshot)
+    replies.append({**_OK, "valueInfo": '{"type":0,"db":90}'})
+    if flag == "2":
+        replies.append({**_OK, "sensitivityInfos": [{"SubType": 7, "Value": 100}]})
+    assert camera.get_loud_noise_sensitivity(channel=0) == ("low" if flag == "0" else "high")
+    assert len(requests) == (1 if flag == "0" else 2)
+    if flag == "2":
+        assert urlsplit(requests[-1].url).path.endswith("/sensitivity/CAM123/0")

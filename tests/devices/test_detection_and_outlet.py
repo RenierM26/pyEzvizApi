@@ -100,3 +100,44 @@ def test_missing_outlet_rows_are_not_empty_schedules(device_requests):
     replies.append(_OK)
     with pytest.raises(PyEzvizError, match="Invalid outlet"):
         EzvizSmartPlug(client, "PLUG", {}).get_weekly_schedules()
+
+
+def test_lingering_uses_video_route_and_reads_rule_by_id(device_requests):
+    client, requests, replies = device_requests
+    camera = EzvizCamera(client, "CAM123", {})
+    replies.extend(
+        [
+            {**_OK, "data": {"staytime": 15}},
+            _OK,
+            {**_OK, "data": {"ruleInfo": [{"ruleID": 9}, {"ruleID": 10, "timeThreshold": 120}]}},
+        ]
+    )
+    camera.set_human_lingering_duration(0)
+    assert camera.get_vehicle_lingering_duration() == 120
+    read, write, vehicle = requests
+    assert (read.method, write.method, vehicle.method) == ("GET", "PUT", "GET")
+    assert urlsplit(read.url).path == urlsplit(write.url).path
+    assert urlsplit(write.url).path.endswith("/Video/1/HumanDetection/LongStayTime")
+    assert json.loads(write.body) == {"value": {"staytime": 0}}
+
+
+def test_notification_type_preserves_fields_and_checks_active_mode(device_requests, monkeypatch):
+    client, requests, replies = device_requests
+    snapshot = {"supportExt": {"509": "1", "444": "3,6"}}
+    monkeypatch.setattr(client, "get_device_infos", lambda _: snapshot)
+    camera = EzvizCamera(client, "CAM123", snapshot)
+    mode = {**_OK, "valueInfo": '{"type":5}'}
+    replies.append(mode)
+    with pytest.raises(PyEzvizError, match="not active"):
+        camera.set_message_notification_type("humanoid", True, channel=0)
+    assert [req.method for req in requests] == ["GET"]
+    prior = {"pir": 0, "humanoid": 0, "face": 1, "facelist": [2], "extra": True}
+    replies.extend([mode, {**_OK, "valueInfo": json.dumps(prior)}, _OK])
+    camera.set_message_notification_type("pir", True, channel=0)
+    write = requests[-1]
+    url = urlsplit(write.url)
+    query = parse_qs(url.query)
+    assert write.method == "PUT"
+    assert url.path.endswith("/CAM123/0/op")
+    assert query["key"] == ["Message_Notify"]
+    assert json.loads(query["value"][0]) == {**prior, "pir": 1}

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import datetime
+import json
 import logging
 from typing import Any, Literal, TypedDict, cast
 
+from pyezvizapi._shared.coercion import decode_json
 from pyezvizapi._shared.utils import (
     compute_motion_from_alarm,
     fetch_nested_value,
@@ -814,6 +816,82 @@ class EzvizCamera:
         if seconds not in options[variant]:
             raise ValueError("Duration is not supported by this camera")
         self._client.set_body_detect_time_interval(self._serial, channel, seconds)
+
+    def get_human_lingering_duration(self) -> int:
+        """Read the human lingering threshold in seconds on the app's Video/1 route."""
+        data = self._client.get_device_feature_value(
+            self._serial, "Video", "HumanDetection", "LongStayTime", local_index="1"
+        ).get("data")
+        return _detection_seconds(data.get("staytime") if isinstance(data, Mapping) else None)
+
+    def set_human_lingering_duration(self, seconds: int) -> None:
+        """Set 0 to 120 seconds after a successful live read of the Video/1 property."""
+        if type(seconds) is not int or not 0 <= seconds <= 120:
+            raise ValueError("seconds must be an integer between 0 and 120")
+        # A successful same-route read checks support without trusting cached inventory.
+        self.get_human_lingering_duration()
+        self._client.set_iot_feature(
+            self._serial,
+            "Video",
+            "1",
+            "HumanDetection",
+            "LongStayTime",
+            {"value": {"staytime": seconds}},
+        )
+
+    def get_vehicle_lingering_duration(self) -> int:
+        """Read parking rule 10 in seconds, without relying on rule order."""
+        data = self._client.get_device_feature_value(
+            self._serial, "Video", "Parking", "ParkingRuleParams", local_index="1"
+        ).get("data")
+        rows = data.get("ruleInfo") if isinstance(data, Mapping) else None
+        if not isinstance(rows, list):
+            raise PyEzvizError("Missing parking rules")
+        matches = [
+            row for row in rows if isinstance(row, Mapping) and str(row.get("ruleID")) == "10"
+        ]
+        if len(matches) != 1:
+            raise PyEzvizError("Missing or ambiguous vehicle lingering rule")
+        return _detection_seconds(matches[0].get("timeThreshold"))
+
+    def get_message_notification_types(self, *, channel: int) -> dict[str, Any]:
+        """Read the channel's Message_Notify object, including unedited fields."""
+        return self._notification_config(channel, "Message_Notify")
+
+    def _notification_config(self, channel: int, key: str) -> dict[str, Any]:
+        self._validate_detection_channel(channel)
+        result = self._client.get_dev_config(self._serial, channel, key)
+        config = decode_json(result.get("valueInfo"))
+        if not isinstance(config, dict):
+            raise PyEzvizError(f"Missing or invalid {key} configuration")
+        return config
+
+    def set_message_notification_type(
+        self, kind: Literal["pir", "humanoid"], enabled: bool, *, channel: int
+    ) -> None:
+        """Change only the selected notification field on a supported channel."""
+        self._validate_detection_channel(channel)
+        if kind not in ("pir", "humanoid") or type(enabled) is not bool:
+            raise ValueError("Expected pir or humanoid and a boolean state")
+        device = self._client.get_device_infos(self._serial)
+        support = SupportExtView.from_camera_data(device)
+        raw_types = support.get("444")
+        types = {token.strip() for token in str(raw_types).split(",")}
+        if str(support.get("509")) != "1" or (("6" if kind == "pir" else "3") not in types):
+            raise PyEzvizError("Requested notification type is not advertised")
+        if {"3", "6"} <= types:
+            mode = self._notification_config(channel, "Alarm_DetectHumanCar").get("type")
+            if str(mode) != ("5" if kind == "pir" else "1"):
+                raise PyEzvizError(
+                    "Requested notification type is not active in the detection mode"
+                )
+        config = self.get_message_notification_types(channel=channel)
+        if str(config.get(kind)) not in ("0", "1"):
+            raise PyEzvizError("Missing or invalid notification type state")
+        config[kind] = int(enabled)
+        self._client.set_device_key_value(
+            self._serial, channel, "Message_Notify", json.dumps(config)
+        )
 
     def set_battery_camera_work_mode(self, work_mode: BatteryCameraWorkMode) -> bool:
         """Change work mode for battery powered camera device.

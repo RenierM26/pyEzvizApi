@@ -1,5 +1,8 @@
 # Python client usage
 
+For notification tuning, lingering thresholds, and outlet automation, see
+[Detection and smart outlet controls](detection-and-outlet-controls.md).
+
 [Documentation index](README.md) · [Getting started](getting-started.md)
 
 `EzvizClient` signs in to the EZVIZ consumer cloud using an EZVIZ account

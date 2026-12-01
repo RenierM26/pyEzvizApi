@@ -10,6 +10,17 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   `set_human_detection_duration(seconds, channel=...)` target the explicit
   channel (including channel 0). The setter checks support extension 363
   before sending a write.
+- `get_human_lingering_duration()` and `set_human_lingering_duration(seconds)`
+  use the app's Video/1 property, not the human detection duration setting.
+  Writes accept 0–120 whole seconds and require a successful read first.
+- `get_vehicle_lingering_duration()` returns parking rule 10's threshold in
+  seconds (zero means disabled). There is no setter: it is not yet known
+  whether the cloud would preserve the other parking rules.
+- `get_message_notification_types(channel=...)` returns the channel's raw
+  notification object. `set_message_notification_type(kind, enabled, channel=...)`
+  accepts `"pir"` or `"humanoid"` and a boolean. It checks the advertised
+  types and, when both are supported, checks the active detection mode.
+  It preserves all other fields, including face notifications.
 - `EzvizSmartPlug.get_weekly_schedules()` returns the server's rows.
   `replace_weekly_schedules(rows)` replaces **all** rows; read first and
   preserve any rows and fields you are not changing. An empty list clears

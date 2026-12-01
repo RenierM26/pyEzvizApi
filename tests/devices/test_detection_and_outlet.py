@@ -123,6 +123,40 @@ def test_lingering_uses_video_route_and_reads_rule_by_id(device_requests):
     assert json.loads(write.body) == {"value": {"staytime": 0}}
 
 
+@pytest.mark.parametrize(
+    ("rule", "expected"),
+    [
+        ({"enabled": False, "timeThreshold": 5}, 0),
+        ({"enabled": True, "timeThreshold": 60}, 60),
+        ({"timeThreshold": 120}, 120),
+    ],
+)
+def test_vehicle_lingering_effective_duration(device_requests, rule, expected):
+    client, requests, replies = device_requests
+    replies.append({**_OK, "data": {"ruleInfo": [{"ruleID": 9}, {"ruleID": 10, **rule}]}})
+    result = EzvizCamera(client, "CAM123", {}).get_vehicle_lingering_duration()
+    assert result == expected
+    assert [request.method for request in requests] == ["GET"]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"enabled": False, "timeThreshold": 5}],
+        [{"ruleID": 10, "enabled": False}, {"ruleID": 10, "enabled": True}],
+        [{"ruleID": 10, "enabled": "false", "timeThreshold": 5}],
+        [{"ruleID": 10, "enabled": None, "timeThreshold": 5}],
+        [{"ruleID": 10, "enabled": True}],
+    ],
+)
+def test_vehicle_lingering_invalid_state_is_not_off(device_requests, rows):
+    client, requests, replies = device_requests
+    replies.append({**_OK, "data": {"ruleInfo": rows}})
+    with pytest.raises(PyEzvizError):
+        EzvizCamera(client, "CAM123", {}).get_vehicle_lingering_duration()
+    assert [request.method for request in requests] == ["GET"]
+
+
 def test_notification_type_preserves_fields_and_checks_active_mode(device_requests, monkeypatch):
     client, requests, replies = device_requests
     snapshot = {"supportExt": {"509": "1", "444": "3,6"}}
@@ -205,8 +239,7 @@ def test_spotlight_auto_exposure_uses_video_one_and_android_envelope(device_requ
     assert camera.get_spotlight_auto_exposure_enabled() is True
     assert [request.method for request in requests] == ["GET", "PUT", "GET"]
     assert all(
-        urlsplit(request.url).path
-        == "/v3/iot-feature/feature/CAM123/Video/1/SupplementLightMgr/"
+        urlsplit(request.url).path == "/v3/iot-feature/feature/CAM123/Video/1/SupplementLightMgr/"
         "ImageSupplementLightEventIntelligenceModeParams"
         for request in requests
     )

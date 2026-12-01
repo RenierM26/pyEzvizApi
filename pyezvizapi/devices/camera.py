@@ -1106,7 +1106,14 @@ class EzvizCamera:
         ]
         if len(matches) != 1:
             raise PyEzvizError("Missing or ambiguous vehicle lingering rule")
-        return _detection_seconds(matches[0].get("timeThreshold"))
+        rule = matches[0]
+        if "enabled" in rule:
+            if type(rule["enabled"]) is not bool:
+                raise PyEzvizError("Invalid vehicle lingering enabled state")
+            if not rule["enabled"]:
+                # Android stores a five-second placeholder when disabling this rule.
+                return 0
+        return _detection_seconds(rule.get("timeThreshold"))
 
     def get_message_notification_types(self, *, channel: int) -> dict[str, Any]:
         """Read the channel's Message_Notify object, including unedited fields."""

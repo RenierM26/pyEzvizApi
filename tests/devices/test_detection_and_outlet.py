@@ -1,0 +1,102 @@
+"""Offline wire tests for camera detection and smart outlet controls."""
+
+from datetime import datetime
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from pyezvizapi.devices.camera import EzvizCamera
+from pyezvizapi.devices.smart_plug import EzvizSmartPlug
+from pyezvizapi.exceptions import PyEzvizError
+
+_OK = {"meta": {"code": 200}}
+
+
+def test_notification_interval(device_requests, monkeypatch):
+    client, requests, replies = device_requests
+    snapshot = {"deviceInfos": {"deviceSubCategory": "C8PF", "supportExt": {"406": 1}}}
+    monkeypatch.setattr(client, "get_device_infos", lambda _: snapshot)
+    camera = EzvizCamera(client, "CAM123", snapshot)
+    replies.extend([{**_OK, "value": "300"}, _OK])
+    assert camera.get_device_message_interval(channel=0) == 300
+    camera.set_device_message_interval(7, channel=0)
+    for req, method, sync in zip(requests, ("GET", "POST"), ("0", "1"), strict=True):
+        assert req.method == method
+        url = urlsplit(req.url)
+        assert url.path == "/v3/unifiedmsg/alarm-interval"
+        expected = {"deviceSerial": ["CAM123"], "channelNo": ["2"], "deviceSync": [sync]}
+        if method == "POST":
+            expected["interval"] = ["420"]
+        assert parse_qs(url.query) == expected
+        assert not req.body
+
+
+def test_human_detection_uses_reported_variant_and_explicit_channel(device_requests, monkeypatch):
+    client, requests, replies = device_requests
+    snapshot = {"deviceInfos": {"supportExt": {"363": "3"}}}
+    monkeypatch.setattr(client, "get_device_infos", lambda _: snapshot)
+    camera = EzvizCamera(client, "CAM123", snapshot)
+    with pytest.raises(ValueError, match="not supported"):
+        camera.set_human_detection_duration(8, channel=0)
+    assert not requests
+    replies.extend([_OK, {**_OK, "valueInfo": "15"}])
+    camera.set_human_detection_duration(15, channel=0)
+    assert camera.get_human_detection_duration(channel=0) == 15
+    write, read = requests
+    assert write.method == "PUT"
+    assert (
+        urlsplit(write.url).path
+        == urlsplit(read.url).path
+        == ("/v3/devconfig/v1/keyValue/CAM123/0/op")
+    )
+    assert parse_qs(urlsplit(write.url).query) == {
+        "key": ["BodyDetectTimeInterval"],
+        "value": ["15"],
+    }
+
+
+def test_plug_schedule_countdown_and_history_wire(device_requests):
+    client, requests, replies = device_requests
+    plug = EzvizSmartPlug(client, "PLUG", {})
+    schedules = [
+        {
+            "index": 0,
+            "weekDay": "1,2",
+            "openTime": "07:00",
+            "closeTime": "07:30",
+            "enable": 1,
+            "openEnable": 1,
+            "closeEnable": 1,
+        }
+    ]
+    replies.extend(
+        [
+            _OK,
+            {**_OK, "outletSchedules": schedules},
+            _OK,
+            {**_OK, "countDownInfo": {"time": 120000}},
+            {**_OK, "data": []},
+        ]
+    )
+    plug.replace_weekly_schedules(schedules)
+    assert plug.get_weekly_schedules() == tuple(schedules)
+    plug.set_countdown(2, power_on=False)
+    assert plug.get_countdown() == {"time": 120000}
+    assert (
+        plug.get_energy_history("hour", start=datetime(2026, 12, 1), end=datetime(2026, 12, 1, 4))
+        == ()
+    )
+    schedule, _, countdown, _, history = requests
+    assert parse_qs(schedule.body)["deviceSerial"] == ["PLUG"]
+    assert json.loads(parse_qs(schedule.body)["scheduleContentQos"][0]) == schedules
+    assert parse_qs(countdown.body) == {"minutes": ["2"], "enable": ["0"]}
+    assert parse_qs(urlsplit(countdown.url).query) == {"deviceSerial": ["PLUG"]}
+    assert urlsplit(history.url).path.endswith("/hour/from/2026-12-01%2000/to/2026-12-01%2004")
+
+
+def test_missing_outlet_rows_are_not_empty_schedules(device_requests):
+    client, _, replies = device_requests
+    replies.append(_OK)
+    with pytest.raises(PyEzvizError, match="Invalid outlet"):
+        EzvizSmartPlug(client, "PLUG", {}).get_weekly_schedules()

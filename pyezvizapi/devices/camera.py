@@ -14,6 +14,7 @@ from pyezvizapi._shared.utils import (
     string_to_list,
 )
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
+from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
 from pyezvizapi.devices.payload import local_ip_address, reported_alarm_sound_mode, switch_values
@@ -40,6 +41,14 @@ def _reported_local_rtsp_port(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 65535:
         return value
     return None
+
+
+def _detection_seconds(value: object) -> int:
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 10:
+        value = int(value)
+    if type(value) is not int or value < 0:
+        raise PyEzvizError("Invalid detection or notification interval")
+    return value
 
 
 class CameraStatus(TypedDict, total=False):
@@ -757,6 +766,54 @@ class EzvizCamera:
             len(schedule) if isinstance(schedule, str) else None,
         )
         return self._client.api_set_defence_schedule(self._serial, schedule, enable)
+
+    @staticmethod
+    def _validate_detection_channel(channel: int) -> None:
+        if type(channel) is not int or channel < 0:
+            raise ValueError("channel must be a nonnegative integer")
+
+    def _message_interval_channel(self, channel: int) -> int:
+        self._validate_detection_channel(channel)
+        category = self.fetch_key(["deviceInfos", "deviceSubCategory"])
+        return 2 if category == "C8PF" else channel
+
+    def get_device_message_interval(self, *, channel: int) -> int:
+        """Read the notification cooldown in seconds."""
+        payload = self._client.get_alarm_interval(
+            self._serial, self._message_interval_channel(channel)
+        )
+        return _detection_seconds(payload.get("value"))
+
+    def set_device_message_interval(self, minutes: int, *, channel: int) -> None:
+        """Set a cooldown of 1 to 30 whole minutes."""
+        if type(minutes) is not int or not 1 <= minutes <= 30:
+            raise ValueError("minutes must be an integer between 1 and 30")
+        target = self._message_interval_channel(channel)
+        device = self._client.get_device_infos(self._serial)
+        support = SupportExtView.from_camera_data(device)
+        self._client.set_alarm_interval(
+            self._serial, target, 60 * minutes, device_sync=str(support.get("406")) == "1"
+        )
+
+    def get_human_detection_duration(self, *, channel: int) -> int:
+        """Read the minimum human detection duration in seconds."""
+        self._validate_detection_channel(channel)
+        payload = self._client.get_dev_config(self._serial, channel, "BodyDetectTimeInterval")
+        return _detection_seconds(payload.get("valueInfo"))
+
+    def set_human_detection_duration(self, seconds: int, *, channel: int) -> None:
+        """Set a duration advertised by support extension 363."""
+        self._validate_detection_channel(channel)
+        if type(seconds) is not int or not 1 <= seconds <= 15:
+            raise ValueError("seconds must be an integer between 1 and 15")
+        device = self._client.get_device_infos(self._serial)
+        variant = str(SupportExtView.from_camera_data(device).get("363"))
+        options = {"1": range(1, 11), "2": range(1, 16), "3": (5, 10, 15)}
+        if variant not in options:
+            raise PyEzvizError("Human detection duration is not advertised")
+        if seconds not in options[variant]:
+            raise ValueError("Duration is not supported by this camera")
+        self._client.set_body_detect_time_interval(self._serial, channel, seconds)
 
     def set_battery_camera_work_mode(self, work_mode: BatteryCameraWorkMode) -> bool:
         """Change work mode for battery powered camera device.

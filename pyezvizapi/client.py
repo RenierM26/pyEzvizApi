@@ -1062,6 +1062,7 @@ class EzvizClient:
         data: JsonDict | str | None = None,
         json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
+        allow_redirects: bool = True,
         max_retries: int = 0,
     ) -> requests.Response:
         """Perform an HTTP request with optional 401 retry via re-login.
@@ -1090,6 +1091,7 @@ class EzvizClient:
                     data=data,
                     json=json_body,
                     timeout=bounded_request_timeout(self._timeout),
+                    **({} if allow_redirects else {"allow_redirects": False}),
                 )
             req.raise_for_status()
         except requests.HTTPError as err:
@@ -1108,6 +1110,7 @@ class EzvizClient:
                     json_body=json_body,
                     retry_401=retry_401,
                     max_retries=max_retries + 1,
+                    **({} if allow_redirects else {"allow_redirects": False}),
                 )
             raise HTTPError from err
         else:
@@ -1234,6 +1237,7 @@ class EzvizClient:
         data: JsonDict | str | None = None,
         json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
+        allow_redirects: bool = True,
         max_retries: int = 0,
     ) -> JsonDict:
         """Perform request and parse JSON in one step."""
@@ -1246,7 +1250,10 @@ class EzvizClient:
                 json_body=json_body,
                 retry_401=retry_401,
                 max_retries=max_retries,
+                **({} if allow_redirects else {"allow_redirects": False}),
             )
+        if not allow_redirects and 300 <= resp.status_code < 400:
+            raise PyEzvizError("Unexpected redirect from EZVIZ API")
         payload = self._parse_json(resp)
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(
@@ -2512,6 +2519,46 @@ class EzvizClient:
         return _devices.get_accessory(
             self, serial, local_index, max_retries=max_retries, _owner=_sys.modules[__name__]
         )
+
+    def get_alarm_interval(self, serial: str, channel: int) -> JsonDict:
+        """Read the notification cooldown for an explicit channel."""
+        payload = self._request_json(
+            "GET",
+            "/v3/unifiedmsg/alarm-interval",
+            params={"deviceSerial": serial, "channelNo": channel, "deviceSync": 0},
+        )
+        self._ensure_ok(payload, "Could not read notification cooldown")
+        return payload
+
+    def set_alarm_interval(
+        self, serial: str, channel: int, seconds: int, *, device_sync: bool
+    ) -> None:
+        """Set the raw notification cooldown in seconds."""
+        payload = self._request_json(
+            "POST",
+            "/v3/unifiedmsg/alarm-interval",
+            params={
+                "deviceSerial": serial,
+                "channelNo": channel,
+                "deviceSync": int(device_sync),
+                "interval": seconds,
+            },
+            data={},
+            retry_401=False,
+            allow_redirects=False,
+        )
+        self._ensure_ok(payload, "Could not set notification cooldown")
+
+    def set_body_detect_time_interval(self, serial: str, channel: int, seconds: int) -> None:
+        """Write the raw human detection duration."""
+        payload = self._request_json(
+            "PUT",
+            f"{API_ENDPOINT_DEVCONFIG_BY_KEY}{serial}/{channel}/op",
+            params={"key": "BodyDetectTimeInterval", "value": str(seconds)},
+            retry_401=False,
+            allow_redirects=False,
+        )
+        self._ensure_ok(payload, "Could not set human detection duration")
 
     def get_dev_config(
         self, serial: str, channel: int, key: str, *, max_retries: int = 0

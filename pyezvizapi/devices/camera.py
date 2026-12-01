@@ -20,7 +20,6 @@ from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
 from pyezvizapi.devices.payload import local_ip_address, reported_alarm_sound_mode, switch_values
-from pyezvizapi.devices.tracking import set_intelligent_app_config
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.models import EzvizChimeMusic, EzvizDeviceChimeInfo, EzvizDeviceRecord
 
@@ -997,6 +996,9 @@ class EzvizCamera:
             raise ValueError("Expected a boolean linkage state")
         if self.get_event_light_enabled(app_id) == enabled:
             return
+        # Import lazily to avoid the camera/client import cycle.
+        from pyezvizapi.devices.tracking import set_intelligent_app_config  # noqa: PLC0415
+
         set_intelligent_app_config(
             self._client,
             self._serial,

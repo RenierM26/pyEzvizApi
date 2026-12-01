@@ -162,7 +162,8 @@ def test_scheduled_light_toggle_preserves_overnight_window(device_requests, monk
     url = urlsplit(write.url)
     assert url.path == "/v3/devconfig/v3/plan"
     query = parse_qs(url.query)
-    assert json.loads(query.pop("timerDefenceQos")[0]) == [{"week": "1,2", **times}]
+    timer_qos = query.pop("timerDefenceQos")
+    assert json.loads(timer_qos[0]) == [{"week": "1,2", **times}]
     assert query == {
         "deviceSerial": ["CAM123"],
         "channelNo": ["0"],

@@ -20,6 +20,8 @@ def test_notification_interval(device_requests, monkeypatch):
     camera = EzvizCamera(client, "CAM123", snapshot)
     replies.extend([{**_OK, "value": "300"}, _OK])
     assert camera.get_device_message_interval(channel=0) == 300
+    # The write must route using the live record, not the cached category.
+    camera = EzvizCamera(client, "CAM123", {})
     camera.set_device_message_interval(7, channel=0)
     for req, method, sync in zip(requests, ("GET", "POST"), ("0", "1"), strict=True):
         assert req.method == method

@@ -28,7 +28,7 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   location-aware editor. The setter requires capability 384 and refuses
   plans with multiple entries or multiple time windows per row.
 - `get_sound_detection(channel=...)` reads the configured type and stored
-  threshold. `set_sound_detection_type(type, channel=...)` changes the
+  threshold. `set_sound_detection_type(sound_type, channel=...)` changes the
   advertised selection: 0 is loud noise, 1 is baby crying, and 3 is pets.
   `set_loud_noise_sensitivity(level, channel=...)` accepts `"low"`,
   `"medium"`, or `"high"` once loud-noise detection is selected. The SDK

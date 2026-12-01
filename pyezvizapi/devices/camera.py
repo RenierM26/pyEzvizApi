@@ -790,15 +790,16 @@ class EzvizCamera:
         if type(channel) is not int or channel < 0:
             raise ValueError("channel must be a nonnegative integer")
 
-    def _message_interval_channel(self, channel: int) -> int:
+    def _message_interval_channel(self, channel: int, device: Mapping[str, Any]) -> int:
         self._validate_detection_channel(channel)
-        category = self.fetch_key(["deviceInfos", "deviceSubCategory"])
+        info = device.get("deviceInfos")
+        category = info.get("deviceSubCategory") if isinstance(info, Mapping) else None
         return 2 if category == "C8PF" else channel
 
     def get_device_message_interval(self, *, channel: int) -> int:
         """Read the notification cooldown in seconds."""
         payload = self._client.get_alarm_interval(
-            self._serial, self._message_interval_channel(channel)
+            self._serial, self._message_interval_channel(channel, self._device)
         )
         return _detection_seconds(payload.get("value"))
 
@@ -806,8 +807,9 @@ class EzvizCamera:
         """Set a cooldown of 1 to 30 whole minutes."""
         if type(minutes) is not int or not 1 <= minutes <= 30:
             raise ValueError("minutes must be an integer between 1 and 30")
-        target = self._message_interval_channel(channel)
+        self._validate_detection_channel(channel)
         device = self._client.get_device_infos(self._serial)
+        target = self._message_interval_channel(channel, device)
         support = SupportExtView.from_camera_data(device)
         self._client.set_alarm_interval(
             self._serial, target, 60 * minutes, device_sync=str(support.get("406")) == "1"
@@ -919,6 +921,8 @@ class EzvizCamera:
             "PUT",
             f"/v3/devconfig/v1/sensitivity/{self._serial}/{channel}/7/{sensitivity}",
             data={"deviceSerial": self._serial, "channelNo": channel},
+            retry_401=False,
+            allow_redirects=False,
         )
         self._client._ensure_ok(result, "Could not set loud-noise sensitivity")  # noqa: SLF001
 
@@ -988,7 +992,7 @@ class EzvizCamera:
         return payload == "true"
 
     def set_event_light_enabled(self, app_id: str, enabled: bool) -> None:
-        """Edit one advertised linkage after verifying that the app is active."""
+        """Edit a readable linkage. The caller must verify the app is active."""
         if type(enabled) is not bool:
             raise ValueError("Expected a boolean linkage state")
         if self.get_event_light_enabled(app_id) == enabled:
@@ -1062,6 +1066,8 @@ class EzvizCamera:
                 "enable": int(enabled),
                 "timerDefenceQos": json.dumps(plan["windows"]),
             },
+            retry_401=False,
+            allow_redirects=False,
         )
         self._client._ensure_ok(result, "Could not set scheduled light state")  # noqa: SLF001
 

@@ -1,11 +1,13 @@
 """Shared transport for writing intelligent-app properties."""
 
+from abc import abstractmethod
 from typing import Any, Protocol
 
 from pyezvizapi.exceptions import PyEzvizError
 
 
 class _AppActionClient(Protocol):
+    @abstractmethod
     def set_iot_action(
         self,
         serial: str,
@@ -15,7 +17,8 @@ class _AppActionClient(Protocol):
         action_id: str,
         value: Any,
         /,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Send a single IoT action and return its response."""
 
 
 def set_intelligent_app_config(

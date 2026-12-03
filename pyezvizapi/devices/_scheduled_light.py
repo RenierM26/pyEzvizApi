@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pyezvizapi._shared.coercion import decode_json
 from pyezvizapi.cloud.endpoints import API_ENDPOINT_IOT_FEATURE
 from pyezvizapi.exceptions import PyEzvizError
-
-if TYPE_CHECKING:
-    from pyezvizapi.client import EzvizClient
 
 _PROPERTY = "DeviceLongitudeLatitude"
 
@@ -27,9 +24,8 @@ def _one(rows: list[Mapping[str, Any]], label: str) -> Mapping[str, Any]:
     return rows[0]
 
 
-def _location_path(client: EzvizClient, serial: str, *, write: bool) -> str:
-    # FEATURE_INFO can report a GPS-shaped value even on legacy-only cameras.
-    page = client.get_page_list()
+def location_path(page: object, serial: str, *, write: bool) -> str:
+    """Resolve the map property from the exact firmware, never from cached GPS state."""
     if not isinstance(page, Mapping):
         raise PyEzvizError("Missing scheduled-light inventory")
     device = _one(
@@ -90,7 +86,8 @@ def _axis_magnitude(parts: object, limit: int) -> float:
     return magnitude
 
 
-def _coordinates(data: object) -> tuple[float, float] | None:
+def coordinates(data: object) -> tuple[float, float] | None:
+    """Decode the map value, distinguishing an explicit off state from missing fields."""
     if not isinstance(data, Mapping) or data.keys() != {
         "Latitude",
         "Longitude",
@@ -122,35 +119,15 @@ def _dms(value: float, limit: int) -> dict[str, float]:
     return {"degree": degree, "minute": minute, "sec": (minutes - minute) * 60}
 
 
-def _read(client: EzvizClient, path: str) -> tuple[float, float] | None:
-    response = client._request_json("GET", path, retry_401=False, allow_redirects=False)  # noqa: SLF001
-    if not client._meta_ok(response):  # noqa: SLF001
-        raise PyEzvizError("Could not read scheduled-light location")
-    return _coordinates(response.get("data"))
-
-
-def get_location(client: EzvizClient, serial: str) -> tuple[float, float] | None:
-    """Read the map property on the device's currently advertised firmware."""
-    return _read(client, _location_path(client, serial, write=False))
-
-
-def set_location(client: EzvizClient, serial: str, location: tuple[float, float] | None) -> None:
-    """Update only the map property. None is the explicit clear operation."""
+def map_value(location: tuple[float, float] | None) -> dict[str, Any]:
+    """Encode a selected location, or Android's explicit clear sentinel for None."""
     lat, lon = (0, 0) if location is None else location
     latitude, longitude = _dms(lat, 90), _dms(lon, 180)
     if location is not None and lat == lon == 0:
         raise ValueError("(0, 0) means off; use clear_scheduled_light_location()")
-    value = {
+    return {
         "Latitude": latitude,
         "Longitude": longitude,
         "latitudeType": "N" if lat > 0 else "S",
         "longitudeType": "W" if lon < 0 else "E",
     }
-    path = _location_path(client, serial, write=True)
-    if _read(client, path) == _coordinates(value):
-        return
-    response = client._request_json(  # noqa: SLF001 - never redirect or replay a location write
-        "PUT", path, json_body={"value": value}, retry_401=False, allow_redirects=False
-    )
-    if not client._meta_ok(response):  # noqa: SLF001
-        raise PyEzvizError("Could not set scheduled-light location")

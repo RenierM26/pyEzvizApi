@@ -1045,17 +1045,41 @@ class EzvizCamera:
             payload=json.dumps({"enabled": enabled}, separators=(",", ":")),
         )
 
+    def _scheduled_light_location_path(self, *, write: bool) -> str:
+        return _scheduled_light.location_path(
+            self._client.get_page_list(), self._serial, write=write
+        )
+
+    def _read_scheduled_light_location(self, path: str) -> tuple[float, float] | None:
+        response = self._client._request_json(  # noqa: SLF001 - keep the map request on its origin
+            "GET", path, retry_401=False, allow_redirects=False
+        )
+        if not self._client._meta_ok(response):  # noqa: SLF001
+            raise PyEzvizError("Could not read scheduled-light location")
+        return _scheduled_light.coordinates(response.get("data"))
+
+    def _write_scheduled_light_location(self, location: tuple[float, float] | None) -> None:
+        value = _scheduled_light.map_value(location)
+        path = self._scheduled_light_location_path(write=True)
+        if self._read_scheduled_light_location(path) == _scheduled_light.coordinates(value):
+            return
+        response = self._client._request_json(  # noqa: SLF001 - do not redirect or replay coordinates
+            "PUT", path, json_body={"value": value}, retry_401=False, allow_redirects=False
+        )
+        if not self._client._meta_ok(response):  # noqa: SLF001
+            raise PyEzvizError("Could not set scheduled-light location")
+
     def get_scheduled_light_location(self) -> tuple[float, float] | None:
         """Return (latitude, longitude) in signed degrees, or None when sunrise/sunset is off."""
-        return _scheduled_light.get_location(self._client, self._serial)
+        return self._read_scheduled_light_location(self._scheduled_light_location_path(write=False))
 
     def set_scheduled_light_location(self, *, latitude: float, longitude: float) -> None:
         """Use these explicit coordinates for sunrise/sunset lighting without editing timers."""
-        _scheduled_light.set_location(self._client, self._serial, (latitude, longitude))
+        self._write_scheduled_light_location((latitude, longitude))
 
     def clear_scheduled_light_location(self) -> None:
         """Turn off sunrise/sunset lighting without changing brightness or weekly windows."""
-        _scheduled_light.set_location(self._client, self._serial, None)
+        self._write_scheduled_light_location(None)
 
     def get_scheduled_light_plan(self) -> ScheduledLightPlan:
         """Read the legacy Android scheduled light plan on channel zero."""

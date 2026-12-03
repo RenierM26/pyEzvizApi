@@ -577,6 +577,47 @@ def test_recording_reads_use_distinct_scoped_properties(
         reader(client, "TEST", channel=channel)
 
 
+def test_weekly_recording_schedule_read_preserves_track_and_blocks(device_requests) -> None:
+    client, sent, replies = device_requests
+    # This is a synthetic track property, not the channel-0 TIME_PLAN representation.
+    blocks = [
+        {
+            "scheduleBlock": {
+                "scheduleBlockGUID": guid,
+                "scheduleActionList": [
+                    {
+                        "scheduleAction": {
+                            "scheduleActionStartTime": {"dayOfWeek": day, "timeOfDay": "08:00:00"},
+                            "scheduleActionEndTime": {"dayOfWeek": day, "timeOfDay": "09:00:00"},
+                        },
+                        "actions": {"record": True, "actionRecordingMode": mode},
+                    }
+                ],
+            }
+        }
+        for guid, day, mode in (("block-a", "Monday", "CMR"), ("block-b", "Friday", "MOTION"))
+    ]
+    schedule = {
+        "trackGUID": "track-a",
+        "enable": True,
+        "customExtensionList": [{"customExtension": {"saveAudio": False}}],
+        "trackSchedule": {"scheduleBlockList": blocks},
+    }
+    replies.append({"meta": {"code": 200}, "data": schedule})
+
+    result = settings.get_recording_schedule(
+        client, "cam001", channel=CameraChannel("Video_1", "2")
+    )
+
+    assert result == schedule
+    (request,) = sent
+    assert (request.method, request.url, request.body) == (
+        "GET",
+        "https://api.example.invalid/v3/iot-feature/feature/CAM001/Video_1/2/TimingRecord/RecordSchedule",
+        None,
+    )
+
+
 def test_resource_app_discovery_preserves_identity_and_state():
     data = {
         "FEATURE_INFO": {

@@ -54,6 +54,12 @@ part of a routine validation run.
 
 ## Recording and maintenance
 
+- **Weekly SD recording schedule (read only):** If the selected video resource
+  advertises `TimingRecord.RecordSchedule`, use
+  `devices.settings.get_recording_schedule(client, serial, channel=channel)`
+  to read its full track and schedule blocks. Setting an all-day recording
+  mode is not a weekday edit. No camera save request has been verified; see
+  the [Android trace](pagelist-state.md#recording-writes-and-custom-ringtone-discovery).
 - **Smart Compression:** `get_smart_recording_compression` reads
   `Video/1/RecordStorage/RecordCompressionParams`; the setter writes
   `{"value":{"enabled":true}}` (or false). A missing or non-boolean flag is

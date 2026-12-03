@@ -51,7 +51,7 @@ does not authorize a generic key/value write.
 | `STATUS.alarmSoundMode` | `set_alarm_sound_mode` for advertised basic tones; `alarm_sound` is the legacy setter | This is a reported mode, not a switch or a list of choices. Use `alarm_sound_options` for supported basic tones. Raw `5` remains `UNKNOWN`; Android's fallback label does not make it writable. See [reported alarm sound modes](audio-controls.md#reported-alarm-sound-modes). |
 | `deviceInfos.offlineNotify` | `set_offline_notification` | Device notification setting; distinct from channel switch 26. No universal numeric gate verified. |
 | `NODISTURB.alarmEnable`, `callingEnable` | `do_not_disturb` / `set_answer_call` only where their notification contract matches | These raw fields describe suppression; the camera projection inverts them for push notifications. Verify the matching control, not the raw boolean alone. |
-| `TIME_PLAN` | `set_time_plan_infos` | Match the plan type and resource; a returned plan is not a general scheduling capability. |
+| `TIME_PLAN` | `set_time_plan_infos` for traced timer types | A returned plan is not proof it can be edited. In particular, type 1 is not a verified weekly SD recording writer. |
 | `STATUS.optionals.AlgorithmInfo` | `set_algorithm_param`, or `set_detection_sensitivity` for its separate sensitivity contract | HA: `504` plus matching subtype/channel for PIR/human algorithm settings; `61` and matching subtype or model-specific condition for sensitivity. |
 | `STATUS.optionals.Alarm_DetectHumanCar` | `set_alarm_detect_human_car`; deprecated `set_detection_mode` is an alias for this legacy writer only | HA uses capability `224`. The alias does not select the advanced route. |
 | `STATUS.optionals.Alarm_AdvancedDetect` | `set_alarm_advanced_detect` (call explicitly for the advanced variant) | HA uses capability `534` with work-mode context. Do not assume the legacy and advanced mode values are interchangeable. |
@@ -399,6 +399,16 @@ and the [pagelist fixture](../tests/fixtures/page_list_response.json).
   app call or validate a LAN setter. None of these establishes how to
   edit the on-device weekly schedule or change storage allocation through
   the camera cloud API.
+- In Android 7.6.9.1104, the SD-card detail page's **recording time** is
+  `firstRecordTime`, a display-only timestamp. Replaying the SD mode picker
+  offline produced only `Record_Mode` or switch 29 writes; its work-mode link
+  opens battery settings. The native `TimePlanType` enum names type 1
+  `DEVICE_RECORD_PLAN`, and the pagelist fixture contains channel-0 type-1
+  entries with seven `weekPlans`. Neither establishes that saving a type-1
+  timer edits `Video/.../TimingRecord/RecordSchedule`. No matching save
+  action was found in the packaged app. Before adding a writer, obtain a
+  save request and readback from a camera with the weekly SD editor; check
+  that changing one weekday preserves other blocks and track settings.
 - Both `soundSelect.js` and `sd7SoundSelect.js` pass the serial, current
   custom index and optional serialized voice list to
   `EzvizRNBridge.pushCustomSoundBellSetting`. They consume

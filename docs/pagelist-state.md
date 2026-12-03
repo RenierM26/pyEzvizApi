@@ -344,8 +344,8 @@ and the [pagelist fixture](../tests/fixtures/page_list_response.json).
 ### Fixture coverage: status optionals
 
 - **Mapped above:** `Alarm_AdvancedDetect`, `Alarm_DetectHumanCar`, `Alarm_Light`, `AlgorithmInfo`, `ChimeMusic`, `CustomVoice_Volume`, `NightVision_Model`, `OSD`, `Record_Mode`, `batteryCameraWorkMode`, `device_ICR_DSS`, `device_bell`, `display_mode`, `inverse_mode`, `IndicatorLight`.
-- **Reported telemetry or metadata; no setter inferred:** `4G_Info`, `Battery_WorkStatus`, `DB_Chime_ConnInfo`, `OnlineStatus`, `Route_LinkageStatus`, `StorageFirstRecordTime`, `cloudChannelList`, `diskCapacity`, `diskCid`, `diskHealth`, `hfullViewURL`, `kms_version`, `lastUpgradeTime`, `latestUnbandTime`, `latestUnbindTime`, `networkingMode`, `powerRemaining`, `powerStatus`, `powerType`, `superState`, `updateCode`, `updateProcessExtend`, `wanIp`.
-- **Unmapped setting or ambiguous field:** `Alarm_Interval`, `Auto_night_vision`, `BodyDetectTimeInterval`, `CustomVoice`, `ICR`, `OneClickMute`, `PresetEffect`, `ROI`, `RecordCoverStorage`, `Remind_Way`, `SpeakerConfig`, `Temperature_Threshold`, `daylightSavingTime`, `device_auto_rouse`, `device_screen_lightness`, `device_screen_overtime`, `device_static_DNS`, `device_video_time`, `device_wifi_mode`, `gesture_remind_type`, `image_para`, `language`, `lightcamera_delay_off`, `preset`, `pri_cover_area`, `returnToPoint`, `sound_detect_type`, `talkMode`, `talk_speaker_volume`, `timeFormat`, `timeZone`, `tzCode`, `video_para`, `voiceIndex`.
+- **Reported telemetry or metadata; no setter inferred:** `4G_Info`, `Battery_WorkStatus`, `DB_Chime_ConnInfo`, `OnlineStatus`, `RecordCoverStorage`, `Route_LinkageStatus`, `StorageFirstRecordTime`, `cloudChannelList`, `diskCapacity`, `diskCid`, `diskHealth`, `hfullViewURL`, `kms_version`, `lastUpgradeTime`, `latestUnbandTime`, `latestUnbindTime`, `networkingMode`, `powerRemaining`, `powerStatus`, `powerType`, `superState`, `updateCode`, `updateProcessExtend`, `wanIp`.
+- **Unmapped setting or ambiguous field:** `Alarm_Interval`, `Auto_night_vision`, `BodyDetectTimeInterval`, `CustomVoice`, `ICR`, `OneClickMute`, `PresetEffect`, `ROI`, `Remind_Way`, `SpeakerConfig`, `Temperature_Threshold`, `daylightSavingTime`, `device_auto_rouse`, `device_screen_lightness`, `device_screen_overtime`, `device_static_DNS`, `device_video_time`, `device_wifi_mode`, `gesture_remind_type`, `image_para`, `language`, `lightcamera_delay_off`, `preset`, `pri_cover_area`, `returnToPoint`, `sound_detect_type`, `talkMode`, `talk_speaker_volume`, `timeFormat`, `timeZone`, `tzCode`, `video_para`, `voiceIndex`.
 
 ### Mute schedules and app tracking
 
@@ -409,6 +409,18 @@ and the [pagelist fixture](../tests/fixtures/page_list_response.json).
   action was found in the packaged app. Before adding a writer, obtain a
   save request and readback from a camera with the weekly SD editor; check
   that changing one weekday preserves other blocks and track settings.
+- **SD allocation:** The EB3-R200 profile (V5.4.0 build 250522) describes
+  `recordRatio` and the read-only `effctiveratio` as percentages from 0 to
+  30, and `overribeEnabled` as a boolean. The fixture reports `0`, `0` and
+  `false` respectively, not the profile's default percentages of 20.
+  In Android 7.6.9.1104, replaying the three packaged NAS allocation
+  callbacks produced `HDD.SetHDDQuota` with `channel: 1` and an **absolute**
+  `videoQuota`, not an SD percentage. The native player's similarly named
+  `updateRecordCoverStorage` updates a status object used by the playback
+  format prompt; it does not send an allocation request. Neither path
+  establishes how to write `TimingRecord.ScheduleRecordParams`. A writer
+  needs a save request from a camera SD allocation editor and readback
+  showing what happens to both the share and the overwrite setting.
 - Both `soundSelect.js` and `sd7SoundSelect.js` pass the serial, current
   custom index and optional serialized voice list to
   `EzvizRNBridge.pushCustomSoundBellSetting`. They consume

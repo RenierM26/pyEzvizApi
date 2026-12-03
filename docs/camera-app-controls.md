@@ -60,6 +60,14 @@ part of a routine validation run.
   to read its full track and schedule blocks. Setting an all-day recording
   mode is not a weekday edit. No camera save request has been verified; see
   the [Android trace](pagelist-state.md#recording-writes-and-custom-ringtone-discovery).
+- **SD storage allocation (read only):** If the selected video resource advertises
+  `TimingRecord.ScheduleRecordParams`, use
+  `devices.settings.get_recording_storage_params(client, serial, channel=channel)`.
+  The EB3-R200 reports the configured recording share (`recordRatio`), the
+  effective share (`effctiveratio`), and whether data may be overwritten
+  (`overribeEnabled`). These are the device's spellings. A reported zero or
+  `false` is a value; a missing field is unknown. The app's NAS quota slider
+  is not an SD control.
 - **Smart Compression:** `get_smart_recording_compression` reads
   `Video/1/RecordStorage/RecordCompressionParams`; the setter writes
   `{"value":{"enabled":true}}` (or false). A missing or non-boolean flag is

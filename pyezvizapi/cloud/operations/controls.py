@@ -601,8 +601,13 @@ def _iot_request(  # noqa: PLR0913 -- explicit runtime context plus retained sig
         endpoint == _owner.API_ENDPOINT_IOT_ACTION
         and domain_id == "IntelligentAPP"
         and action_id in ("QueryAppFunctionCfgs", "ModifyAppFunctionCfgs")
+    ) or (
+        endpoint == _owner.API_ENDPOINT_IOT_FEATURE
+        and (resource_identifier, local_index) == ("Video", "1")
+        and domain_id == "Parking"
+        and action_id == "ParkingRuleParams"
     ):
-        # Do not repeat an app action or carry session headers to a redirect target.
+        # Do not replay a guarded edit after its preflight or send session headers to a redirect.
         resp = self._send_prepared(req, retry_401=False, allow_redirects=False)
         if 300 <= resp.status_code < 400:
             raise _owner.PyEzvizError("Unexpected redirect from EZVIZ API")

@@ -16,7 +16,7 @@ from pyezvizapi._shared.utils import (
     string_to_list,
 )
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
-from pyezvizapi.devices import _scheduled_light
+from pyezvizapi.devices import _parking, _scheduled_light
 from pyezvizapi.devices._app_config import set_intelligent_app_config
 from pyezvizapi.devices._event_recording import (
     RECORDING_PATH,
@@ -1157,11 +1157,14 @@ class EzvizCamera:
             {"value": {"staytime": seconds}},
         )
 
+    def _read_parking_rules(self) -> object:
+        return self._client.get_device_feature_value(
+            self._serial, "Video", "Parking", _parking.PROPERTY, local_index="1"
+        ).get("data")
+
     def get_vehicle_lingering_duration(self) -> int:
         """Read parking rule 10 in seconds, without relying on rule order."""
-        data = self._client.get_device_feature_value(
-            self._serial, "Video", "Parking", "ParkingRuleParams", local_index="1"
-        ).get("data")
+        data = self._read_parking_rules()
         rows = data.get("ruleInfo") if isinstance(data, Mapping) else None
         if not isinstance(rows, list):
             raise PyEzvizError("Missing parking rules")
@@ -1178,6 +1181,24 @@ class EzvizCamera:
                 # Android stores a five-second placeholder when disabling this rule.
                 return 0
         return _detection_seconds(rule.get("timeThreshold"))
+
+    def set_vehicle_lingering_duration(self, seconds: int, *, app_id: str) -> None:
+        """Set a lone standard parking rule to 0 (off) or 1-15 whole minutes in seconds.
+
+        Pass the active algorithm's full ID to verify editor availability. The
+        setting itself belongs to Video/1, not to an individual algorithm.
+        """
+        _parking.validate_selection(seconds, app_id)
+        resource_id, decoupled = _parking.editor_resource(
+            self._client.get_page_list(), self._serial, app_id
+        )
+        detail = self._client.get_intelligent_app_detail(self._serial, resource_id)
+        _parking.require_editor_app(detail, app_id, decoupled=decoupled)
+        value = _parking.updated_rules(self._read_parking_rules(), seconds)
+        if value is not None:
+            self._client.set_iot_feature(
+                self._serial, "Video", "1", "Parking", _parking.PROPERTY, {"value": value}
+            )
 
     def get_message_notification_types(self, *, channel: int) -> dict[str, Any]:
         """Read the channel's Message_Notify object, including unedited fields."""

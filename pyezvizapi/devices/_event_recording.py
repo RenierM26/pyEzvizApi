@@ -4,6 +4,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from pyezvizapi._shared.coercion import decode_json
+from pyezvizapi.devices._app_config import (
+    advertises_ability,
+    native_load_status,
+    require_app_ability,
+    video_one_app_resource_id,
+)
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.exceptions import PyEzvizError
 
@@ -62,55 +68,18 @@ def recording_resource(device: Mapping[str, Any]) -> str:
         raise PyEzvizError("Per-event recording requires a working disk")
     _mode_gate(support, status, device.get("SWITCH"))
 
-    # Discovery takes an opaque resourceId, not the "1" in the fixed IoT action route.
-    rows = device.get("resourceInfos")
-    rows = rows if isinstance(rows, list) else []
-    matches = [
-        row for row in rows if isinstance(row, Mapping) and str(row.get("localIndex")) == "1"
-    ]
-    if (
-        len(matches) != 1
-        or matches[0].get("resourceIdentifier") != "Video"
-        or str(matches[0].get("resourceType", 50)) != "50"
-    ):
-        raise PyEzvizError("Missing or ambiguous Video/1 recording resource")
-    resource_id = matches[0].get("resourceId")
-    if (
-        not isinstance(resource_id, str)
-        or not resource_id.strip()
-        or resource_id != resource_id.strip()
-        or resource_id in (".", "..")
-        or sum(isinstance(row, Mapping) and row.get("resourceId") == resource_id for row in rows)
-        != 1
-    ):
-        raise PyEzvizError("Missing or ambiguous recording resource ID")
-    return resource_id
-
-
-def _advertises_recording(row: Any) -> bool:
-    abilities = row.get("abilityList") if isinstance(row, Mapping) else None
-    return isinstance(abilities, list) and any(
-        isinstance(item, Mapping) and item.get("abilityKey") == RECORDING_PATH for item in abilities
-    )
+    return video_one_app_resource_id(device.get("resourceInfos"))
 
 
 def require_recording_app(data: Mapping[str, Any], app_id: str) -> None:
     """Require both the visible recording section and the exact, active algorithm."""
     configs = data.get("abilityConfigs")
-    if not isinstance(configs, list) or not configs or not _advertises_recording(configs[0]):
+    if (
+        not isinstance(configs, list)
+        or not configs
+        or not advertises_ability(configs[0], RECORDING_PATH)
+    ):
         raise PyEzvizError("The recording section is not advertised")
-    matches = [row for row in configs if isinstance(row, Mapping) and row.get("appId") == app_id]
-    if len(matches) != 1 or not _advertises_recording(matches[0]):
-        raise PyEzvizError("The requested app does not uniquely advertise event recording")
-    native = data.get("nativeList")
-    statuses = (
-        [
-            row.get("loadStatus")
-            for row in native
-            if isinstance(row, Mapping) and row.get("id") == app_id
-        ]
-        if isinstance(native, list)
-        else []
-    )
-    if len(statuses) != 1 or not _positive_code(statuses[0]):
-        raise PyEzvizError("The requested recording app is not active or is ambiguous")
+    require_app_ability(data, app_id, RECORDING_PATH)
+    if not _positive_code(native_load_status(data, app_id)):
+        raise PyEzvizError("The requested recording app is not active")

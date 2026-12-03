@@ -7,6 +7,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add a guarded vehicle-lingering duration setter for cameras reporting a
+  single standard parking rule 10. Multi-rule configurations remain read-only.
 - Add camera helpers to read, set, or clear the sunrise/sunset lighting
   location without changing scheduled brightness or weekly timer windows.
 - Add guarded per-event recording control for active Video/1 detection algorithms

@@ -14,8 +14,10 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   use the app's Video/1 property, not the human detection duration setting.
   Writes accept 0–120 whole seconds and require a successful read first.
 - `get_vehicle_lingering_duration()` returns parking rule 10's threshold in
-  seconds (zero means disabled). There is no setter: it is not yet known
-  whether the cloud would preserve the other parking rules.
+  seconds (zero means disabled). `set_vehicle_lingering_duration(seconds,
+  app_id=...)` accepts **0** (off) or **60–900 seconds in whole minutes**.
+  Pass the active algorithm's full ID. The setter only edits a single
+  standard rule; other parking configurations remain read-only.
 - `get_message_notification_types(channel=...)` returns the channel's raw
   notification object. `set_message_notification_type(kind, enabled, channel=...)`
   accepts `"pir"` or `"humanoid"` and a boolean. It checks the advertised
@@ -77,6 +79,34 @@ getter when subsequent behavior depends on the applied setting.
 
 ## Android parity limits
 
+### Vehicle lingering: when a write is safe to attempt
+
+For a two-minute threshold, call
+`camera.set_vehicle_lingering_duration(120, app_id=full_app_id)`. The ID
+checks that the selected Android editor is available; the setting itself
+is per **Video/1**, not per app. The SDK requires the matching firmware's
+read/write `Parking.ParkingRuleParams` property and a unique native app
+with `loadStatus == 1` on that resource. With capability 682, that exact
+app must advertise `support_car_long_stay_time`. The supported legacy
+case is the EL3's `app_car_detect` editor.
+
+Before writing, the SDK gets the **whole property** from the feature
+endpoint, not the pagelist summary. It must contain only `ruleInfo`,
+with exactly one identified rule (numeric ID 10), sensitivity 1,
+and the Android slider's boolean/threshold pair. The SDK will not
+reset another sensitivity, discard unknown fields, guess a missing
+rule ID, or create a rule. An unchanged duration sends no PUT.
+Off is `enabled: false, timeThreshold: 5` on the wire and **0** to the caller.
+
+All 16 slider positions were replayed offline in Android 7.6.9.1104's
+`RevisionSetting` and `LockRevisionSetting` editors. Even after a GET
+returned two rules, the save action sent only rule 10. This does **not**
+prove firmware merges by ID or accepts a full-list replacement. The SDK
+therefore refuses multi-rule writes. GET and PUT are separate requests
+without a verified conditional update; avoid editing the rules from
+another client at the same time. No camera settings were changed to
+validate this contract.
+
 ### Per-event recording prerequisites
 
 The Android 7.6.9.1104 SD-card editor (`sdCardList.js` →
@@ -129,7 +159,6 @@ uses `LightControl/Lightness`. Neither is part of the location request.
 ### Still unverified
 
 The legacy scheduled-light setter toggles an existing schedule; it does
-not edit its windows. The vehicle lingering writer remains unverified for
-multi-rule parking configurations.
+not edit its windows. Multi-rule parking configurations remain read-only.
 No matching writer has been established for SD schedules or storage
 allocation.

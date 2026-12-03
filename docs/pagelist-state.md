@@ -477,7 +477,7 @@ IoT methods alone do not qualify a property.
 | `Video.PTZMasterSlaveTrace` | `LinkedTrackingAdvancedCfg` |
 | `Video.PTZPreset` | `AutoCruisingParams` |
 | `Video.PTZTrace` | `AutoTraceParams`: `devices.settings.set_tracking_zoom_enabled` writes only `trackZoomEnabled` on Video/1. The app requires the matching product-profile property and active tracking; this does not enable tracking. |
-| `Video.Parking` | `ParkingRuleParams` |
+| `Video.Parking` | `ParkingRuleParams`; do not infer a writable rule ID from a summary. See [vehicle lingering](detection-and-outlet-controls.md#vehicle-lingering-when-a-write-is-safe-to-attempt). |
 | `Video.PetInteraction` | `LaserFunnyPetMode`, `PetVoiceBroadcastCfg` |
 | `Video.PowerMgr` | `BatteryDetails` |
 | `Video.RGBLightCtrl` | `RGBLightEnable` |

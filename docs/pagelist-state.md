@@ -460,7 +460,7 @@ IoT methods alone do not qualify a property.
 | `Video.ImageBacklight` | [`WDR`](#wdr-iot-level-cloud-switch-and-lan-byte) |
 | `Video.ImageEnhance` | `LowLightImageEnhanceCfg` |
 | `Video.ImageExposure` | `AntiBandingParams` |
-| `Video.InfoMgr` | `DeviceLongitudeLatitude` |
+| `Video.InfoMgr` | [`DeviceLongitudeLatitude` for sunrise/sunset lighting](detection-and-outlet-controls.md#sunrisesunset-lighting); a reported value alone is not evidence of editor support. |
 | `Video.IntelligentAPP` | `DownloadedAPP`, `DynamicReservedResource` |
 | `Video.KeypadMgr` | `KeypadLinkageParam` |
 | `Video.LaserMgr` | `LaserLinkSwitch`, `LaserSwitch` |

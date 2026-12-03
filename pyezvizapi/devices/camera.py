@@ -16,6 +16,7 @@ from pyezvizapi._shared.utils import (
     string_to_list,
 )
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
+from pyezvizapi.devices import _scheduled_light
 from pyezvizapi.devices._app_config import set_intelligent_app_config
 from pyezvizapi.devices._event_recording import (
     RECORDING_PATH,
@@ -1043,6 +1044,18 @@ class EzvizCamera:
             path=RECORDING_PATH,
             payload=json.dumps({"enabled": enabled}, separators=(",", ":")),
         )
+
+    def get_scheduled_light_location(self) -> tuple[float, float] | None:
+        """Return (latitude, longitude) in signed degrees, or None when sunrise/sunset is off."""
+        return _scheduled_light.get_location(self._client, self._serial)
+
+    def set_scheduled_light_location(self, *, latitude: float, longitude: float) -> None:
+        """Use these explicit coordinates for sunrise/sunset lighting without editing timers."""
+        _scheduled_light.set_location(self._client, self._serial, (latitude, longitude))
+
+    def clear_scheduled_light_location(self) -> None:
+        """Turn off sunrise/sunset lighting without changing brightness or weekly windows."""
+        _scheduled_light.set_location(self._client, self._serial, None)
 
     def get_scheduled_light_plan(self) -> ScheduledLightPlan:
         """Read the legacy Android scheduled light plan on channel zero."""

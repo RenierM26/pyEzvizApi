@@ -7,6 +7,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add camera helpers to read, set, or clear the sunrise/sunset lighting
+  location without changing scheduled brightness or weekly timer windows.
 - Add guarded per-event recording control for active Video/1 detection algorithms
   on cameras with working storage and an eligible recording mode.
 - Add Android-backed battery telemetry and health, capability-aware work modes

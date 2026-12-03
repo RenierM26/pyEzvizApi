@@ -24,9 +24,15 @@ offline HTTP coverage; live firmware acceptance has not been verified.
 - `get_scheduled_light_plan()` reads the legacy channel-0 type-11 plan.
   `set_scheduled_light_enabled(enabled)` toggles it with the Android v3
   writer while preserving its schedule windows, including overnight times.
-  Use these only on cameras known to use the legacy editor, not the
-  location-aware editor. The setter requires capability 384 and refuses
-  plans with multiple entries or multiple time windows per row.
+  These methods act on the clock plan only, not the sunrise/sunset switch.
+  The setter requires capability 384 and refuses plans with multiple entries
+  or multiple time windows per row.
+- `get_scheduled_light_location()` returns `(latitude, longitude)` in signed
+  decimal degrees, or `None` when sunrise/sunset is off.
+  `set_scheduled_light_location(latitude=..., longitude=...)` sends the
+  coordinates you supply to EZVIZ for that camera. Use
+  `clear_scheduled_light_location()` to turn sunrise/sunset off. Neither
+  operation changes the weekly clock plan or the brightness slider.
 - `get_sound_detection(channel=...)` reads the configured type and stored
   threshold. `set_sound_detection_type(sound_type, channel=...)` changes the
   advertised selection: 0 is loud noise, 1 is baby crying, and 3 is pets.
@@ -95,10 +101,35 @@ rejects ambiguous matches and will not replace unrecognized recording
 fields. Both directions were replayed against the shipped Android
 callback offline, not tested on live firmware.
 
+### Sunrise/sunset lighting
+
+In Android 7.6.9.1104, Scheduled Light (capability 384) opens the map
+editor when the app has the brightness-map bridge and the firmware profile
+advertises `Video/1/InfoMgr/DeviceLongitudeLatitude`. The SDK checks the
+current camera's model and firmware profile, not the handset bridge or a
+cached GPS value. It requires a unique readable property, and for a write
+it requires read/write access and a successful read of the current value.
+
+The map picker stores unsigned degrees, minutes and fractional seconds,
+plus the two hemisphere labels. The SDK takes the sign from each original
+coordinate: for example, `latitude=12.5, longitude=34.75` stays **N/E**
+even though both seconds are zero. A single zero axis is valid. Both
+axes zero is the app's off state, so the setter refuses `(0, 0)`; clear
+sends all-zero components with **S/E**. Missing or malformed data is not
+treated as off. Unrecognized fields are not overwritten. When reading
+an existing location, the SDK uses its stored hemisphere labels; it cannot
+infer what a user originally picked on the map.
+
+The map and clear callbacks in `RevisionPropertySetting` (7.0.0.22652781)
+were replayed offline. They use the same Video/1 feature URL (GET reads
+`data`; PUT wraps the coordinates in `value`). The weekly row still opens
+the channel-0 type-11 timer, and the adjacent scheduled-brightness slider
+uses `LightControl/Lightness`. Neither is part of the location request.
+
 ### Still unverified
 
 The legacy scheduled-light setter toggles an existing schedule; it does
-not edit windows or configure the location-aware editor. The vehicle
-lingering writer remains unverified for multi-rule parking configurations.
+not edit its windows. The vehicle lingering writer remains unverified for
+multi-rule parking configurations.
 No matching writer has been established for SD schedules or storage
 allocation.

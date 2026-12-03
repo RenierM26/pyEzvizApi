@@ -3656,6 +3656,29 @@ class EzvizClient:
             self, serial, enable, max_retries, _owner=_sys.modules[__name__]
         )
 
+    def get_intelligent_app_detail(self, serial: str, resource_id: str) -> JsonDict:
+        """Read ability configs and native app states for an opaque pagelist resource ID."""
+        if not all(
+            isinstance(part, str)
+            and part.strip()
+            and part == part.strip()
+            and part not in (".", "..")
+            for part in (serial, resource_id)
+        ):
+            raise ValueError("Expected a device serial and a nonempty resource ID")
+        path = f"/v3/intelligent-app/devicedetail/{quote(serial, safe='')}/{quote(resource_id, safe='')}"
+        result = self._request_json(
+            "GET",
+            path,
+            params={"language": self._session.headers["language"]},
+            retry_401=False,
+            allow_redirects=False,
+        )
+        data = result.get("data")
+        if not self._meta_ok(result) or not isinstance(data, dict):
+            raise PyEzvizError("Could not read intelligent app detail")
+        return data
+
     def manage_intelligent_app(
         self,
         serial: str,

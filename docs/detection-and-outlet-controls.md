@@ -50,9 +50,12 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   `set_event_light_enabled(app_id, enabled)` use a single Video/1 app
   property. Pass the full advertised app ID, and write only while the
   app is active and advertises the linkage property.
-  `get_event_recording_enabled(app_id)` reads the separate recording
-  property for a qualifying app. Recording writes are not exposed here:
-  the app checks model-specific recording prerequisites before writing.
+- `get_event_recording_enabled(app_id)` and
+  `set_event_recording_enabled(app_id, enabled)` read and toggle **recording
+  for one detection algorithm**, not camera-wide recording or light linkage.
+  Pass the full advertised ID (including any suffix). The setter fetches
+  fresh device and app details; it does not install the algorithm, change
+  recording mode, or send a write if the setting is already correct.
 - `EzvizSmartPlug.get_weekly_schedules()` returns the server's rows.
   `replace_weekly_schedules(rows)` replaces **all** rows; read first and
   preserve any rows and fields you are not changing. An empty list clears
@@ -68,11 +71,31 @@ getter when subsequent behavior depends on the applied setting.
 
 ## Android parity limits
 
-The per-event recording screen checks a working disk and an active
-algorithm. On cameras advertising stop-recording or area recording, it
-also checks the live `Record_Mode` value (0 or 3); otherwise it checks
-that switch 29 is off. Recording writes remain out of scope until these
-prerequisites can be established reliably from SDK responses.
+### Per-event recording prerequisites
+
+The Android 7.6.9.1104 SD-card editor (`sdCardList.js` →
+`decoupledAlarmVideos.js`) requires capability 682, a positive disk count
+and a working disk (`STATUS.diskState` contains `0`). With capability 219
+or 615, the freshly fetched `STATUS.optionals.Record_Mode.mode` must be
+0 or 3. Otherwise the SDK requires device switch 29 to be explicitly
+off; a missing switch is not evidence.
+
+For discovery, `client.get_intelligent_app_detail(serial, resource_id)`
+returns the contents of `data` for the **opaque resource ID** from the
+matching Video/1 pagelist row. The editor shows the section only if the
+first ability config advertises the recording path. The selected full
+`abilityConfigs[].appId` must also advertise that path and match an
+active `nativeList[].id` (`loadStatus > 0`). Discovery does not use the
+IoT index as the resource ID.
+
+The setter queries the current property, then sends one
+`ModifyAppFunctionCfgs` entry on **Video/1** with a string payload such
+as `{"enabled":false}`; light linkage uses a scalar string instead. It
+rejects ambiguous matches and will not replace unrecognized recording
+fields. Both directions were replayed against the shipped Android
+callback offline, not tested on live firmware.
+
+### Still unverified
 
 The legacy scheduled-light setter toggles an existing schedule; it does
 not edit windows or configure the location-aware editor. The vehicle

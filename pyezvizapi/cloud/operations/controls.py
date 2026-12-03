@@ -597,7 +597,17 @@ def _iot_request(  # noqa: PLR0913 -- explicit runtime context plus retained sig
     req = _owner.requests.Request(
         method=method, url=self._url(path), headers=headers, data=data
     ).prepare()
-    resp = self._send_prepared(req, retry_401=True, max_retries=max_retries)
+    if (
+        endpoint == _owner.API_ENDPOINT_IOT_ACTION
+        and domain_id == "IntelligentAPP"
+        and action_id in ("QueryAppFunctionCfgs", "ModifyAppFunctionCfgs")
+    ):
+        # Do not repeat an app action or carry session headers to a redirect target.
+        resp = self._send_prepared(req, retry_401=False, allow_redirects=False)
+        if 300 <= resp.status_code < 400:
+            raise _owner.PyEzvizError("Unexpected redirect from EZVIZ API")
+    else:
+        resp = self._send_prepared(req, retry_401=True, max_retries=max_retries)
     json_output = self._parse_json(resp)
     if not self._meta_ok(json_output):
         raise _owner.PyEzvizError(f"{error_message}: Got {self._response_summary(json_output)})")

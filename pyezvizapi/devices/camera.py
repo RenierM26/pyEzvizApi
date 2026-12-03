@@ -17,6 +17,11 @@ from pyezvizapi._shared.utils import (
 )
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
 from pyezvizapi.devices._app_config import set_intelligent_app_config
+from pyezvizapi.devices._event_recording import (
+    RECORDING_PATH,
+    recording_resource,
+    require_recording_app,
+)
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
@@ -1007,15 +1012,37 @@ class EzvizCamera:
             payload=json.dumps(enabled),
         )
 
+    def _event_recording_config(self, app_id: str) -> dict[str, Any]:
+        config = decode_json(self._read_event_config(app_id, RECORDING_PATH))
+        if not isinstance(config, dict) or type(config.get("enabled")) is not bool:
+            raise PyEzvizError("Invalid event recording payload")
+        return config
+
     def get_event_recording_enabled(self, app_id: str) -> bool:
         """Read recording for one Video/1 app that advertises the record property."""
-        payload = self._read_event_config(
-            app_id, "/IntelligentAPP/AlgorithmLanguageRecordSwitch/prop"
+        return self._event_recording_config(app_id)["enabled"]
+
+    def set_event_recording_enabled(self, app_id: str, enabled: bool) -> None:
+        """Set recording for one active Video/1 algorithm without changing the recording mode."""
+        if not isinstance(app_id, str) or not app_id.strip() or type(enabled) is not bool:
+            raise ValueError("Expected the full advertised app ID and a boolean recording state")
+        resource_id = recording_resource(self._client.get_device_infos(self._serial))
+        detail = self._client.get_intelligent_app_detail(self._serial, resource_id)
+        require_recording_app(detail, app_id)
+        current = self._event_recording_config(app_id)
+        if current["enabled"] == enabled:
+            return
+        if current.keys() != {"enabled"}:
+            raise PyEzvizError("Refusing to replace unknown event recording fields")
+        set_intelligent_app_config(
+            self._client,
+            self._serial,
+            app_id=app_id,
+            resource_identifier="Video",
+            local_index="1",
+            path=RECORDING_PATH,
+            payload=json.dumps({"enabled": enabled}, separators=(",", ":")),
         )
-        config = decode_json(payload)
-        if not isinstance(config, Mapping) or type(config.get("enabled")) is not bool:
-            raise PyEzvizError("Invalid event recording payload")
-        return config["enabled"]
 
     def get_scheduled_light_plan(self) -> ScheduledLightPlan:
         """Read the legacy Android scheduled light plan on channel zero."""

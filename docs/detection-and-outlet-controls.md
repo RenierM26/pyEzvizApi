@@ -26,9 +26,11 @@ offline HTTP coverage; live firmware acceptance has not been verified.
 - `get_scheduled_light_plan()` reads the legacy channel-0 type-11 plan.
   `set_scheduled_light_enabled(enabled)` toggles it with the Android v3
   writer while preserving its schedule windows, including overnight times.
-  These methods act on the clock plan only, not the sunrise/sunset switch.
-  The setter requires capability 384 and refuses plans with multiple entries
-  or multiple time windows per row.
+  Use `add_scheduled_light_window()`, `update_scheduled_light_window()`, and
+  `remove_scheduled_light_window()` to edit the enabled clock plan. Updating
+  or removing a window requires the exact row from the getter, not a list
+  index. All four writes require capability 384. They do not change the
+  sunrise/sunset switch or brightness.
 - `get_scheduled_light_location()` returns `(latitude, longitude)` in signed
   decimal degrees, or `None` when sunrise/sunset is off.
   `set_scheduled_light_location(latitude=..., longitude=...)` sends the
@@ -102,7 +104,10 @@ All 16 slider positions were replayed offline in Android 7.6.9.1104's
 `RevisionSetting` and `LockRevisionSetting` editors. Even after a GET
 returned two rules, the save action sent only rule 10. This does **not**
 prove firmware merges by ID or accepts a full-list replacement. The SDK
-therefore refuses multi-rule writes. GET and PUT are separate requests
+therefore refuses multi-rule writes. In Android 7.4.1.0421, both editors
+also read the threshold of the **first** row but write ID 10, so a slider
+value displayed for a multi-rule camera is not proof it belongs to rule 10.
+GET and PUT are separate requests
 without a verified conditional update; avoid editing the rules from
 another client at the same time. No camera settings were changed to
 validate this contract.
@@ -156,9 +161,39 @@ were replayed offline. They use the same Video/1 feature URL (GET reads
 the channel-0 type-11 timer, and the adjacent scheduled-brightness slider
 uses `LightControl/Lightness`. Neither is part of the location request.
 
+### Weekly clock windows
+
+On a camera that advertises Scheduled Light, enable its clock plan before
+editing. Times are device-local `HH:MM`; prefix the end with `n` for the
+following day. Monday is 0, Sunday is 6. For example, to add a Friday
+night window, then change its end time:
+
+```python
+camera.add_scheduled_light_window(weekdays=[4], start_time="22:00", end_time="n06:00")
+target = next(
+    row for row in camera.get_scheduled_light_plan()["windows"]
+    if row == {"week": "4", "startTime": "22:00", "endTime": "n06:00"}
+)
+camera.update_scheduled_light_window(
+    target, weekdays=[4], start_time="22:00", end_time="n07:00"
+)
+```
+
+The Android 7.6.9.1104 `ModuleSetting` bundle (7.0.0.22682805) opens
+`RegularBrightnessList` on channel 0. Its detail editor loads type 11
+via GET on the v2 plan route, then appends or replaces a row and sends
+**all rows** via PUT on the v3 plan route. The list's delete action
+preserves the other rows; removing the last one sends an empty list and
+disables the plan. These actions were replayed offline, not on a camera.
+
+The SDK rereads the plan before each change, keeps untouched rows in
+order, and refuses unknown fields or more than one time pair per row.
+It allows up to four windows of up to 24 hours, rejects overlaps (including
+Sunday into Monday), and permits one window to start when another ends.
+The GET and PUT are not atomic: avoid editing from multiple clients at once.
+
 ### Still unverified
 
-The legacy scheduled-light setter toggles an existing schedule; it does
-not edit its windows. Multi-rule parking configurations remain read-only.
-No matching writer has been established for SD schedules or storage
-allocation.
+Multi-rule parking updates, weekly SD recording schedule edits, and
+camera SD allocation writes remain unsupported. See
+[the storage trace](pagelist-state.md) for what the app actually saves.

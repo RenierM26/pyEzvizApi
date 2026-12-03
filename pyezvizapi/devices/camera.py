@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import datetime
 import json
 import logging
@@ -16,13 +16,14 @@ from pyezvizapi._shared.utils import (
     string_to_list,
 )
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
-from pyezvizapi.devices import _parking, _scheduled_light
+from pyezvizapi.devices import _light_windows, _parking, _scheduled_light
 from pyezvizapi.devices._app_config import set_intelligent_app_config
 from pyezvizapi.devices._event_recording import (
     RECORDING_PATH,
     recording_resource,
     require_recording_app,
 )
+from pyezvizapi.devices._light_windows import ScheduledLightPlan, ScheduledLightWindow
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
@@ -58,21 +59,6 @@ def _detection_seconds(value: object) -> int:
     if type(value) is not int or value < 0:
         raise PyEzvizError("Invalid detection or notification interval")
     return value
-
-
-class ScheduledLightWindow(TypedDict):
-    """One legacy scheduled light window in device-local time."""
-
-    week: str
-    startTime: str
-    endTime: str
-
-
-class ScheduledLightPlan(TypedDict):
-    """Legacy scheduled light state and windows."""
-
-    enabled: bool
-    windows: list[ScheduledLightWindow]
 
 
 class CameraStatus(TypedDict, total=False):
@@ -1083,43 +1069,22 @@ class EzvizCamera:
 
     def get_scheduled_light_plan(self) -> ScheduledLightPlan:
         """Read the legacy Android scheduled light plan on channel zero."""
-        data = self._client.get_time_plan_infos(self._serial, 0, 11)
-        plans = data.get("timingPlanInfos")
-        if not isinstance(plans, list) or len(plans) != 1 or not isinstance(plans[0], Mapping):
-            raise PyEzvizError("Expected one legacy scheduled light plan")
-        plan = plans[0]
-        enabled, rows = plan.get("enable"), plan.get("timingPlanInfos")
-        if type(enabled) is not int or enabled not in (0, 1) or not isinstance(rows, list):
-            raise PyEzvizError("Invalid scheduled light plan")
-        windows: list[ScheduledLightWindow] = []
-        for row in rows:
-            times = row.get("timeVos") if isinstance(row, Mapping) else None
-            if not isinstance(times, list) or len(times) != 1 or not isinstance(times[0], Mapping):
-                raise PyEzvizError("Cannot round-trip scheduled light windows")
-            week = row.get("week")
-            start, end = times[0].get("startTime"), times[0].get("endTime")
-            if not (
-                isinstance(week, str)
-                and week
-                and isinstance(start, str)
-                and start
-                and isinstance(end, str)
-                and end
-            ):
-                raise PyEzvizError("Invalid scheduled light window")
-            windows.append({"week": week, "startTime": start, "endTime": end})
-        return {"enabled": bool(enabled), "windows": windows}
+        return _light_windows.read_plan(
+            self._client.get_time_plan_infos(self._serial, 0, 11), for_write=False
+        )
 
-    def set_scheduled_light_enabled(self, enabled: bool) -> None:
-        """Toggle a legacy plan after the caller verifies the camera uses this editor."""
-        if type(enabled) is not bool:
-            raise ValueError("Expected a boolean scheduled light state")
+    def _writable_light_plan(self, *, require_enabled: bool) -> ScheduledLightPlan:
         device = self._client.get_device_infos(self._serial)
         if str(SupportExtView.from_camera_data(device).get("384")) != "1":
             raise PyEzvizError("Scheduled light is not advertised")
-        plan = self.get_scheduled_light_plan()
-        if plan["enabled"] == enabled:
-            return
+        plan = _light_windows.read_plan(
+            self._client.get_time_plan_infos(self._serial, 0, 11), for_write=True
+        )
+        if require_enabled and not plan["enabled"]:
+            raise PyEzvizError("Enable scheduled lighting before editing windows")
+        return plan
+
+    def _save_light_plan(self, enabled: bool, windows: list[ScheduledLightWindow]) -> None:
         result = self._client._request_json(  # noqa: SLF001 - legacy light-specific transport
             "PUT",
             "/v3/devconfig/v3/plan",
@@ -1128,12 +1093,54 @@ class EzvizCamera:
                 "deviceSerial": self._serial,
                 "channelNo": 0,
                 "enable": int(enabled),
-                "timerDefenceQos": json.dumps(plan["windows"]),
+                "timerDefenceQos": json.dumps(windows),
             },
             retry_401=False,
             allow_redirects=False,
         )
-        self._client._ensure_ok(result, "Could not set scheduled light state")  # noqa: SLF001
+        self._client._ensure_ok(result, "Could not set scheduled light plan")  # noqa: SLF001
+
+    def set_scheduled_light_enabled(self, enabled: bool) -> None:
+        """Toggle an existing legacy clock plan without changing its windows."""
+        if type(enabled) is not bool:
+            raise ValueError("Expected a boolean scheduled light state")
+        plan = self._writable_light_plan(require_enabled=False)
+        if plan["enabled"] != enabled:
+            self._save_light_plan(enabled, plan["windows"])
+
+    def add_scheduled_light_window(
+        self, *, weekdays: Sequence[int], start_time: str, end_time: str
+    ) -> None:
+        """Append a weekly window (Monday=0; prefix a next-day end with 'n')."""
+        window = _light_windows.make_window(weekdays, start_time, end_time)
+        windows = self._writable_light_plan(require_enabled=True)["windows"]
+        windows.append(window)
+        _light_windows.validate_windows(windows)
+        self._save_light_plan(True, windows)
+
+    def update_scheduled_light_window(
+        self,
+        expected: ScheduledLightWindow,
+        *,
+        weekdays: Sequence[int],
+        start_time: str,
+        end_time: str,
+    ) -> None:
+        """Replace the matching row from get_scheduled_light_plan(), preserving siblings."""
+        window = _light_windows.make_window(weekdays, start_time, end_time)
+        windows = self._writable_light_plan(require_enabled=True)["windows"]
+        index = _light_windows.index_of(windows, expected)
+        if windows[index] == window:
+            return
+        windows[index] = window
+        _light_windows.validate_windows(windows)
+        self._save_light_plan(True, windows)
+
+    def remove_scheduled_light_window(self, expected: ScheduledLightWindow) -> None:
+        """Remove an exact, freshly matched row; removing the last row turns the clock plan off."""
+        windows = self._writable_light_plan(require_enabled=True)["windows"]
+        del windows[_light_windows.index_of(windows, expected)]
+        self._save_light_plan(bool(windows), windows)
 
     def get_human_lingering_duration(self) -> int:
         """Read the human lingering threshold in seconds on the app's Video/1 route."""

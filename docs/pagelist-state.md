@@ -409,6 +409,12 @@ and the [pagelist fixture](../tests/fixtures/page_list_response.json).
   action was found in the packaged app. Before adding a writer, obtain a
   save request and readback from a camera with the weekly SD editor; check
   that changing one weekday preserves other blocks and track settings.
+  All 19 devices in the pagelist fixture report a type-1 timer, but none
+  reports a matching `RecordSchedule` value in `FEATURE_INFO`; those
+  timers cannot serve as a before/after recording-track capture.
+  `AddScheduleRecordTask` takes a date range and sampling interval,
+  not a weekday selection. The RS20 Pro robot's similarly named
+  `timingRecordPanel` starts a duration-based video, not a weekly plan.
 - **SD allocation:** The EB3-R200 profile (V5.4.0 build 250522) describes
   `recordRatio` and the read-only `effctiveratio` as percentages from 0 to
   30, and `overribeEnabled` as a boolean. The fixture reports `0`, `0` and
@@ -419,7 +425,11 @@ and the [pagelist fixture](../tests/fixtures/page_list_response.json).
   `updateRecordCoverStorage` updates a status object used by the playback
   format prompt; it does not send an allocation request. Neither path
   establishes how to write `TimingRecord.ScheduleRecordParams`. A writer
-  needs a save request from a camera SD allocation editor and readback
+  also cannot be inferred from the camera's `timeLapseSpace.js`: despite
+  its name, that editor sets the sampling interval of
+  `BatCustomSpecial.TimeLapseMode`. The allocation schema requires both
+  `recordRatio` and `overribeEnabled`; only the effective share is
+  explicitly read-only. A camera SD allocation writer needs a save and readback
   showing what happens to both the share and the overwrite setting.
 - Both `soundSelect.js` and `sd7SoundSelect.js` pass the serial, current
   custom index and optional serialized voice list to

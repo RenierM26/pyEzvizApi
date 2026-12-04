@@ -5,14 +5,18 @@ offline HTTP coverage; live firmware acceptance has not been verified.
 
 - `EzvizCamera.get_device_message_interval(channel=...)` returns seconds.
   `set_device_message_interval(minutes, channel=...)` accepts 1–30 whole
-  minutes. Both target channel 2 on the C8PF, matching Android.
+  minutes. Both read the current device subcategory and target channel 2 on
+  the C8PF, matching Android. If the subcategory is unknown, neither guesses.
 - `get_human_detection_duration(channel=...)` and
   `set_human_detection_duration(seconds, channel=...)` target the explicit
   channel (including channel 0). The setter checks support extension 363
   before sending a write.
 - `get_human_lingering_duration()` and `set_human_lingering_duration(seconds)`
   use the app's Video/1 property, not the human detection duration setting.
-  Writes accept 0–120 whole seconds and require a successful read first.
+  Writes accept 0–120 whole seconds. The setter checks the writable firmware
+  property and an active app that exposes the editor: an app advertising
+  `support_human_long_stay_time` on capability-682 firmware or
+  `app_human_detect` on the legacy EL3. It won't replace unknown fields.
 - `get_vehicle_lingering_duration()` returns parking rule 10's threshold in
   seconds (zero means disabled). `set_vehicle_lingering_duration(seconds,
   app_id=...)` accepts **0** (off) or **60–900 seconds in whole minutes**.
@@ -47,19 +51,24 @@ offline HTTP coverage; live firmware acceptance has not been verified.
 - `get_spotlight_brightness(channel=...)` and
   `set_spotlight_brightness(brightness, channel=...)` work on the night-vision
   luminance field. Writes accept integers from 20 to 100 and preserve the
-  rest of the night-vision object. Only use the setter when the app shows
-  the manual slider enabled, including when automatic exposure compensation
-  is off. This is not the alarm floodlight control.
+  rest of the night-vision object. The setter checks for the single-slider
+  editor, not the two-slider fill-light profile. If the exposure switch
+  exists it must be off; on battery cameras night-vision mode 5 also locks
+  the slider. This is not the alarm floodlight control.
 - `get_spotlight_auto_exposure_enabled()` and
   `set_spotlight_auto_exposure_enabled(enabled)` use the separate exposure
   compensation property on Video/1. Use them only on devices that expose
-  this control in the app. The setter requires a readable boolean state.
+  this control in the app. The setter requires a writable property and a
+  readable boolean state; it won't reset an unfamiliar mode or extra fields.
   When enabled, Android disables its manual brightness slider; the SDK
   brightness setter does not change exposure compensation.
 - `get_event_light_enabled(app_id)` and
   `set_event_light_enabled(app_id, enabled)` use a single Video/1 app
-  property. Pass the full advertised app ID, and write only while the
-  app is active and advertises the linkage property.
+  property. For writes, pass the full ID from the Android editor:
+  `app_human_detect$:$MSY72`, `app_car_detect$:$MSY72`, or
+  `app_video_change$:$MSY72`. The matching row must be advertised by
+  capability 702. On managed-app firmware (508), the corresponding bare
+  ID must also appear in the current Video/1 loaded-app list.
 - `get_event_recording_enabled(app_id)` and
   `set_event_recording_enabled(app_id, enabled)` read and toggle **recording
   for one detection algorithm**, not camera-wide recording or light linkage.
@@ -68,15 +77,23 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   recording mode, or send a write if the setting is already correct.
 - `EzvizSmartPlug.get_weekly_schedules()` returns the server's rows.
   `replace_weekly_schedules(rows)` replaces **all** rows; read first and
-  preserve any rows and fields you are not changing. An empty list clears
-  the schedule.
+  preserve any rows and fields you are not changing. The getter's tuple
+  can be passed straight back. Up to eight rows are supported. Use weekdays
+  1–7 and device-local `HH:MM` (an unused open or close time is `""`).
+  Two transitions cannot share a weekday and time, even on disabled rows.
+  The wire `index` need not be unique. A timer without weekdays can be
+  carried through unchanged, not created or edited here. An empty list
+  explicitly clears the schedule.
 - `set_countdown(minutes, power_on=...)` schedules the target power state.
-  Zero cancels. `get_countdown()` returns the server's countdown object.
+  Use 1–1,440 whole minutes; zero cancels. `get_countdown()` returns the
+  server's countdown object.
 - `get_energy_history(period, start=..., end=...)` returns raw hourly,
   daily, or monthly buckets. Use naive outlet-local datetime bounds.
 
-Write success means the cloud acknowledged the request. Use the matching
-getter when subsequent behavior depends on the applied setting.
+The guarded writes above require a successful v3 acknowledgement. They
+do not follow a redirect or replay after reauthentication. If a write is
+interrupted, use the matching getter before retrying: an acknowledgement
+is not proof the firmware applied the setting.
 
 
 ## Android parity limits
@@ -90,7 +107,10 @@ is per **Video/1**, not per app. The SDK requires the matching firmware's
 read/write `Parking.ParkingRuleParams` property and a unique native app
 with `loadStatus == 1` on that resource. With capability 682, that exact
 app must advertise `support_car_long_stay_time`. The supported legacy
-case is the EL3's `app_car_detect` editor.
+case is the EL3's `app_car_detect` editor. For both human and vehicle
+lingering on capability-682 firmware, if the current profile exposes
+`BatCustomSpecial.TimeLapseMode`, the setter reads it and requires it to
+be off before changing the duration.
 
 Before writing, the SDK gets the **whole property** from the feature
 endpoint, not the pagelist summary. It must contain only `ruleInfo`,

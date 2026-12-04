@@ -27,15 +27,10 @@ def device_row(page: Mapping[str, Any], serial: str) -> Mapping[str, Any]:
     )
 
 
-def require_video_one_property(
-    page: Mapping[str, Any],
-    device: Mapping[str, Any],
-    domain_id: str,
-    prop_id: str,
-    *,
-    write: bool,
-) -> None:
-    """Require one profile property with sufficient access on the fixed Video/1 route."""
+def video_one_domains(
+    page: Mapping[str, Any], device: Mapping[str, Any]
+) -> list[Mapping[str, Any]]:
+    """Resolve domains on the current model and firmware, never a different video route."""
     model, version = device.get("deviceType"), device.get("version")
     if not (isinstance(model, str) and model and isinstance(version, str) and version):
         raise PyEzvizError("Missing device type or firmware")
@@ -55,12 +50,40 @@ def require_video_one_property(
         ],
         "Video/1 resource",
     )
-    domain = _one(
-        [d for d in _rows(resource.get("domains")) if d.get("identifier") == domain_id], domain_id
-    )
-    prop = _one(
-        [p for p in _rows(domain.get("props")) if p.get("identifier") == prop_id],
-        prop_id,
-    )
+    return _rows(resource.get("domains"))
+
+
+def _named(rows: object, name: str) -> list[Mapping[str, Any]]:
+    entries = _rows(rows)
+    if not all(isinstance(row.get("identifier"), str) and row["identifier"] for row in entries):
+        raise PyEzvizError("Invalid firmware profile identifier")
+    return [row for row in entries if row["identifier"] == name]
+
+
+def has_video_property(
+    domains: list[Mapping[str, Any]], domain_id: str, prop_id: str, *, write: bool = False
+) -> bool:
+    """Only a verified absence returns False; ambiguous or unreadable guards fail closed."""
+    matches = _named(domains, domain_id)
+    if not matches:
+        return False
+    domain = _one(matches, domain_id)
+    props = _named(domain.get("props"), prop_id)
+    if not props:
+        # Android's presence check also looks in these lists. Never treat an
+        # unclassified function point as an absent prerequisite.
+        if any(_named(domain.get(section, []), prop_id) for section in ("actions", "events")):
+            raise PyEzvizError(f"{domain_id}/{prop_id} is not a readable property")
+        return False
+    prop = _one(props, prop_id)
     if prop.get("access") not in (("rw",) if write else ("rw", "r")):
         raise PyEzvizError(f"{domain_id}/{prop_id} lacks the required property access")
+    return True
+
+
+def require_video_one_property(
+    page: Mapping[str, Any], device: Mapping[str, Any], domain_id: str, prop_id: str, *, write: bool
+) -> None:
+    """Require one profile property with sufficient access on the fixed Video/1 route."""
+    if not has_video_property(video_one_domains(page, device), domain_id, prop_id, write=write):
+        raise PyEzvizError(f"Missing {domain_id}/{prop_id} on Video/1")

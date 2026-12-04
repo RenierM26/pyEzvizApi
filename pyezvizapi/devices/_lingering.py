@@ -1,17 +1,18 @@
-"""Write guards for Android's vehicle lingering slider (Video/1 parking rule 10)."""
+"""Write guards for Android's Video/1 human and vehicle lingering editors."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from pyezvizapi._shared.coercion import decode_json
 from pyezvizapi.devices._app_config import (
+    advertises_ability,
     native_load_status,
     require_app_ability,
     video_one_app_resource_id,
 )
-from pyezvizapi.devices._video_profile import device_row, require_video_one_property
+from pyezvizapi.devices._video_profile import device_row, has_video_property, video_one_domains
 from pyezvizapi.exceptions import PyEzvizError
 
 PROPERTY = "ParkingRuleParams"
@@ -27,14 +28,22 @@ def validate_selection(seconds: int, app_id: str) -> None:
         raise ValueError("Expected the full advertised app ID")
 
 
-def editor_resource(page: object, serial: str, app_id: str) -> tuple[str, bool]:
-    """Resolve the selected camera's resource ID and whether its editor is decoupled."""
+class LingeringEditor(NamedTuple):
+    resource_id: str
+    decoupled: bool
+    check_time_lapse: bool
+
+
+def editor_resource(
+    page: object, serial: str, *, vehicle_app: str | None = None
+) -> LingeringEditor:
+    """Match the human property (or vehicle_app's parking property) to the current editor."""
     if not isinstance(page, Mapping):
-        raise PyEzvizError("Missing parking inventory")
+        raise PyEzvizError("Missing lingering inventory")
     device = device_row(page, serial)
     flags = decode_json(device.get("supportExt"))
     if not isinstance(flags, Mapping):
-        raise PyEzvizError("Missing parking editor capabilities")
+        raise PyEzvizError("Missing lingering editor capabilities")
     flag = str(flags.get("682", 0))
     category = device.get("deviceCategory")
     if flag != "1" and not (
@@ -43,25 +52,62 @@ def editor_resource(page: object, serial: str, app_id: str) -> tuple[str, bool]:
         and isinstance(category, str)
         and category.strip()
         and category != "DBScreen"
-        and app_id == "app_car_detect"
+        and vehicle_app in (None, "app_car_detect")
     ):
-        raise PyEzvizError("Vehicle lingering is not advertised by this editor")
-    require_video_one_property(page, device, "Parking", PROPERTY, write=True)
+        raise PyEzvizError("Lingering is not advertised by this editor")
+    domains = video_one_domains(page, device)
+    domain, prop = (
+        ("Parking", PROPERTY) if vehicle_app is not None else ("HumanDetection", "LongStayTime")
+    )
+    if not has_video_property(domains, domain, prop, write=True):
+        raise PyEzvizError(f"Missing writable {domain}/{prop} on Video/1")
+    decoupled = flag == "1"
+    check_time_lapse = decoupled and has_video_property(
+        domains, "BatCustomSpecial", "TimeLapseMode"
+    )
     rows = page.get("resourceInfos")
     resources = (
         [row for row in rows if isinstance(row, Mapping) and row.get("deviceSerial") == serial]
         if isinstance(rows, list)
         else []
     )
-    return video_one_app_resource_id(resources), flag == "1"
+    return LingeringEditor(video_one_app_resource_id(resources), decoupled, check_time_lapse)
 
 
-def require_editor_app(detail: Mapping[str, Any], app_id: str, *, decoupled: bool) -> None:
+def require_vehicle_app(detail: Mapping[str, Any], app_id: str, *, decoupled: bool) -> None:
     """The detail screen mounts the settings list only for loadStatus == 1."""
     if str(native_load_status(detail, app_id)) != "1":
         raise PyEzvizError("The selected vehicle lingering app is not active")
     if decoupled:
         require_app_ability(detail, app_id, "support_car_long_stay_time")
+
+
+def require_human_app(detail: Mapping[str, Any], *, decoupled: bool) -> None:
+    """This device-wide setting needs at least one eligible editor, not a guessed app ID."""
+    if not decoupled:
+        if str(native_load_status(detail, "app_human_detect")) != "1":
+            raise PyEzvizError("The EL3 human detection app is not active")
+        return
+    key = "support_human_long_stay_time"
+    native, configs = detail.get("nativeList"), detail.get("abilityConfigs")
+    if isinstance(native, list) and isinstance(configs, list):
+        active = {
+            row["id"]
+            for row in native
+            if isinstance(row, Mapping)
+            and isinstance(row.get("id"), str)
+            and row["id"].strip()
+            and str(row.get("loadStatus")) == "1"
+        }
+        for config in configs:
+            if not isinstance(config, Mapping) or not advertises_ability(config, key):
+                continue
+            app_id = config.get("appId")
+            if isinstance(app_id, str) and app_id in active:
+                native_load_status(detail, app_id)  # Require a unique native identity.
+                require_app_ability(detail, app_id, key)
+                return
+    raise PyEzvizError("No active app advertises human lingering")
 
 
 def updated_rules(data: object, seconds: int) -> dict[str, Any] | None:

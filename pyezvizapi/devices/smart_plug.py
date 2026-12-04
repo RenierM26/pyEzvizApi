@@ -6,6 +6,7 @@ features exposed via the Ezviz cloud API.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 import json
 import re
@@ -35,6 +36,34 @@ _OUTLET = "/v3/smarthome/outlet"
 _SCHEDULE = f"{_OUTLET}/v1/schedule/op"
 _COUNTDOWN = f"{_OUTLET}/v1/countDown/op"
 _HOUR_MINUTE = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+
+
+def _outlet_slots(row: Mapping[str, Any]) -> set[tuple[str, str]]:
+    """Validate a weekly editor row and return its day/clock transitions."""
+    index = row.get("index")
+    if type(index) is not int or index < 0:
+        raise ValueError("Expected a nonnegative outlet schedule index")
+    for field in ("enable", "openEnable", "closeEnable"):
+        value = row.get(field)
+        if type(value) is not int or value not in (0, 1):
+            raise ValueError(f"{field} must be 0 or 1")
+    week = row.get("weekDay")
+    if not isinstance(week, str) or not re.fullmatch(r"[1-7](?:,[1-7]){0,6}", week):
+        raise ValueError("weekDay must contain comma-separated days 1 through 7")
+    days = week.split(",")
+    if len(days) != len(set(days)):
+        raise ValueError("weekDay must not repeat a weekday")
+    clocks = (row.get("openTime"), row.get("closeTime"))
+    if clocks[0] == clocks[1] or not all(
+        isinstance(clock, str) and (not clock or _HOUR_MINUTE.fullmatch(clock)) for clock in clocks
+    ):
+        raise ValueError("Specify one or two distinct outlet times in HH:MM format")
+    return {(day, clock) for day in days for clock in clocks if clock}
+
+
+def _wire_key(row: Mapping[str, Any]) -> str:
+    # Compare opaque rows as JSON: in Python True == 1, which is not a lossless match.
+    return json.dumps(row, sort_keys=True, allow_nan=False)
 
 
 class EzvizSmartPlug:
@@ -136,41 +165,50 @@ class EzvizSmartPlug:
             retry_401=method == "GET",
             allow_redirects=False,
         )
-        self._client._ensure_ok(payload, "Outlet request rejected")  # noqa: SLF001
+        if not self._client._meta_ok(payload):  # noqa: SLF001
+            raise PyEzvizError("Outlet request rejected")
         return payload
 
     def get_weekly_schedules(self) -> tuple[dict[str, Any], ...]:
         """Return the outlet schedule rows, without dropping unknown fields."""
         return self._rows(self._outlet_request("GET", _SCHEDULE).get("outletSchedules"))
 
-    def replace_weekly_schedules(self, schedules: list[OutletSchedule]) -> None:
-        """Replace the entire schedule list. An empty list clears it."""
-        indices: set[int] = set()
-        for row in schedules:
-            index = row.get("index")
-            if type(index) is not int or index < 0 or index in indices:
-                raise ValueError("Each outlet schedule needs a unique nonnegative index")
-            indices.add(index)
-            days = row.get("weekDay", "").split(",")
-            if any(day not in "1234567" or len(day) != 1 for day in days) or len(set(days)) != len(
-                days
-            ):
-                raise ValueError("weekDay must contain unique comma-separated days 1 through 7")
-            for field in ("enable", "openEnable", "closeEnable"):
-                value = row.get(field)
-                if type(value) is not int or value not in (0, 1):
-                    raise ValueError(f"{field} must be 0 or 1")
-            start, end = row.get("openTime", ""), row.get("closeTime", "")
-            if (
-                not (start or end)
-                or start == end
-                or any(value and not _HOUR_MINUTE.fullmatch(value) for value in (start, end))
-            ):
-                raise ValueError("Specify one or two distinct outlet times in HH:MM format")
+    def replace_weekly_schedules(self, schedules: Sequence[Mapping[str, Any]]) -> None:
+        """Replace up to eight rows. An empty sequence clears all timers."""
+        if (
+            not isinstance(schedules, Sequence)
+            or isinstance(schedules, (str, bytes, bytearray))
+            or len(schedules) > 8
+            or not all(isinstance(row, Mapping) for row in schedules)
+        ):
+            raise ValueError("Expected a sequence of up to eight outlet schedule objects")
+        rows = [dict(row) for row in schedules]
+        occupied: set[tuple[str, str]] = set()
+        dayless = []
+        for row in rows:
+            if row.get("weekDay") == "":
+                dayless.append(_wire_key(row))
+                continue
+            slots = _outlet_slots(row)
+            if occupied & slots:
+                raise ValueError("Outlet transitions cannot share a weekday and time")
+            occupied.update(slots)
+        if dayless:
+            # Android carries these non-weekly rows through verbatim, never creates them here.
+            existing = [
+                _wire_key(row) for row in self.get_weekly_schedules() if row.get("weekDay") == ""
+            ]
+            for key in dayless:
+                if key not in existing:
+                    raise PyEzvizError("Cannot create or change a timer without weekdays here")
+                existing.remove(key)
         self._outlet_request(
             "POST",
             _SCHEDULE,
-            data={"deviceSerial": self._serial, "scheduleContentQos": json.dumps(schedules)},
+            data={
+                "deviceSerial": self._serial,
+                "scheduleContentQos": json.dumps(rows, allow_nan=False),
+            },
         )
 
     def get_countdown(self) -> dict[str, Any]:
@@ -182,8 +220,8 @@ class EzvizSmartPlug:
 
     def set_countdown(self, minutes: int, *, power_on: bool) -> None:
         """Schedule a power transition after whole minutes; zero cancels."""
-        if type(minutes) is not int or minutes < 0 or type(power_on) is not bool:
-            raise ValueError("Expected nonnegative whole minutes and a boolean power_on")
+        if type(minutes) is not int or not 0 <= minutes <= 1440 or type(power_on) is not bool:
+            raise ValueError("Expected 0 to 1440 whole minutes and a boolean power_on")
         self._outlet_request("POST", _COUNTDOWN, data={"minutes": minutes, "enable": int(power_on)})
 
     @staticmethod

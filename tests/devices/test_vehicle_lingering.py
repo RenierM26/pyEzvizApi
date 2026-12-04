@@ -316,3 +316,32 @@ def test_vehicle_property_rejection_never_redirects_replays_or_falls_back(
     with pytest.raises((PyEzvizError, HTTPError)):
         EzvizCamera(client, _SERIAL, {}).set_vehicle_lingering_duration(60, app_id=_APP)
     assert len(sent) == before + 1
+
+
+@pytest.mark.parametrize("enable", [0, 1, 2, None, "0", False])
+def test_decoupled_vehicle_editor_time_lapse_guard(device_requests, enable):
+    client, sent, replies = device_requests
+    page = _page()
+    product = page["PRODUCTS_INFO"][_KEY]
+    profile = json.loads(product["profile"])
+    profile["resources"][0]["domains"].append(
+        {
+            "identifier": "BatCustomSpecial",
+            "props": [{"identifier": "TimeLapseMode", "access": "r"}],
+        }
+    )
+    product["profile"] = json.dumps(profile)
+    replies.extend([page, _detail(), {**_OK, "data": {"enable": enable}}])
+    camera = EzvizCamera(client, _SERIAL, {})
+    if type(enable) is int and enable == 0:
+        replies.extend([_current(_OFF), _OK])
+        camera.set_vehicle_lingering_duration(60, app_id=_APP)
+        assert _actions(sent)[-2:] == [("GET", _PARKING), ("PUT", _PARKING)]
+    else:
+        with pytest.raises(PyEzvizError):
+            camera.set_vehicle_lingering_duration(60, app_id=_APP)
+        assert len(sent) == 3
+    assert _actions(sent)[2] == (
+        "GET",
+        f"/v3/iot-feature/feature/{_SERIAL}/Video/1/BatCustomSpecial/TimeLapseMode",
+    )

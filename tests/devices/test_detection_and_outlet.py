@@ -9,6 +9,7 @@ import pytest
 from pyezvizapi.devices.camera import EzvizCamera
 from pyezvizapi.devices.smart_plug import EzvizSmartPlug, OutletSchedule
 from pyezvizapi.exceptions import PyEzvizError
+from tests.devices.android_editor_fixtures import editor_page, human_editor_replies, profile_domain
 
 _OK = {"meta": {"code": 200}}
 
@@ -109,6 +110,7 @@ def test_lingering_uses_video_route_and_reads_rule_by_id(device_requests):
     camera = EzvizCamera(client, "CAM123", {})
     replies.extend(
         [
+            *human_editor_replies(),
             {**_OK, "data": {"staytime": 15}},
             _OK,
             {**_OK, "data": {"ruleInfo": [{"ruleID": 9}, {"ruleID": 10, "timeThreshold": 120}]}},
@@ -116,7 +118,8 @@ def test_lingering_uses_video_route_and_reads_rule_by_id(device_requests):
     )
     camera.set_human_lingering_duration(0)
     assert camera.get_vehicle_lingering_duration() == 120
-    read, write, vehicle = requests
+    assert [req.method for req in requests[:2]] == ["GET", "GET"]
+    read, write, vehicle = requests[2:]
     assert (read.method, write.method, vehicle.method) == ("GET", "PUT", "GET")
     assert urlsplit(read.url).path == urlsplit(write.url).path
     assert urlsplit(write.url).path.endswith("/Video/1/HumanDetection/LongStayTime")
@@ -212,7 +215,7 @@ def test_scheduled_light_toggle_preserves_overnight_window(device_requests, monk
     assert [req.method for req in requests] == ["GET", "PUT", "GET"]
 
 
-@pytest.mark.parametrize("flags", ["2", "0"])
+@pytest.mark.parametrize("flags", ["2", "0,2"])
 def test_noise_sensitivity_variant(device_requests, monkeypatch, flags):
     client, requests, replies = device_requests
     snapshot = {"supportExt": {"548": "2", "549": flags}}
@@ -231,19 +234,34 @@ def test_noise_sensitivity_variant(device_requests, monkeypatch, flags):
         assert json.loads(parse_qs(url.query)["value"][0]) == {"type": 0, "db": 55, "other": 1}
 
 
+def _exposure_page():
+    return editor_page(
+        domains=[
+            profile_domain("SupplementLightMgr", "ImageSupplementLightEventIntelligenceModeParams")
+        ]
+    )
+
+
 def test_spotlight_auto_exposure_uses_video_one_and_android_envelope(device_requests):
     client, requests, replies = device_requests
     camera = EzvizCamera(client, "CAM123", {})
-    replies.extend([{**_OK, "data": {"enabled": False}}, _OK, {**_OK, "data": {"enabled": True}}])
+    replies.extend(
+        [
+            _exposure_page(),
+            {**_OK, "data": {"enabled": False}},
+            _OK,
+            {**_OK, "data": {"enabled": True}},
+        ]
+    )
     camera.set_spotlight_auto_exposure_enabled(True)
     assert camera.get_spotlight_auto_exposure_enabled() is True
-    assert [request.method for request in requests] == ["GET", "PUT", "GET"]
+    assert [request.method for request in requests] == ["GET", "GET", "PUT", "GET"]
     assert all(
         urlsplit(request.url).path == "/v3/iot-feature/feature/CAM123/Video/1/SupplementLightMgr/"
         "ImageSupplementLightEventIntelligenceModeParams"
-        for request in requests
+        for request in requests[1:]
     )
-    assert json.loads(requests[1].body) == {
+    assert json.loads(requests[2].body) == {
         "value": {"enabled": True, "brightnessAdjustmentMode": "auto"}
     }
 
@@ -252,20 +270,20 @@ def test_spotlight_auto_exposure_uses_video_one_and_android_envelope(device_requ
 def test_spotlight_auto_exposure_skips_unnecessary_or_unqualified_write(device_requests, data):
     client, requests, replies = device_requests
     camera = EzvizCamera(client, "CAM123", {})
-    replies.append({**_OK, "data": data})
+    replies.extend([_exposure_page(), {**_OK, "data": data}])
     if data.get("enabled") is True:
         camera.set_spotlight_auto_exposure_enabled(True)
     else:
         with pytest.raises(PyEzvizError, match="Invalid spotlight exposure compensation"):
             camera.set_spotlight_auto_exposure_enabled(True)
-    assert [request.method for request in requests] == ["GET"]
+    assert [request.method for request in requests] == ["GET", "GET"]
 
 
 def test_spotlight_preserves_night_vision_config(device_requests):
     client, requests, replies = device_requests
     camera = EzvizCamera(client, "CAM123", {})
     config = {"graphicType": 1, "luminance": 22, "custom": {"active": True}}
-    replies.extend([{**_OK, "valueInfo": json.dumps(config)}, _OK])
+    replies.extend([editor_page(), {**_OK, "valueInfo": json.dumps(config)}, _OK])
     camera.set_spotlight_brightness(80, channel=0)
     query = parse_qs(urlsplit(requests[-1].url).query)
     assert query["key"] == ["NightVision_Model"]
@@ -280,6 +298,7 @@ def test_event_config_keeps_scalar_and_recording_payloads_distinct(device_reques
     record = {"appId": app_id, "path": "/IntelligentAPP/AlgorithmLanguageRecordSwitch/prop"}
     replies.extend(
         [
+            editor_page({"702": "2"}),
             {**_OK, "data": {"configLists": [{**light, "payload": "false"}]}},
             _OK,
             {**_OK, "data": {"configLists": [{**record, "payload": '{"enabled":true}'}]}},
@@ -287,7 +306,8 @@ def test_event_config_keeps_scalar_and_recording_payloads_distinct(device_reques
     )
     camera.set_event_light_enabled(app_id, True)
     assert camera.get_event_recording_enabled(app_id) is True
-    read, write, recording = requests
+    inventory, read, write, recording = requests
+    assert inventory.method == "GET"
     assert read.method == write.method == recording.method == "PUT"
     assert urlsplit(read.url).path.endswith("/Video/1/IntelligentAPP/QueryAppFunctionCfgs")
     assert urlsplit(write.url).path.endswith("/Video/1/IntelligentAPP/ModifyAppFunctionCfgs")
@@ -295,7 +315,7 @@ def test_event_config_keeps_scalar_and_recording_payloads_distinct(device_reques
     assert json.loads(write.body) == {"value": {"configLists": [{**light, "payload": "true"}]}}
 
 
-@pytest.mark.parametrize("flag", ["0", "2"])
+@pytest.mark.parametrize("flag", ["0,2", "2"])
 def test_noise_sensitivity_readback(device_requests, monkeypatch, flag):
     client, requests, replies = device_requests
     snapshot = {"supportExt": {"548": "2", "549": flag}}
@@ -304,7 +324,7 @@ def test_noise_sensitivity_readback(device_requests, monkeypatch, flag):
     replies.append({**_OK, "valueInfo": '{"type":0,"db":90}'})
     if flag == "2":
         replies.append({**_OK, "sensitivityInfos": [{"SubType": 7, "Value": 100}]})
-    assert camera.get_loud_noise_sensitivity(channel=0) == ("low" if flag == "0" else "high")
-    assert len(requests) == (1 if flag == "0" else 2)
+    assert camera.get_loud_noise_sensitivity(channel=0) == ("low" if flag == "0,2" else "high")
+    assert len(requests) == (1 if flag == "0,2" else 2)
     if flag == "2":
         assert urlsplit(requests[-1].url).path.endswith("/sensitivity/CAM123/0")

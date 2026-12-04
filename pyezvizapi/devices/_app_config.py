@@ -108,3 +108,29 @@ def native_load_status(detail: Mapping[str, Any], app_id: str) -> object:
     if len(matches) != 1:
         raise PyEzvizError("Missing or ambiguous native app")
     return matches[0].get("loadStatus")
+
+
+# LightLinkageDecoupe has three distinct rows and writes these literal full IDs.
+_LINKAGE = {
+    "app_human_detect$:$MSY72": "1",
+    "app_car_detect$:$MSY72": "2",
+    "app_video_change$:$MSY72": "3",
+}
+LIGHT_PATH = "/FillLight/MixFillLightEnabled/prop"
+
+
+def linkage_token(app_id: str) -> str:
+    if not isinstance(app_id, str) or app_id not in _LINKAGE:
+        raise ValueError("Expected the full ID of a supported event-light app")
+    return _LINKAGE[app_id]
+
+
+def require_loaded_linkage_app(detail: Mapping[str, Any], app_id: str) -> None:
+    # Unlike recording/parking, this editor checks loadedList and uses the unsuffixed ID.
+    loaded = detail.get("loadedList")
+    base = app_id.partition("$:$")[0]
+    if (
+        not isinstance(loaded, list)
+        or sum(isinstance(row, Mapping) and row.get("id") == base for row in loaded) != 1
+    ):
+        raise PyEzvizError("The selected event-light app is not uniquely loaded")

@@ -604,8 +604,11 @@ def _iot_request(  # noqa: PLR0913 -- explicit runtime context plus retained sig
     ) or (
         endpoint == _owner.API_ENDPOINT_IOT_FEATURE
         and (resource_identifier, local_index) == ("Video", "1")
-        and domain_id == "Parking"
-        and action_id == "ParkingRuleParams"
+        and (domain_id, action_id)
+        in {
+            ("Parking", "ParkingRuleParams"),
+            ("HumanDetection", "LongStayTime"),
+        }
     ):
         # Do not replay a guarded edit after its preflight or send session headers to a redirect.
         resp = self._send_prepared(req, retry_401=False, allow_redirects=False)

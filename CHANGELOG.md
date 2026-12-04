@@ -7,6 +7,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add weekly scheduled-light window editing and smart-outlet weekly timers,
+  countdown, and energy history. Window edits preserve sibling windows.
 - Add a guarded vehicle-lingering duration setter for cameras reporting a
   single standard parking rule 10. Multi-rule configurations remain read-only.
 - Add camera helpers to read, set, or clear the sunrise/sunset lighting

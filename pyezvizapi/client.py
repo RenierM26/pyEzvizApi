@@ -1266,6 +1266,30 @@ class EzvizClient:
             )
         return payload
 
+    def _request_control_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        message: str,
+        params: JsonDict | None = None,
+        data: JsonDict | None = None,
+        json_body: JsonDict | None = None,
+    ) -> JsonDict:
+        """Send a v3 editor request once, on-origin; only meta.code acknowledges it."""
+        result = self._request_json(
+            method,
+            path,
+            params=params,
+            data=data,
+            json_body=json_body,
+            retry_401=False,
+            allow_redirects=False,
+        )
+        if not self._meta_ok(result):
+            raise PyEzvizError(f"{message}: {self._response_summary(result)}")
+        return result
+
     def _retry_json(
         self,
         producer: Callable[[], JsonDict],
@@ -2529,38 +2553,37 @@ class EzvizClient:
 
     def get_spotlight_auto_exposure(self, serial: str) -> JsonDict:
         """Read the Video/1 spotlight exposure property."""
-        response = self._request_json("GET", self._spotlight_auto_exposure_path(serial))
-        self._ensure_ok(response, "Could not read spotlight exposure compensation")
-        return response
+        return self._request_control_json(
+            "GET",
+            self._spotlight_auto_exposure_path(serial),
+            message="Could not read spotlight exposure compensation",
+        )
 
     def set_spotlight_auto_exposure(self, serial: str, enabled: bool) -> None:
         """Write the Video/1 spotlight exposure property."""
         if type(enabled) is not bool:
             raise ValueError("Expected a boolean exposure compensation state")
-        response = self._request_json(
+        self._request_control_json(
             "PUT",
             self._spotlight_auto_exposure_path(serial),
             json_body={"value": {"enabled": enabled, "brightnessAdjustmentMode": "auto"}},
-            retry_401=False,
-            allow_redirects=False,
+            message="Could not set spotlight exposure compensation",
         )
-        self._ensure_ok(response, "Could not set spotlight exposure compensation")
 
     def get_alarm_interval(self, serial: str, channel: int) -> JsonDict:
         """Read the notification cooldown for an explicit channel."""
-        payload = self._request_json(
+        return self._request_control_json(
             "GET",
             "/v3/unifiedmsg/alarm-interval",
             params={"deviceSerial": serial, "channelNo": channel, "deviceSync": 0},
+            message="Could not read notification cooldown",
         )
-        self._ensure_ok(payload, "Could not read notification cooldown")
-        return payload
 
     def set_alarm_interval(
         self, serial: str, channel: int, seconds: int, *, device_sync: bool
     ) -> None:
         """Set the raw notification cooldown in seconds."""
-        payload = self._request_json(
+        self._request_control_json(
             "POST",
             "/v3/unifiedmsg/alarm-interval",
             params={
@@ -2570,21 +2593,29 @@ class EzvizClient:
                 "interval": seconds,
             },
             data={},
-            retry_401=False,
-            allow_redirects=False,
+            message="Could not set notification cooldown",
         )
-        self._ensure_ok(payload, "Could not set notification cooldown")
 
     def set_body_detect_time_interval(self, serial: str, channel: int, seconds: int) -> None:
         """Write the raw human detection duration."""
-        payload = self._request_json(
+        self._request_control_json(
             "PUT",
             f"{API_ENDPOINT_DEVCONFIG_BY_KEY}{serial}/{channel}/op",
             params={"key": "BodyDetectTimeInterval", "value": str(seconds)},
-            retry_401=False,
-            allow_redirects=False,
+            message="Could not set human detection duration",
         )
-        self._ensure_ok(payload, "Could not set human detection duration")
+
+    def _guarded_config(
+        self, method: str, serial: str, channel: int, key: str, *, value: str | None = None
+    ) -> JsonDict:
+        """Query-based devconfig variant for a guarded read/modify/write editor."""
+        params = {"key": key} if value is None else {"key": key, "value": value}
+        return self._request_control_json(
+            method,
+            f"{API_ENDPOINT_DEVCONFIG_BY_KEY}{serial}/{channel}/op",
+            params=params,
+            message=f"Could not {method} {key} configuration",
+        )
 
     def get_dev_config(
         self, serial: str, channel: int, key: str, *, max_retries: int = 0

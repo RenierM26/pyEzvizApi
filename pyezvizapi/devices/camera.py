@@ -15,9 +15,16 @@ from pyezvizapi._shared.utils import (
     parse_timezone_value,
     string_to_list,
 )
+from pyezvizapi.cloud.endpoints import API_ENDPOINT_IOT_FEATURE, API_ENDPOINT_TIME_PLAN_INFOS
 from pyezvizapi.constants import BatteryCameraWorkMode, DeviceSwitchType
-from pyezvizapi.devices import _light_windows, _parking, _scheduled_light
-from pyezvizapi.devices._app_config import set_intelligent_app_config
+from pyezvizapi.devices import _light_windows, _lingering, _scheduled_light, _spotlight
+from pyezvizapi.devices._app_config import (
+    LIGHT_PATH,
+    linkage_token,
+    require_loaded_linkage_app,
+    set_intelligent_app_config,
+    video_one_app_resource_id,
+)
 from pyezvizapi.devices._event_recording import (
     RECORDING_PATH,
     recording_resource,
@@ -783,15 +790,18 @@ class EzvizCamera:
             raise ValueError("channel must be a nonnegative integer")
 
     def _message_interval_channel(self, channel: int, device: Mapping[str, Any]) -> int:
-        self._validate_detection_channel(channel)
         info = device.get("deviceInfos")
         category = info.get("deviceSubCategory") if isinstance(info, Mapping) else None
+        if not isinstance(category, str) or not category.strip():
+            raise PyEzvizError("Cannot route notification cooldown without a device subcategory")
         return 2 if category == "C8PF" else channel
 
     def get_device_message_interval(self, *, channel: int) -> int:
         """Read the notification cooldown in seconds."""
+        self._validate_detection_channel(channel)
+        device = self._client.get_device_infos(self._serial)
         payload = self._client.get_alarm_interval(
-            self._serial, self._message_interval_channel(channel, self._device)
+            self._serial, self._message_interval_channel(channel, device)
         )
         return _detection_seconds(payload.get("value"))
 
@@ -810,7 +820,9 @@ class EzvizCamera:
     def get_human_detection_duration(self, *, channel: int) -> int:
         """Read the minimum human detection duration in seconds."""
         self._validate_detection_channel(channel)
-        payload = self._client.get_dev_config(self._serial, channel, "BodyDetectTimeInterval")
+        payload = self._client._guarded_config(  # noqa: SLF001
+            "GET", self._serial, channel, "BodyDetectTimeInterval"
+        )
         return _detection_seconds(payload.get("valueInfo"))
 
     def set_human_detection_duration(self, seconds: int, *, channel: int) -> None:
@@ -838,24 +850,21 @@ class EzvizCamera:
         if type(sound_type) is not int or sound_type not in tokens:
             raise ValueError("Sound type must be 0 (noise), 1 (crying), or 3 (pets)")
         support = SupportExtView.from_camera_data(self._client.get_device_infos(self._serial))
-        if not support.match_any(("548",), (tokens[sound_type],)):
+        if not support.has("548", [tokens[sound_type]]) or (
+            sound_type != 0 and support.has("548", ["-1"])
+        ):
             raise PyEzvizError("Sound type is not advertised")
         config = self.get_sound_detection(channel=channel)
         if type(config.get("db")) is not int:
             raise PyEzvizError("Missing sound detection threshold")
-        config["type"] = sound_type
-        self._client.set_device_key_value(
-            self._serial, channel, "sound_detect_type", json.dumps(config)
-        )
+        if str(config.get("type")) != str(sound_type):
+            config["type"] = sound_type
+            self._write_config(channel, "sound_detect_type", config)
 
     def _loud_noise_uses_legacy_threshold(self) -> bool:
         support = SupportExtView.from_camera_data(self._client.get_device_infos(self._serial))
         flags = {token.strip() for token in str(support.get("549", "")).split(",")} - {""}
-        if (
-            not support.match_any(("548",), ("2",))
-            or "-1" in flags
-            or ("2" not in flags and flags != {"0"})
-        ):
+        if not support.match_any(("548",), ("2",)) or "-1" in flags or "2" not in flags:
             raise PyEzvizError("Loud-noise sensitivity is not advertised")
         return "0" in flags
 
@@ -904,33 +913,44 @@ class EzvizCamera:
             raise PyEzvizError("Loud-noise detection must be selected first")
         sensitivity, threshold = levels[level]
         if legacy:
+            if type(config.get("db")) is not int:
+                raise PyEzvizError("Missing sound detection threshold")
+            if config["db"] == threshold:
+                return
             config["db"] = threshold
-            self._client.set_device_key_value(
-                self._serial, channel, "sound_detect_type", json.dumps(config)
-            )
+            self._write_config(channel, "sound_detect_type", config)
             return
-        result = self._client._request_json(  # noqa: SLF001 - sound-specific form variant
+        self._client._request_control_json(  # noqa: SLF001 - sound-specific form variant
             "PUT",
             f"/v3/devconfig/v1/sensitivity/{self._serial}/{channel}/7/{sensitivity}",
             data={"deviceSerial": self._serial, "channelNo": channel},
-            retry_401=False,
-            allow_redirects=False,
+            message="Could not set loud-noise sensitivity",
         )
-        self._client._ensure_ok(result, "Could not set loud-noise sensitivity")  # noqa: SLF001
 
-    def get_spotlight_auto_exposure_enabled(self) -> bool:
-        """Read the Android spotlight exposure compensation setting on Video/1."""
+    def _spotlight_exposure_config(self) -> Mapping[str, Any]:
         data = self._client.get_spotlight_auto_exposure(self._serial).get("data")
         if not isinstance(data, Mapping) or type(data.get("enabled")) is not bool:
             raise PyEzvizError("Invalid spotlight exposure compensation payload")
-        return data["enabled"]
+        return data
+
+    def get_spotlight_auto_exposure_enabled(self) -> bool:
+        """Read the Android spotlight exposure compensation setting on Video/1."""
+        return self._spotlight_exposure_config()["enabled"]
 
     def set_spotlight_auto_exposure_enabled(self, enabled: bool) -> None:
-        """Set exposure compensation on devices where the property is readable."""
+        """Set exposure compensation only for the advertised, writable auto mode."""
         if type(enabled) is not bool:
             raise ValueError("Expected a boolean exposure compensation state")
-        if self.get_spotlight_auto_exposure_enabled() != enabled:
-            self._client.set_spotlight_auto_exposure(self._serial, enabled)
+        _spotlight.require_exposure_writer(self._client.get_page_list(), self._serial)
+        current = self._spotlight_exposure_config()
+        if current["enabled"] == enabled:
+            return
+        if (
+            current.keys() - {"enabled", "brightnessAdjustmentMode"}
+            or current.get("brightnessAdjustmentMode", "auto") != "auto"
+        ):
+            raise PyEzvizError("Cannot replace unrecognized spotlight exposure settings")
+        self._client.set_spotlight_auto_exposure(self._serial, enabled)
 
     def get_spotlight_brightness(self, *, channel: int) -> int:
         """Read the luminance field from the night-vision object."""
@@ -941,13 +961,18 @@ class EzvizCamera:
         """Adjust brightness after verifying the app's manual slider is available."""
         if type(brightness) is not int or not 20 <= brightness <= 100:
             raise ValueError("Brightness must be an integer from 20 to 100")
+        self._validate_detection_channel(channel)
+        battery, exposure = _spotlight.manual_slider(self._client.get_page_list(), self._serial)
+        if exposure and self.get_spotlight_auto_exposure_enabled():
+            raise PyEzvizError("Turn off spotlight auto exposure before adjusting brightness")
         config = self._notification_config(channel, "NightVision_Model")
-        if str(config.get("graphicType")) == "5" or type(config.get("luminance")) is not int:
+        if (battery and _detection_seconds(config.get("graphicType")) == 5) or type(
+            config.get("luminance")
+        ) is not int:
             raise PyEzvizError("Manual spotlight luminance is unavailable")
-        config["luminance"] = brightness
-        self._client.set_device_key_value(
-            self._serial, channel, "NightVision_Model", json.dumps(config)
-        )
+        if config["luminance"] != brightness:
+            config["luminance"] = brightness
+            self._write_config(channel, "NightVision_Model", config)
 
     def _read_event_config(self, app_id: str, path: str) -> str:
         if not isinstance(app_id, str) or not app_id.strip():
@@ -978,15 +1003,28 @@ class EzvizCamera:
 
     def get_event_light_enabled(self, app_id: str) -> bool:
         """Read the fill-light linkage for one advertised Video/1 app."""
-        payload = self._read_event_config(app_id, "/FillLight/MixFillLightEnabled/prop")
+        payload = self._read_event_config(app_id, LIGHT_PATH)
         if payload not in ("true", "false"):
             raise PyEzvizError("Invalid event light payload")
         return payload == "true"
 
     def set_event_light_enabled(self, app_id: str, enabled: bool) -> None:
-        """Edit a readable linkage. The caller must verify the app is active."""
+        """Change one advertised event linkage, checking loaded apps on managed firmware."""
         if type(enabled) is not bool:
             raise ValueError("Expected a boolean linkage state")
+        token = linkage_token(app_id)
+        device = self._client.get_device_infos(self._serial)
+        flags = SupportExtView.from_camera_data(device)
+        if not flags.has("702", [token]):
+            raise PyEzvizError("The requested event-light row is not advertised")
+        managed = str(flags.get("508", 0))
+        if managed == "1":
+            resource_id = video_one_app_resource_id(device.get("resourceInfos"))
+            require_loaded_linkage_app(
+                self._client.get_intelligent_app_detail(self._serial, resource_id), app_id
+            )
+        elif managed not in ("0", "-1"):
+            raise PyEzvizError("Unknown event-light app management capability")
         if self.get_event_light_enabled(app_id) == enabled:
             return
         set_intelligent_app_config(
@@ -995,7 +1033,7 @@ class EzvizCamera:
             app_id=app_id,
             resource_identifier="Video",
             local_index="1",
-            path="/FillLight/MixFillLightEnabled/prop",
+            path=LIGHT_PATH,
             payload=json.dumps(enabled),
         )
 
@@ -1037,11 +1075,9 @@ class EzvizCamera:
         )
 
     def _read_scheduled_light_location(self, path: str) -> tuple[float, float] | None:
-        response = self._client._request_json(  # noqa: SLF001 - keep the map request on its origin
-            "GET", path, retry_401=False, allow_redirects=False
+        response = self._client._request_control_json(  # noqa: SLF001
+            "GET", path, message="Could not read scheduled-light location"
         )
-        if not self._client._meta_ok(response):  # noqa: SLF001
-            raise PyEzvizError("Could not read scheduled-light location")
         return _scheduled_light.coordinates(response.get("data"))
 
     def _write_scheduled_light_location(self, location: tuple[float, float] | None) -> None:
@@ -1049,11 +1085,12 @@ class EzvizCamera:
         path = self._scheduled_light_location_path(write=True)
         if self._read_scheduled_light_location(path) == _scheduled_light.coordinates(value):
             return
-        response = self._client._request_json(  # noqa: SLF001 - do not redirect or replay coordinates
-            "PUT", path, json_body={"value": value}, retry_401=False, allow_redirects=False
+        self._client._request_control_json(  # noqa: SLF001
+            "PUT",
+            path,
+            json_body={"value": value},
+            message="Could not set scheduled-light location",
         )
-        if not self._client._meta_ok(response):  # noqa: SLF001
-            raise PyEzvizError("Could not set scheduled-light location")
 
     def get_scheduled_light_location(self) -> tuple[float, float] | None:
         """Return (latitude, longitude) in signed degrees, or None when sunrise/sunset is off."""
@@ -1067,25 +1104,30 @@ class EzvizCamera:
         """Turn off sunrise/sunset lighting without changing brightness or weekly windows."""
         self._write_scheduled_light_location(None)
 
+    def _read_light_plan(self, *, for_write: bool) -> ScheduledLightPlan:
+        response = self._client._request_control_json(  # noqa: SLF001
+            "GET",
+            API_ENDPOINT_TIME_PLAN_INFOS,
+            params={"deviceSerial": self._serial, "channelNo": 0, "timingPlanType": 11},
+            message="Could not read scheduled light plan",
+        )
+        return _light_windows.read_plan(response, for_write=for_write)
+
     def get_scheduled_light_plan(self) -> ScheduledLightPlan:
         """Read the legacy Android scheduled light plan on channel zero."""
-        return _light_windows.read_plan(
-            self._client.get_time_plan_infos(self._serial, 0, 11), for_write=False
-        )
+        return self._read_light_plan(for_write=False)
 
     def _writable_light_plan(self, *, require_enabled: bool) -> ScheduledLightPlan:
         device = self._client.get_device_infos(self._serial)
         if str(SupportExtView.from_camera_data(device).get("384")) != "1":
             raise PyEzvizError("Scheduled light is not advertised")
-        plan = _light_windows.read_plan(
-            self._client.get_time_plan_infos(self._serial, 0, 11), for_write=True
-        )
+        plan = self._read_light_plan(for_write=True)
         if require_enabled and not plan["enabled"]:
             raise PyEzvizError("Enable scheduled lighting before editing windows")
         return plan
 
     def _save_light_plan(self, enabled: bool, windows: list[ScheduledLightWindow]) -> None:
-        result = self._client._request_json(  # noqa: SLF001 - legacy light-specific transport
+        self._client._request_control_json(  # noqa: SLF001 - legacy light-specific transport
             "PUT",
             "/v3/devconfig/v3/plan",
             params={
@@ -1095,10 +1137,8 @@ class EzvizCamera:
                 "enable": int(enabled),
                 "timerDefenceQos": json.dumps(windows),
             },
-            retry_401=False,
-            allow_redirects=False,
+            message="Could not set scheduled light plan",
         )
-        self._client._ensure_ok(result, "Could not set scheduled light plan")  # noqa: SLF001
 
     def set_scheduled_light_enabled(self, enabled: bool) -> None:
         """Toggle an existing legacy clock plan without changing its windows."""
@@ -1142,19 +1182,28 @@ class EzvizCamera:
         del windows[_light_windows.index_of(windows, expected)]
         self._save_light_plan(bool(windows), windows)
 
-    def get_human_lingering_duration(self) -> int:
-        """Read the human lingering threshold in seconds on the app's Video/1 route."""
+    def _human_lingering_config(self) -> Mapping[str, Any]:
         data = self._client.get_device_feature_value(
             self._serial, "Video", "HumanDetection", "LongStayTime", local_index="1"
         ).get("data")
-        return _detection_seconds(data.get("staytime") if isinstance(data, Mapping) else None)
+        if not isinstance(data, Mapping):
+            raise PyEzvizError("Invalid human lingering configuration")
+        return data
+
+    def get_human_lingering_duration(self) -> int:
+        """Read the human lingering threshold in seconds on the app's Video/1 route."""
+        return _detection_seconds(self._human_lingering_config().get("staytime"))
 
     def set_human_lingering_duration(self, seconds: int) -> None:
         """Set 0 to 120 seconds after a successful live read of the Video/1 property."""
         if type(seconds) is not int or not 0 <= seconds <= 120:
             raise ValueError("seconds must be an integer between 0 and 120")
-        # A successful same-route read checks support without trusting cached inventory.
-        self.get_human_lingering_duration()
+        self._require_lingering_editor()
+        current = self._human_lingering_config()
+        if _detection_seconds(current.get("staytime")) == seconds:
+            return
+        if current.keys() != {"staytime"}:
+            raise PyEzvizError("Cannot replace unrecognized human lingering fields")
         self._client.set_iot_feature(
             self._serial,
             "Video",
@@ -1164,9 +1213,32 @@ class EzvizCamera:
             {"value": {"staytime": seconds}},
         )
 
+    def _require_lingering_editor(self, *, vehicle_app: str | None = None) -> None:
+        editor = _lingering.editor_resource(
+            self._client.get_page_list(), self._serial, vehicle_app=vehicle_app
+        )
+        detail = self._client.get_intelligent_app_detail(self._serial, editor.resource_id)
+        if vehicle_app is None:
+            _lingering.require_human_app(detail, decoupled=editor.decoupled)
+        else:
+            _lingering.require_vehicle_app(detail, vehicle_app, decoupled=editor.decoupled)
+        if not editor.check_time_lapse:
+            return
+        data = self._client._request_control_json(  # noqa: SLF001
+            "GET",
+            f"{API_ENDPOINT_IOT_FEATURE}{self._serial.upper()}/Video/1/BatCustomSpecial/TimeLapseMode",
+            message="Could not check time-lapse before editing lingering",
+        ).get("data")
+        if (
+            not isinstance(data, Mapping)
+            or type(data.get("enable")) is not int
+            or data["enable"] != 0
+        ):
+            raise PyEzvizError("Cannot edit lingering while time-lapse is active or unknown")
+
     def _read_parking_rules(self) -> object:
         return self._client.get_device_feature_value(
-            self._serial, "Video", "Parking", _parking.PROPERTY, local_index="1"
+            self._serial, "Video", "Parking", _lingering.PROPERTY, local_index="1"
         ).get("data")
 
     def get_vehicle_lingering_duration(self) -> int:
@@ -1195,16 +1267,12 @@ class EzvizCamera:
         Pass the active algorithm's full ID to verify editor availability. The
         setting itself belongs to Video/1, not to an individual algorithm.
         """
-        _parking.validate_selection(seconds, app_id)
-        resource_id, decoupled = _parking.editor_resource(
-            self._client.get_page_list(), self._serial, app_id
-        )
-        detail = self._client.get_intelligent_app_detail(self._serial, resource_id)
-        _parking.require_editor_app(detail, app_id, decoupled=decoupled)
-        value = _parking.updated_rules(self._read_parking_rules(), seconds)
+        _lingering.validate_selection(seconds, app_id)
+        self._require_lingering_editor(vehicle_app=app_id)
+        value = _lingering.updated_rules(self._read_parking_rules(), seconds)
         if value is not None:
             self._client.set_iot_feature(
-                self._serial, "Video", "1", "Parking", _parking.PROPERTY, {"value": value}
+                self._serial, "Video", "1", "Parking", _lingering.PROPERTY, {"value": value}
             )
 
     def get_message_notification_types(self, *, channel: int) -> dict[str, Any]:
@@ -1213,11 +1281,16 @@ class EzvizCamera:
 
     def _notification_config(self, channel: int, key: str) -> dict[str, Any]:
         self._validate_detection_channel(channel)
-        result = self._client.get_dev_config(self._serial, channel, key)
+        result = self._client._guarded_config("GET", self._serial, channel, key)  # noqa: SLF001
         config = decode_json(result.get("valueInfo"))
         if not isinstance(config, dict):
             raise PyEzvizError(f"Missing or invalid {key} configuration")
         return config
+
+    def _write_config(self, channel: int, key: str, config: Mapping[str, Any]) -> None:
+        self._client._guarded_config(  # noqa: SLF001
+            "PUT", self._serial, channel, key, value=json.dumps(config, allow_nan=False)
+        )
 
     def set_message_notification_type(
         self, kind: Literal["pir", "humanoid"], enabled: bool, *, channel: int
@@ -1242,9 +1315,7 @@ class EzvizCamera:
         if str(config.get(kind)) not in ("0", "1"):
             raise PyEzvizError("Missing or invalid notification type state")
         config[kind] = int(enabled)
-        self._client.set_device_key_value(
-            self._serial, channel, "Message_Notify", json.dumps(config)
-        )
+        self._write_config(channel, "Message_Notify", config)
 
     def set_battery_camera_work_mode(self, work_mode: BatteryCameraWorkMode) -> bool:
         """Change work mode for battery powered camera device.

@@ -13,10 +13,8 @@ if TYPE_CHECKING:
     import pyezvizapi._typing.cli as _owner_types
 
 
-def _handle_mqtt(
-    args: _owner_types.argparse.Namespace, client: _owner_types.EzvizClient, *, _owner: _ModuleType
-) -> int:
-    """Migrate the login and listen with durable channel-99 token storage."""
+def login_for_push(args: _owner_types.argparse.Namespace, client: _owner_types.EzvizClient) -> None:
+    """Authenticate either listener using the same bounded verification flow."""
     country = getattr(args, "mfa_country_code", None)
     if country is not None:
         client.get_mfa_channels(country)
@@ -28,6 +26,13 @@ def _handle_mqtt(
         send_mfa=client.send_mfa_code,
         cancel_captcha=client.cancel_captcha,
     )
+
+
+def _handle_mqtt(
+    args: _owner_types.argparse.Namespace, client: _owner_types.EzvizClient, *, _owner: _ModuleType
+) -> int:
+    """Migrate the login and listen with durable channel-99 token storage."""
+    login_for_push(args, client)
     mqtt = client.get_mqtt_client(on_message_callback=_owner._write_json)
     mqtt.connect()
     try:

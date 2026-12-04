@@ -16,9 +16,12 @@ import sys
 import time
 from typing import Any, cast
 
+from pyezvizapi.cli.auth import add_mfa_arguments
+from pyezvizapi.cli.commands.push import login_for_push
 from pyezvizapi.client import EzvizClient
+from pyezvizapi.cloud.identity import has_channel99_login, resolve_brand
 from pyezvizapi.cloud.token_store import save_private_token
-from pyezvizapi.exceptions import EzvizAuthVerificationCode, PyEzvizError
+from pyezvizapi.exceptions import PyEzvizError
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 _LOGGER = logging.getLogger("pyezvizapi.test_mqtt")
@@ -55,6 +58,9 @@ def _save_token_file(path: str | None, token: dict[str, Any]) -> None:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     """Parse standalone listener arguments."""
     parser = argparse.ArgumentParser(prog="test_mqtt")
+    parser.add_argument(
+        "--brand", choices=("ezviz", "beansview"), help="Account brand for a fresh login"
+    )
     parser.add_argument("-u", "--username", required=False, help="Ezviz username")
     parser.add_argument("-p", "--password", required=False, help="Ezviz password")
     parser.add_argument(
@@ -75,6 +81,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="Compatibility flag: tokens are now always saved for channel-99",
     )
+    add_mfa_arguments(parser)
     return parser.parse_args(argv)
 
 
@@ -83,13 +90,18 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     token = _load_token_file(args.token_file)
 
+    try:
+        resolve_brand(token or {}, args.brand)
+        migrated = has_channel99_login(token or {})
+    except PyEzvizError as error:
+        _LOGGER.error("Listener failed: %s", error)
+        return 1
+
     username = args.username
     password = args.password
 
     # If no token and missing username/password, prompt interactively
-    if (not token or token.get("push_profile") != "android-channel99") and (
-        not username or not password
-    ):
+    if not migrated and (not username or not password):
         _LOGGER.info("No token found. Please enter Ezviz credentials")
         username = username or input("Username: ")
         password = password or getpass("Password: ")
@@ -103,17 +115,10 @@ def main(argv: list[str] | None = None) -> int:
             password,
             args.region,
             token=token,
+            brand=args.brand,
             on_token_updated=lambda snapshot: _save_token_file(args.token_file, snapshot),
         )
-        try:
-            client.enable_channel99()
-        except EzvizAuthVerificationCode:
-            mfa_code = input("MFA code required, please input MFA code.\n")
-            try:
-                code_int = int(mfa_code.strip())
-            except ValueError:
-                code_int = None
-            client.enable_channel99(sms_code=code_int)
+        login_for_push(args, client)
 
         mqtt_client = client.get_mqtt_client(on_message_callback=message_handler)
         mqtt_client.connect()

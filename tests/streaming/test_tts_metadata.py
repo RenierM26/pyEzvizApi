@@ -812,3 +812,16 @@ def test_delayed_old_operation_failure_cannot_revoke_new_generation(
         with pytest.raises(PyEzvizError):
             older.result(timeout=5)
     source.require_current(current)
+
+
+
+def test_brand_carried_to_isolated_inventory_request(harness):
+    client, _, state = harness
+    branded = EzvizClient(token={**client.export_token(), "brand": "beansview"})
+    try:
+        _fetch(metadata.TtsMetadataSource(branded))
+        request = state["calls"][-1][1]
+        assert request.headers["appId"] == "NB"
+        assert request.headers["customno"] == "nb"
+    finally:
+        branded.close_session()

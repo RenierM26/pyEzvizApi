@@ -10,6 +10,35 @@ Use `pyezvizapi --help`, `pyezvizapi camera --help`, and
 `pyezvizapi stream local-sdk-dump --help` for the installed version's full flags.
 `python -m pyezvizapi` is an equivalent entry point.
 
+### Beans View login
+
+Select the account brand **before** the command, and use a fresh private
+token file rather than an existing EZVIZ token:
+
+```bash
+pyezvizapi --brand beansview -u YOUR_USERNAME -p YOUR_PASSWORD --token-file beansview.json --save-token devices status
+pyezvizapi --token-file beansview.json --save-token devices status
+```
+
+The second command restores the brand from the saved token. Existing
+unmarked tokens are EZVIZ tokens. Use the normal `--region` option if
+needed; choosing a brand does not choose a region.
+
+For push, run the listener in a private directory. On the first run the
+standalone listener prompts for credentials without putting the password on the
+command line; it stores the migrated token and writes received notifications
+to `mqtt_messages.jsonl`. Later the main CLI can listen with the token alone:
+
+```bash
+python -m pyezvizapi.cli.mqtt_listener --brand beansview --token-file beansview-push.json
+pyezvizapi --token-file beansview-push.json mqtt
+```
+
+Both listeners support the same human-completed CAPTCHA and MFA flow and the
+same `--mfa-channel`, `--mfa-account` and `--mfa-country-code` options.
+If no code was requested, they do not prompt for one. The main `mqtt` command
+takes the same global brand and credential options as the device command above. See [channel-99 validation and limits](channel99.md#beans-view).
+
 ## Login verification
 
 The CLI keeps verification codes as strings, including leading zeros. Select
@@ -22,9 +51,9 @@ pyezvizapi -u YOUR_USERNAME -p YOUR_PASSWORD --mfa-channel sms --save-token devi
 ```
 
 These options also apply to `mqtt` profile migration. A successful code request
-is not proof of delivery. CAPTCHA, terminal management, region selection and
-security-contact flows require recovery in the EZVIZ app; the CLI does not loop
-or send extra codes for them. See [login recovery](auth/login-recovery.md).
+is not proof of delivery. The CLI can display a temporary private image for a
+supported CAPTCHA. Unsupported terminal, region or security-contact challenges
+still require recovery in the app; the CLI does not loop or send extra codes. See [login recovery](auth/login-recovery.md).
 
 ## Command families
 

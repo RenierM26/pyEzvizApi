@@ -17,14 +17,19 @@ from typing import Any, TypedDict, cast
 
 import requests
 
-from pyezvizapi.cloud.auth import discover_services, isolated_session, refresh_credentials
-from pyezvizapi.cloud.identity import resolve_feature_code
+from pyezvizapi.cloud.auth import (
+    RefreshRejected,
+    discover_services,
+    isolated_session,
+    refresh_credentials,
+)
+from pyezvizapi.cloud.identity import channel99_profile, resolve_feature_code
+from pyezvizapi.cloud.responses import is_temporary_status, meta_code, parse_json
 from pyezvizapi.cloud.token import (
     ClientToken as EzvizToken,
     ServiceUrls,
     _push_endpoint,
-    _push_serial,
-    validate_push_token,
+    validated_push_serial,
 )
 from pyezvizapi.constants import (
     ANDROID_PROFILE,
@@ -46,8 +51,11 @@ from pyezvizapi.push.longlink.worker import PushWorker
 from pyezvizapi.push.notifications import EXT_FIELD_NAMES, EXT_INT_FIELDS, decode_notification
 
 __all__ = [
+    "ANDROID_PROFILE",
     "EXT_FIELD_NAMES",
     "EXT_INT_FIELDS",
+    "PUSH_PROFILE",
+    "PUSH_REGISTER",
     "EzvizToken",
     "MQTTClient",
     "MqttData",
@@ -73,6 +81,23 @@ class MqttData(TypedDict):
 # ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
+
+
+def _registration_accepted(response: requests.Response) -> bool:
+    """Return False only for an expired session; separate retries from fatal rejections."""
+    code: int | None = response.status_code
+    if 200 <= response.status_code < 300:
+        try:
+            code = meta_code(parse_json(response))
+        except PyEzvizError:
+            raise EzvizPushFatalError("Invalid channel-99 registration response") from None
+        if code == 200:
+            return True
+    if code in (401, 403):
+        return False
+    if is_temporary_status(code):
+        raise PyEzvizError("Channel-99 registration temporarily unavailable")
+    raise EzvizPushFatalError("Channel-99 registration rejected")
 
 
 class MQTTClient:
@@ -134,6 +159,8 @@ class MQTTClient:
         Raises:
             PyEzvizError: If the provided token is missing required fields.
         """
+        self._profile = channel99_profile(token or {})
+        self._brand = (token or {}).get("brand", "ezviz")
         if not token or not token.get("username"):
             raise PyEzvizError(
                 "Ezviz internal username is required. Ensure EzvizClient.login() was called first."
@@ -166,7 +193,7 @@ class MQTTClient:
         clean_session and keepalive remain accepted for source compatibility;
         channel-99 uses its native clean-session profile and server keepalive.
         """
-        if self._token.get("push_profile") != PUSH_PROFILE:
+        if self._token.get("push_profile") != self._profile.name:
             raise EzvizAuthTokenExpired(
                 "Legacy push registration is no longer supported; migrate with "
                 "EzvizClient.enable_channel99() and persist the returned token"
@@ -208,7 +235,7 @@ class MQTTClient:
             raise PyEzvizError("Channel-99 requires on_token_updated to durably save the token")
         token = cast(dict[str, Any], self._token)
         with self._token_lock:
-            validate_push_token(token, feature_code=self._feature_code)
+            validated_push_serial(token, self._profile, feature_code=self._feature_code)
 
         def save_token(snapshot: dict[str, Any]) -> None:
             assert self._on_token_updated is not None
@@ -224,31 +251,32 @@ class MQTTClient:
             # identity and HTTPS credential. An obsolete attempt must neither
             # overwrite current state nor turn a stale rejection into a fatal error.
             with self._token_lock:
-                validate_push_token(token, feature_code=self._feature_code)
+                serial = validated_push_serial(
+                    token, self._profile, feature_code=self._feature_code
+                )
                 user_id = token["user_id"]
                 session_id = cast(str, token["session_id"])
-                serial = _push_serial(user_id, feature_code=self._feature_code)
                 state = deepcopy(token.get("push_state", {}))
                 if not isinstance(state, dict):
                     raise PyEzvizError("Invalid saved push state")
 
+                def same_identity() -> bool:
+                    return (
+                        token.get("brand", "ezviz") == self._brand
+                        and token.get("push_profile") == self._profile.name
+                        and token.get("user_id") == user_id
+                        and token.get("feature_code") == self._feature_code
+                    )
+
                 def current() -> bool:
                     with self._token_lock:
-                        return (
-                            token.get("user_id") == user_id
-                            and token.get("session_id") == session_id
-                            and token.get("feature_code") == self._feature_code
-                        )
+                        return same_identity() and token.get("session_id") == session_id
 
                 def adopt_session(rotated_session_id: str) -> None:
                     """Keep this attempt current after its own HTTPS refresh."""
                     nonlocal session_id
                     with self._token_lock:
-                        if (
-                            token.get("user_id") != user_id
-                            or token.get("session_id") != rotated_session_id
-                            or token.get("feature_code") != self._feature_code
-                        ):
+                        if not same_identity() or token.get("session_id") != rotated_session_id:
                             raise PyEzvizError("Push credentials changed; reconnect required")
                         session_id = rotated_session_id
 
@@ -302,33 +330,36 @@ class MQTTClient:
         # Isolate requests state from the owner's concurrent polling requests.
         with self._token_lock:
             session = isolated_session(self._session)
-        synchronize_http_headers(
-            session.headers,
-            ANDROID_PROFILE,
-            token["session_id"],
-            scope="profile",
-            feature_code=self._feature_code,
-        )
+            synchronize_http_headers(
+                session.headers,
+                self._profile,
+                token["session_id"],
+                scope="profile",
+                feature_code=self._feature_code,
+            )
         for attempt in range(2):
             with self._token_lock:
                 if is_current is not None and not is_current():
                     return
+                marker = self._profile.registration_marker
+                if marker is not None and token.get("push_register_json") == marker:
+                    return
                 session.headers["sessionId"] = token["session_id"]
+                url = f"https://{token['api_url']}{self._profile.registration_path}"
             response = session.put(
-                f"https://{token['api_url']}/v3/push/token",
-                params=PUSH_REGISTER,
+                url,
+                params=self._profile.registration,
                 timeout=self._timeout,
                 allow_redirects=False,
             )
-            expired = response.status_code in (401, 403)
-            if not expired:
-                response.raise_for_status()
-                code = response.json().get("meta", {}).get("code")
-                if code == 200:
-                    return
-                expired = code in (401, 403)
-            if not expired:
-                raise PyEzvizError("Channel-99 registration rejected")
+            if _registration_accepted(response):
+                if marker is not None:
+                    with self._token_lock:
+                        if is_current is None or is_current():
+                            save_token({**deepcopy(token), "push_register_json": marker})
+                            if is_current is None or is_current():
+                                token["push_register_json"] = marker
+                return
             if attempt or not token.get("rf_session_id"):
                 raise EzvizPushFatalError("Channel-99 session expired; reauthentication required")
             try:
@@ -359,7 +390,7 @@ class MQTTClient:
                         lambda: discover_services(session, token, self._timeout),
                         feature_code=self._feature_code,
                     )
-            except EzvizAuthTokenExpired as error:
+            except (EzvizAuthTokenExpired, RefreshRejected) as error:
                 raise EzvizPushFatalError(
                     "Channel-99 session expired; reauthentication required"
                 ) from error
@@ -368,7 +399,8 @@ class MQTTClient:
                 if (
                     isinstance(cause, requests.HTTPError)
                     and cause.response is not None
-                    and cause.response.status_code in (401, 403)
+                    and 400 <= cause.response.status_code < 500
+                    and not is_temporary_status(cause.response.status_code)
                 ):
                     raise EzvizPushFatalError(
                         "Channel-99 refresh rejected; reauthentication required"

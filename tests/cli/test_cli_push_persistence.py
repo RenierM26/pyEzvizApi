@@ -57,9 +57,13 @@ def test_mqtt_storage_failure_prevents_connection(tmp_path, monkeypatch):
     client.close_session.assert_called_once()
 
 
-def test_saved_push_token_installs_callback_for_non_push_action(tmp_path, monkeypatch):
+@pytest.mark.parametrize("marker", [
+    {"push_profile": "android-channel99"},
+    {"brand": "beansview", "push_profile": "beansview-channel99"},
+])
+def test_saved_push_token_installs_callback_for_non_push_action(tmp_path, monkeypatch, marker):
     path = tmp_path / "token.json"
-    path.write_text(json.dumps({"session_id": "old", "push_profile": "android-channel99"}))
+    path.write_text(json.dumps({"session_id": "old", **marker}))
     client = Mock()
 
     def construct(*args, **kwargs):

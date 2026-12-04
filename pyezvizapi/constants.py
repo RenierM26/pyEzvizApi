@@ -29,6 +29,7 @@ def _generate_unique_code() -> str:
 
 
 FEATURE_CODE = _generate_unique_code()
+TERMINAL_NAME_B64: Final = "SGFzc2lv"  # SDK terminal name: "Hassio"
 XOR_KEY = b"\x0c\x0eJ^X\x15@Rr"
 DEFAULT_TIMEOUT = 25
 MAX_RETRIES = 3
@@ -112,15 +113,56 @@ class HttpProfile:
     DEFAULT_SESSION: ClassVar = object()
 
 
+@dataclass(frozen=True, slots=True)
+class Channel99Profile(HttpProfile):
+    """The app's registration route and native long-link namespace travel together."""
+
+    registration_path: str
+    app_type: str
+    register_on_change: bool = False
+
+    @property
+    def registration_marker(self) -> str | None:
+        """Value the app compares before sending a registration update."""
+        return self.registration["pushRegisterJson"] if self.register_on_change else None
+
+
 WEB_PROFILE: Final = HttpProfile(
     name="web",
     headers=_immutable(REQUEST_HEADER),
     registration=_immutable({}),
 )
-ANDROID_PROFILE: Final = HttpProfile(
+ANDROID_PROFILE: Final = Channel99Profile(
     name="android-channel99",
     headers=_immutable({**REQUEST_HEADER, **_ANDROID_OVERRIDES}),
     registration=_immutable(_ANDROID_REGISTRATION),
+    registration_path="/v3/push/token",
+    app_type="ys7",
+)
+
+# Ordinary account logins opt into push only through enable_channel99().
+BEANSVIEW_PROFILE: Final = HttpProfile(
+    name="beansview",
+    headers=_immutable(
+        {
+            **WEB_PROFILE.headers,
+            "customno": "nb",
+            "appId": "NB",
+            "clientType": "2003",
+            "clientVersion": "1.3.6.1023",
+            "clientNo": "google",
+        }
+    ),
+    registration=_immutable({}),
+)
+
+BEANSVIEW_CHANNEL99_PROFILE: Final = Channel99Profile(
+    name="beansview-channel99",
+    headers=_immutable({**BEANSVIEW_PROFILE.headers, "osVersion": _ANDROID_OVERRIDES["osVersion"]}),
+    registration=ANDROID_PROFILE.registration,
+    registration_path="/v3/push",
+    app_type="NB",
+    register_on_change=True,
 )
 
 # Historical internal names retained while callers migrate to the profile object.

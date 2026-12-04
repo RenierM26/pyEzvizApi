@@ -77,6 +77,11 @@ def meta_code(payload: JsonDict) -> int | None:
     return None
 
 
+def is_temporary_status(code: int | None) -> bool:
+    """HTTP or meta status for which retrying an unchanged request makes sense."""
+    return code in (408, 425, 429) or (code is not None and 500 <= code < 600)
+
+
 def response_code(payload: JsonDict) -> int | str | None:
     """Return a best-effort code from a response for logging.
 

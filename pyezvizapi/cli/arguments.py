@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
+from pyezvizapi.cli.auth import add_mfa_arguments
 from pyezvizapi.cli.commands.lan import add_lan_arguments
 from pyezvizapi.cli.commands.recording_batch import add_recordings_arguments
 from pyezvizapi.constants import LOCAL_SDK_ECDH_DEFAULT_RECEIVER_PORT, BatteryCameraWorkMode
@@ -1575,24 +1576,14 @@ def add_stream_hcnetsdk_command_plan_generate_arguments(subparsers_stream: Any) 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI syntax without account, camera or optional decoder access."""
     parser = argparse.ArgumentParser(prog="pyezvizapi")
+    parser.add_argument(
+        "--brand",
+        choices=("ezviz", "beansview"),
+        help="Account brand for a fresh login (default: saved token brand or ezviz)",
+    )
     parser.add_argument("-u", "--username", required=False, help="Ezviz username")
     parser.add_argument("-p", "--password", required=False, help="Ezviz Password")
-    parser.add_argument(
-        "--mfa-channel",
-        choices=("email", "sms", "voice", "whatsapp", "zalo"),
-        default=None,
-        help="Login verification channel (historical default: email)",
-    )
-    parser.add_argument(
-        "--mfa-country-code",
-        default=None,
-        help="Telephone country code for channel discovery (e.g. 27); required for voice/WhatsApp/Zalo",
-    )
-    parser.add_argument(
-        "--mfa-account",
-        default=None,
-        help="Explicit bound MFA contact if the login response does not provide it",
-    )
+    add_mfa_arguments(parser)
     parser.add_argument(
         "-r",
         "--region",

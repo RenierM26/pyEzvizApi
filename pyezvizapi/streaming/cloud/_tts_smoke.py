@@ -101,7 +101,8 @@ def protected_device_tts_smoke(
     # cannot be changed by the relay reply or a concurrent login refresh.
     login = {
         key: saved_login.get(key)
-        for key in ("api_url", "session_id", "feature_code", "push_profile")
+        for key in ("api_url", "session_id", "feature_code", "push_profile", "brand")
+        if key in saved_login
     }
     account = _login_destination(login)
     return protected_tts_start_stop(

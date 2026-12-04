@@ -42,11 +42,11 @@ from pyezvizapi.streaming.cloud.bootstrap import (
 )
 from pyezvizapi.constants import (
     MAX_RETRIES,
-    PROFILE as PUSH_PROFILE,
     BatteryCameraWorkMode,
     DefenseModeType,
     DeviceSwitchType,
 )
+from pyezvizapi.cloud.identity import has_channel99_login
 from pyezvizapi.exceptions import EzvizAuthVerificationCode, EzvizNoMediaError, PyEzvizError
 from pyezvizapi.streaming.local.hcnetsdk.api import (
     HCNETSDK_COMMAND_PORT_CONTROL_FAMILY,
@@ -1566,10 +1566,13 @@ def main(argv: list[str] | None = None) -> int:
             _LOGGER.error("%s", exp)
             return 1
 
+    brand_options = {"brand": args.brand} if args.brand is not None else {}
     client: EzvizClient | None = None
     if _save_clip_can_run_without_cloud_credentials(args):
         try:
-            client = EzvizClient(args.username, args.password, args.region, token=token)
+            client = EzvizClient(
+                args.username, args.password, args.region, token=token, **brand_options
+            )
             return _handle_save(args, client)
         except PyEzvizError as exp:
             _LOGGER.error("%s", exp)
@@ -1582,22 +1585,18 @@ def main(argv: list[str] | None = None) -> int:
         _LOGGER.error("Provide --token-file (existing) or --username/--password")
         return 2
 
-    persist = (
-        args.save_token
-        or args.action == "mqtt"
-        or bool(token and token.get("push_profile") == PUSH_PROFILE)
-    )
-
     def save(snapshot: dict[str, Any]) -> None:
         _save_token_file(args.token_file, snapshot)
 
     try:
+        persist = args.save_token or args.action == "mqtt" or has_channel99_login(token or {})
         client = EzvizClient(
             args.username,
             args.password,
             args.region,
             token=token,
             on_token_updated=save if persist else None,
+            **brand_options,
         )
         if args.action == "mqtt":
             return _handle_mqtt(args, client)

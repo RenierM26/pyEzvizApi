@@ -428,7 +428,9 @@ def test_identity_bound_device_payloads_never_use_global_identity(
         else:
             client.remote_unlock("SYNTHETIC", "user", 1, use_terminal_bind=False)
     kwargs = captured.call_args.kwargs
-    if operation in ("key", "encryption"):
+    if operation == "key":
+        assert kwargs["data"]()["featureCode"] == FIRST
+    elif operation == "encryption":
         assert kwargs["data"]["featureCode"] == FIRST
     else:
         assert kwargs["json_body"]["unLockInfo"]["bindCode"] == f"{FIRST}user"

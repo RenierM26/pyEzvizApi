@@ -12,6 +12,51 @@ old registration endpoint. Existing polling/API operations remain available.
 The pinned `ha-ezviz` consumer has not implemented these prerequisites; see
 [HA consumer status](home-assistant.md). CLI migration does not migrate HA storage.
 
+## Beans View
+
+Channel 99 is opt-in for a Beans View account. Start with
+`EzvizClient(account, password, brand="beansview", on_token_updated=save_token)`
+and call `enable_channel99()`, or use the [CLI](cli.md#beans-view-login).
+An ordinary Beans View HTTP session still needs a fresh credential login to
+register for push. A migrated token restores both the account brand and the
+`beansview-channel99` profile. Use a separate private store; never relabel an
+EZVIZ token or copy its saved push keys.
+
+The names are not interchangeable:
+
+| Android app | Registration (PUT, query parameters) | Native MQTT username and topic prefix |
+| --- | --- | --- |
+| EZVIZ 7.4.1.0421 | `/v3/push/token` | `MOBILE:ys7:<userId>:<featureCode>` |
+| Beans View 1.3.6.1023 | `/v3/push` | `MOBILE:NB:<userId>:<featureCode>` |
+
+In `com.bvos.videoapp` (version code 35), `PushClientManager` always includes
+channel 99; the extra push parameters are an empty language and protocol
+version 2. A Google/Huawei channel is additional and requires its own provider
+token; the SDK does not request one. `UserApi.registPush` declares the route
+and query fields. Login and refresh already send the two JSON strings as form
+fields, and refresh includes the same base64 terminal name as login.
+`EZPushManager` caches `pushRegisterJson` and suppresses the separate PUT
+when it is unchanged. The SDK saves this value with a successful Beans View
+login, refresh, or registration update. Older tokens without it need at most
+one successful update; an ordinary broker reconnect does not repeat it.
+The app's Retrofit login declaration is v5; the SDK retains its
+existing v6 password login by default, with no automatic downgrade.
+
+`EZPushManager` supplies the literal long-link app type `NB`, the signed-in
+user ID (not their email or a camera serial), the installation ID, and discovery
+from `pushDasDomain` / `pushDasPort`. `LongLinkPushClient` passes them to
+`EzLongLink`. The ARM64 formatter in `libezLongLink.so` produced the SDK's
+identifier for two synthetic inputs, including a 32-character user ID. No
+vendor code, binaries or credentials are distributed here.
+
+**Validation boundary:** Offline tests cover registration, refresh, saved-key
+isolation, broker subscription, and a synthetic alarm reaching the callback.
+For a live check, use an account and camera you own: receive one ordinary
+motion event, stop the listener, restart with only the saved token, and check
+for a second event. A successful account login or a running worker does not
+prove push delivery. Report only success/failure and the stage, not the token
+file, MQTT topic, event payload, or camera identifiers.
+
 ## Migrating a login
 
 A web-profile session cannot simply be reused with different HTTP headers.
@@ -74,10 +119,11 @@ cleans up normally. In Home Assistant, check this method from the integration's
 health/update path and surface the failure; do not block the event loop.
 
 A rejected push registration (HTTP or metadata 401/403) attempts one HTTPS
-refresh through an isolated client, durably saves the rotated token, and retries
-registration. This works for push-only clients without polling. Rejected refresh
-credentials require reauthentication rather than endless reconnect attempts.
-Transient network failures retain the normal reconnect behavior.
+refresh through an isolated client and durably saves the rotated token. That
+refresh also completes Beans View registration; the EZVIZ profile retries its
+registration PUT. Permanent registration rejections and redirects stop the
+worker and surface through `raise_if_failed()`. Network outages, rate limits
+and temporary service errors retain the normal reconnect behavior.
 
 ## Receiving events
 

@@ -1062,6 +1062,7 @@ class EzvizClient:
         data: JsonDict | str | None = None,
         json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
+        allow_redirects: bool = True,
         max_retries: int = 0,
     ) -> requests.Response:
         """Perform an HTTP request with optional 401 retry via re-login.
@@ -1090,6 +1091,7 @@ class EzvizClient:
                     data=data,
                     json=json_body,
                     timeout=bounded_request_timeout(self._timeout),
+                    **({} if allow_redirects else {"allow_redirects": False}),
                 )
             req.raise_for_status()
         except requests.HTTPError as err:
@@ -1108,6 +1110,7 @@ class EzvizClient:
                     json_body=json_body,
                     retry_401=retry_401,
                     max_retries=max_retries + 1,
+                    **({} if allow_redirects else {"allow_redirects": False}),
                 )
             raise HTTPError from err
         else:
@@ -1234,6 +1237,7 @@ class EzvizClient:
         data: JsonDict | str | None = None,
         json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
+        allow_redirects: bool = True,
         max_retries: int = 0,
     ) -> JsonDict:
         """Perform request and parse JSON in one step."""
@@ -1246,7 +1250,10 @@ class EzvizClient:
                 json_body=json_body,
                 retry_401=retry_401,
                 max_retries=max_retries,
+                **({} if allow_redirects else {"allow_redirects": False}),
             )
+        if not allow_redirects and 300 <= resp.status_code < 400:
+            raise PyEzvizError("Unexpected redirect from EZVIZ API")
         payload = self._parse_json(resp)
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(
@@ -1258,6 +1265,30 @@ class EzvizClient:
                 ", ".join(sorted(payload.keys())),
             )
         return payload
+
+    def _request_control_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        message: str,
+        params: JsonDict | None = None,
+        data: JsonDict | None = None,
+        json_body: JsonDict | None = None,
+    ) -> JsonDict:
+        """Send a v3 editor request once, on-origin; only meta.code acknowledges it."""
+        result = self._request_json(
+            method,
+            path,
+            params=params,
+            data=data,
+            json_body=json_body,
+            retry_401=False,
+            allow_redirects=False,
+        )
+        if not self._meta_ok(result):
+            raise PyEzvizError(f"{message}: {self._response_summary(result)}")
+        return result
 
     def _retry_json(
         self,
@@ -2513,6 +2544,79 @@ class EzvizClient:
             self, serial, local_index, max_retries=max_retries, _owner=_sys.modules[__name__]
         )
 
+    @staticmethod
+    def _spotlight_auto_exposure_path(serial: str) -> str:
+        return (
+            f"{API_ENDPOINT_IOT_FEATURE}{serial}/Video/1/"
+            "SupplementLightMgr/ImageSupplementLightEventIntelligenceModeParams"
+        )
+
+    def get_spotlight_auto_exposure(self, serial: str) -> JsonDict:
+        """Read the Video/1 spotlight exposure property."""
+        return self._request_control_json(
+            "GET",
+            self._spotlight_auto_exposure_path(serial),
+            message="Could not read spotlight exposure compensation",
+        )
+
+    def set_spotlight_auto_exposure(self, serial: str, enabled: bool) -> None:
+        """Write the Video/1 spotlight exposure property."""
+        if type(enabled) is not bool:
+            raise ValueError("Expected a boolean exposure compensation state")
+        self._request_control_json(
+            "PUT",
+            self._spotlight_auto_exposure_path(serial),
+            json_body={"value": {"enabled": enabled, "brightnessAdjustmentMode": "auto"}},
+            message="Could not set spotlight exposure compensation",
+        )
+
+    def get_alarm_interval(self, serial: str, channel: int) -> JsonDict:
+        """Read the notification cooldown for an explicit channel."""
+        return self._request_control_json(
+            "GET",
+            "/v3/unifiedmsg/alarm-interval",
+            params={"deviceSerial": serial, "channelNo": channel, "deviceSync": 0},
+            message="Could not read notification cooldown",
+        )
+
+    def set_alarm_interval(
+        self, serial: str, channel: int, seconds: int, *, device_sync: bool
+    ) -> None:
+        """Set the raw notification cooldown in seconds."""
+        self._request_control_json(
+            "POST",
+            "/v3/unifiedmsg/alarm-interval",
+            params={
+                "deviceSerial": serial,
+                "channelNo": channel,
+                "deviceSync": int(device_sync),
+                "interval": seconds,
+            },
+            data={},
+            message="Could not set notification cooldown",
+        )
+
+    def set_body_detect_time_interval(self, serial: str, channel: int, seconds: int) -> None:
+        """Write the raw human detection duration."""
+        self._request_control_json(
+            "PUT",
+            f"{API_ENDPOINT_DEVCONFIG_BY_KEY}{serial}/{channel}/op",
+            params={"key": "BodyDetectTimeInterval", "value": str(seconds)},
+            message="Could not set human detection duration",
+        )
+
+    def _guarded_config(
+        self, method: str, serial: str, channel: int, key: str, *, value: str | None = None
+    ) -> JsonDict:
+        """Query-based devconfig variant for a guarded read/modify/write editor."""
+        params = {"key": key} if value is None else {"key": key, "value": value}
+        return self._request_control_json(
+            method,
+            f"{API_ENDPOINT_DEVCONFIG_BY_KEY}{serial}/{channel}/op",
+            params=params,
+            message=f"Could not {method} {key} configuration",
+        )
+
     def get_dev_config(
         self, serial: str, channel: int, key: str, *, max_retries: int = 0
     ) -> JsonDict:
@@ -3582,6 +3686,29 @@ class EzvizClient:
         return _settings.set_answer_call(
             self, serial, enable, max_retries, _owner=_sys.modules[__name__]
         )
+
+    def get_intelligent_app_detail(self, serial: str, resource_id: str) -> JsonDict:
+        """Read ability configs and native app states for an opaque pagelist resource ID."""
+        if not all(
+            isinstance(part, str)
+            and part.strip()
+            and part == part.strip()
+            and part not in (".", "..")
+            for part in (serial, resource_id)
+        ):
+            raise ValueError("Expected a device serial and a nonempty resource ID")
+        path = f"/v3/intelligent-app/devicedetail/{quote(serial, safe='')}/{quote(resource_id, safe='')}"
+        result = self._request_json(
+            "GET",
+            path,
+            params={"language": self._session.headers["language"]},
+            retry_401=False,
+            allow_redirects=False,
+        )
+        data = result.get("data")
+        if not self._meta_ok(result) or not isinstance(data, dict):
+            raise PyEzvizError("Could not read intelligent app detail")
+        return data
 
     def manage_intelligent_app(
         self,

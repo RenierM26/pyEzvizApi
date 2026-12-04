@@ -485,11 +485,11 @@ def audition_request(
     fields = {"deviceSerial": serial, "channelNo": channel, "request": request, "data": payload}
     # The Android audition action puts its inputs in the query. Keep form
     # encoding for other legacy operations exposed through this generic API.
-    arguments = {"params": fields} if request == "audition" else {"data": fields}
     json_output = self._request_json(
         "POST",
         _owner.API_ENDPOINT_DEVCONFIG_OP,
-        **arguments,
+        params=fields if request == "audition" else None,
+        data=None if request == "audition" else fields,
         retry_401=True,
         max_retries=max_retries,
     )
@@ -597,7 +597,25 @@ def _iot_request(  # noqa: PLR0913 -- explicit runtime context plus retained sig
     req = _owner.requests.Request(
         method=method, url=self._url(path), headers=headers, data=data
     ).prepare()
-    resp = self._send_prepared(req, retry_401=True, max_retries=max_retries)
+    if (
+        endpoint == _owner.API_ENDPOINT_IOT_ACTION
+        and domain_id == "IntelligentAPP"
+        and action_id in ("QueryAppFunctionCfgs", "ModifyAppFunctionCfgs")
+    ) or (
+        endpoint == _owner.API_ENDPOINT_IOT_FEATURE
+        and (resource_identifier, local_index) == ("Video", "1")
+        and (domain_id, action_id)
+        in {
+            ("Parking", "ParkingRuleParams"),
+            ("HumanDetection", "LongStayTime"),
+        }
+    ):
+        # Do not replay a guarded edit after its preflight or send session headers to a redirect.
+        resp = self._send_prepared(req, retry_401=False, allow_redirects=False)
+        if 300 <= resp.status_code < 400:
+            raise _owner.PyEzvizError("Unexpected redirect from EZVIZ API")
+    else:
+        resp = self._send_prepared(req, retry_401=True, max_retries=max_retries)
     json_output = self._parse_json(resp)
     if not self._meta_ok(json_output):
         raise _owner.PyEzvizError(f"{error_message}: Got {self._response_summary(json_output)})")

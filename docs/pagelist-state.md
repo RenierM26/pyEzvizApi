@@ -51,7 +51,7 @@ does not authorize a generic key/value write.
 | `STATUS.alarmSoundMode` | `set_alarm_sound_mode` for advertised basic tones; `alarm_sound` is the legacy setter | This is a reported mode, not a switch or a list of choices. Use `alarm_sound_options` for supported basic tones. Raw `5` remains `UNKNOWN`; Android's fallback label does not make it writable. See [reported alarm sound modes](audio-controls.md#reported-alarm-sound-modes). |
 | `deviceInfos.offlineNotify` | `set_offline_notification` | Device notification setting; distinct from channel switch 26. No universal numeric gate verified. |
 | `NODISTURB.alarmEnable`, `callingEnable` | `do_not_disturb` / `set_answer_call` only where their notification contract matches | These raw fields describe suppression; the camera projection inverts them for push notifications. Verify the matching control, not the raw boolean alone. |
-| `TIME_PLAN` | `set_time_plan_infos` | Match the plan type and resource; a returned plan is not a general scheduling capability. |
+| `TIME_PLAN` | `set_time_plan_infos` for traced timer types | A returned plan is not proof it can be edited. In particular, type 1 is not a verified weekly SD recording writer. |
 | `STATUS.optionals.AlgorithmInfo` | `set_algorithm_param`, or `set_detection_sensitivity` for its separate sensitivity contract | HA: `504` plus matching subtype/channel for PIR/human algorithm settings; `61` and matching subtype or model-specific condition for sensitivity. |
 | `STATUS.optionals.Alarm_DetectHumanCar` | `set_alarm_detect_human_car`; deprecated `set_detection_mode` is an alias for this legacy writer only | HA uses capability `224`. The alias does not select the advanced route. |
 | `STATUS.optionals.Alarm_AdvancedDetect` | `set_alarm_advanced_detect` (call explicitly for the advanced variant) | HA uses capability `534` with work-mode context. Do not assume the legacy and advanced mode values are interchangeable. |
@@ -344,8 +344,8 @@ and the [pagelist fixture](../tests/fixtures/page_list_response.json).
 ### Fixture coverage: status optionals
 
 - **Mapped above:** `Alarm_AdvancedDetect`, `Alarm_DetectHumanCar`, `Alarm_Light`, `AlgorithmInfo`, `ChimeMusic`, `CustomVoice_Volume`, `NightVision_Model`, `OSD`, `Record_Mode`, `batteryCameraWorkMode`, `device_ICR_DSS`, `device_bell`, `display_mode`, `inverse_mode`, `IndicatorLight`.
-- **Reported telemetry or metadata; no setter inferred:** `4G_Info`, `Battery_WorkStatus`, `DB_Chime_ConnInfo`, `OnlineStatus`, `Route_LinkageStatus`, `StorageFirstRecordTime`, `cloudChannelList`, `diskCapacity`, `diskCid`, `diskHealth`, `hfullViewURL`, `kms_version`, `lastUpgradeTime`, `latestUnbandTime`, `latestUnbindTime`, `networkingMode`, `powerRemaining`, `powerStatus`, `powerType`, `superState`, `updateCode`, `updateProcessExtend`, `wanIp`.
-- **Unmapped setting or ambiguous field:** `Alarm_Interval`, `Auto_night_vision`, `BodyDetectTimeInterval`, `CustomVoice`, `ICR`, `OneClickMute`, `PresetEffect`, `ROI`, `RecordCoverStorage`, `Remind_Way`, `SpeakerConfig`, `Temperature_Threshold`, `daylightSavingTime`, `device_auto_rouse`, `device_screen_lightness`, `device_screen_overtime`, `device_static_DNS`, `device_video_time`, `device_wifi_mode`, `gesture_remind_type`, `image_para`, `language`, `lightcamera_delay_off`, `preset`, `pri_cover_area`, `returnToPoint`, `sound_detect_type`, `talkMode`, `talk_speaker_volume`, `timeFormat`, `timeZone`, `tzCode`, `video_para`, `voiceIndex`.
+- **Reported telemetry or metadata; no setter inferred:** `4G_Info`, `Battery_WorkStatus`, `DB_Chime_ConnInfo`, `OnlineStatus`, `RecordCoverStorage`, `Route_LinkageStatus`, `StorageFirstRecordTime`, `cloudChannelList`, `diskCapacity`, `diskCid`, `diskHealth`, `hfullViewURL`, `kms_version`, `lastUpgradeTime`, `latestUnbandTime`, `latestUnbindTime`, `networkingMode`, `powerRemaining`, `powerStatus`, `powerType`, `superState`, `updateCode`, `updateProcessExtend`, `wanIp`.
+- **Unmapped setting or ambiguous field:** `Alarm_Interval`, `Auto_night_vision`, `BodyDetectTimeInterval`, `CustomVoice`, `ICR`, `OneClickMute`, `PresetEffect`, `ROI`, `Remind_Way`, `SpeakerConfig`, `Temperature_Threshold`, `daylightSavingTime`, `device_auto_rouse`, `device_screen_lightness`, `device_screen_overtime`, `device_static_DNS`, `device_video_time`, `device_wifi_mode`, `gesture_remind_type`, `image_para`, `language`, `lightcamera_delay_off`, `preset`, `pri_cover_area`, `returnToPoint`, `sound_detect_type`, `talkMode`, `talk_speaker_volume`, `timeFormat`, `timeZone`, `tzCode`, `video_para`, `voiceIndex`.
 
 ### Mute schedules and app tracking
 
@@ -399,6 +399,38 @@ and the [pagelist fixture](../tests/fixtures/page_list_response.json).
   app call or validate a LAN setter. None of these establishes how to
   edit the on-device weekly schedule or change storage allocation through
   the camera cloud API.
+- In Android 7.6.9.1104, the SD-card detail page's **recording time** is
+  `firstRecordTime`, a display-only timestamp. Replaying the SD mode picker
+  offline produced only `Record_Mode` or switch 29 writes; its work-mode link
+  opens battery settings. The native `TimePlanType` enum names type 1
+  `DEVICE_RECORD_PLAN`, and the pagelist fixture contains channel-0 type-1
+  entries with seven `weekPlans`. Neither establishes that saving a type-1
+  timer edits `Video/.../TimingRecord/RecordSchedule`. No matching save
+  action was found in the packaged app. Before adding a writer, obtain a
+  save request and readback from a camera with the weekly SD editor; check
+  that changing one weekday preserves other blocks and track settings.
+  All 19 devices in the pagelist fixture report a type-1 timer, but none
+  reports a matching `RecordSchedule` value in `FEATURE_INFO`; those
+  timers cannot serve as a before/after recording-track capture.
+  `AddScheduleRecordTask` takes a date range and sampling interval,
+  not a weekday selection. The RS20 Pro robot's similarly named
+  `timingRecordPanel` starts a duration-based video, not a weekly plan.
+- **SD allocation:** The EB3-R200 profile (V5.4.0 build 250522) describes
+  `recordRatio` and the read-only `effctiveratio` as percentages from 0 to
+  30, and `overribeEnabled` as a boolean. The fixture reports `0`, `0` and
+  `false` respectively, not the profile's default percentages of 20.
+  In Android 7.6.9.1104, replaying the three packaged NAS allocation
+  callbacks produced `HDD.SetHDDQuota` with `channel: 1` and an **absolute**
+  `videoQuota`, not an SD percentage. The native player's similarly named
+  `updateRecordCoverStorage` updates a status object used by the playback
+  format prompt; it does not send an allocation request. Neither path
+  establishes how to write `TimingRecord.ScheduleRecordParams`. A writer
+  also cannot be inferred from the camera's `timeLapseSpace.js`: despite
+  its name, that editor sets the sampling interval of
+  `BatCustomSpecial.TimeLapseMode`. The allocation schema requires both
+  `recordRatio` and `overribeEnabled`; only the effective share is
+  explicitly read-only. A camera SD allocation writer needs a save and readback
+  showing what happens to both the share and the overwrite setting.
 - Both `soundSelect.js` and `sd7SoundSelect.js` pass the serial, current
   custom index and optional serialized voice list to
   `EzvizRNBridge.pushCustomSoundBellSetting`. They consume
@@ -460,7 +492,7 @@ IoT methods alone do not qualify a property.
 | `Video.ImageBacklight` | [`WDR`](#wdr-iot-level-cloud-switch-and-lan-byte) |
 | `Video.ImageEnhance` | `LowLightImageEnhanceCfg` |
 | `Video.ImageExposure` | `AntiBandingParams` |
-| `Video.InfoMgr` | `DeviceLongitudeLatitude` |
+| `Video.InfoMgr` | [`DeviceLongitudeLatitude` for sunrise/sunset lighting](detection-and-outlet-controls.md#sunrisesunset-lighting); a reported value alone is not evidence of editor support. |
 | `Video.IntelligentAPP` | `DownloadedAPP`, `DynamicReservedResource` |
 | `Video.KeypadMgr` | `KeypadLinkageParam` |
 | `Video.LaserMgr` | `LaserLinkSwitch`, `LaserSwitch` |
@@ -477,7 +509,7 @@ IoT methods alone do not qualify a property.
 | `Video.PTZMasterSlaveTrace` | `LinkedTrackingAdvancedCfg` |
 | `Video.PTZPreset` | `AutoCruisingParams` |
 | `Video.PTZTrace` | `AutoTraceParams`: `devices.settings.set_tracking_zoom_enabled` writes only `trackZoomEnabled` on Video/1. The app requires the matching product-profile property and active tracking; this does not enable tracking. |
-| `Video.Parking` | `ParkingRuleParams` |
+| `Video.Parking` | `ParkingRuleParams`; do not infer a writable rule ID from a summary. See [vehicle lingering](detection-and-outlet-controls.md#vehicle-lingering-when-a-write-is-safe-to-attempt). |
 | `Video.PetInteraction` | `LaserFunnyPetMode`, `PetVoiceBroadcastCfg` |
 | `Video.PowerMgr` | `BatteryDetails` |
 | `Video.RGBLightCtrl` | `RGBLightEnable` |

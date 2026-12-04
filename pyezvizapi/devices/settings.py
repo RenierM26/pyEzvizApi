@@ -599,7 +599,11 @@ def get_recording_schedule(
 def get_recording_storage_params(
     client: EzvizClient, serial: str, *, channel: CameraChannel
 ) -> dict[str, Any]:
-    """Read storage allocation and overwrite settings, not schedule slots."""
+    """Read the SD allocation fields as reported, without applying profile defaults.
+
+    On EB3-R200, ``recordRatio`` is the configured share and ``effctiveratio``
+    the effective share. ``overribeEnabled`` is the device's overwrite flag.
+    """
     return _read_timing_record(client, serial, channel, "ScheduleRecordParams")
 
 

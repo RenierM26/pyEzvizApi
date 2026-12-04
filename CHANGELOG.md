@@ -7,6 +7,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add weekly scheduled-light window editing and smart-outlet weekly timers,
+  countdown, and energy history. Window edits preserve sibling windows.
+- Add a guarded vehicle-lingering duration setter for cameras reporting a
+  single standard parking rule 10. Multi-rule configurations remain read-only.
+- Add camera helpers to read, set, or clear the sunrise/sunset lighting
+  location without changing scheduled brightness or weekly timer windows.
+- Add guarded per-event recording control for active Video/1 detection algorithms
+  on cameras with working storage and an eligible recording mode.
 - Add Android-backed battery telemetry and health, capability-aware work modes
   and Custom schedules, timed wake-up and time-lapse, charge history and
   remaining-life estimates, Peak mode, and battery accessory management.

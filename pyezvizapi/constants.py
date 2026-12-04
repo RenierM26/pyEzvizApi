@@ -112,18 +112,28 @@ class HttpProfile:
     DEFAULT_SESSION: ClassVar = object()
 
 
+@dataclass(frozen=True, slots=True)
+class Channel99Profile(HttpProfile):
+    """The app's registration route and native long-link namespace travel together."""
+
+    registration_path: str
+    app_type: str
+
+
 WEB_PROFILE: Final = HttpProfile(
     name="web",
     headers=_immutable(REQUEST_HEADER),
     registration=_immutable({}),
 )
-ANDROID_PROFILE: Final = HttpProfile(
+ANDROID_PROFILE: Final = Channel99Profile(
     name="android-channel99",
     headers=_immutable({**REQUEST_HEADER, **_ANDROID_OVERRIDES}),
     registration=_immutable(_ANDROID_REGISTRATION),
+    registration_path="/v3/push/token",
+    app_type="ys7",
 )
 
-# Issue #486: ordinary account HTTP, not Android channel-99 push registration.
+# Ordinary account logins opt into push only through enable_channel99().
 BEANSVIEW_PROFILE: Final = HttpProfile(
     name="beansview",
     headers=_immutable(
@@ -137,6 +147,14 @@ BEANSVIEW_PROFILE: Final = HttpProfile(
         }
     ),
     registration=_immutable({}),
+)
+
+BEANSVIEW_CHANNEL99_PROFILE: Final = Channel99Profile(
+    name="beansview-channel99",
+    headers=_immutable({**BEANSVIEW_PROFILE.headers, "osVersion": _ANDROID_OVERRIDES["osVersion"]}),
+    registration=ANDROID_PROFILE.registration,
+    registration_path="/v3/push",
+    app_type="NB",
 )
 
 # Historical internal names retained while callers migrate to the profile object.

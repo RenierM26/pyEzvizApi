@@ -42,12 +42,11 @@ from pyezvizapi.streaming.cloud.bootstrap import (
 )
 from pyezvizapi.constants import (
     MAX_RETRIES,
-    PROFILE as PUSH_PROFILE,
     BatteryCameraWorkMode,
     DefenseModeType,
     DeviceSwitchType,
 )
-from pyezvizapi.cloud.identity import require_ezviz_push
+from pyezvizapi.cloud.identity import has_channel99_login
 from pyezvizapi.exceptions import EzvizAuthVerificationCode, EzvizNoMediaError, PyEzvizError
 from pyezvizapi.streaming.local.hcnetsdk.api import (
     HCNETSDK_COMMAND_PORT_CONTROL_FAMILY,
@@ -1586,16 +1585,11 @@ def main(argv: list[str] | None = None) -> int:
         _LOGGER.error("Provide --token-file (existing) or --username/--password")
         return 2
 
-    persist = (
-        args.save_token
-        or args.action == "mqtt"
-        or bool(token and token.get("push_profile") == PUSH_PROFILE)
-    )
-
     def save(snapshot: dict[str, Any]) -> None:
         _save_token_file(args.token_file, snapshot)
 
     try:
+        persist = args.save_token or args.action == "mqtt" or has_channel99_login(token or {})
         client = EzvizClient(
             args.username,
             args.password,
@@ -1605,8 +1599,6 @@ def main(argv: list[str] | None = None) -> int:
             **brand_options,
         )
         if args.action == "mqtt":
-            # Reject before optional MFA-channel discovery in the push command.
-            require_ezviz_push(brand_options or token or {})
             return _handle_mqtt(args, client)
         _login(
             client,

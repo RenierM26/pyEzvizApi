@@ -10,9 +10,8 @@ import requests
 
 from pyezvizapi.client import EzvizClient
 from pyezvizapi.cloud.auth import fetch_login_public_key
-from pyezvizapi.constants import BEANSVIEW_PROFILE, WEB_PROFILE
-from pyezvizapi.exceptions import EzvizLoginError, PyEzvizError
-from pyezvizapi.push.mqtt import MQTTClient
+from pyezvizapi.constants import WEB_PROFILE
+from pyezvizapi.exceptions import EzvizAuthTokenExpired, EzvizLoginError, PyEzvizError
 from tests.conftest import LOGIN_PUBLIC_KEY
 
 BEANS = {
@@ -165,6 +164,8 @@ def test_prepared_and_legacy_requests_use_brand_without_affecting_other_clients(
         ({"session_id": "legacy"}, "beansview"),
         ({"brand": "beansview", "push_profile": "android-channel99"}, None),
         ({"brand": "beansview", "push_state": {"counter": 1}}, None),
+        ({"push_profile": "beansview-channel99"}, None),
+        ({"brand": "ezviz", "push_profile": "beansview-channel99"}, None),
     ],
 )
 def test_invalid_mixed_or_relabelled_identity_refused_before_transport(monkeypatch, token, brand):
@@ -175,17 +176,79 @@ def test_invalid_mixed_or_relabelled_identity_refused_before_transport(monkeypat
     assert token == before
 
 
-def test_no_beansview_push_registration_or_side_effects(wire):
+def test_branded_http_token_is_not_already_a_push_login(wire):
     sent, _ = wire
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient(
+        token={"api_url": REGION, "brand": "beansview", "session_id": "web", "username": "user"},
+        on_token_updated=snapshots.append,
+    )
+    before = client.export_token()
+    with pytest.raises(EzvizAuthTokenExpired, match="fresh credential login"):
+        client.enable_channel99()
+    push = client.get_mqtt_client()
+    with pytest.raises(EzvizAuthTokenExpired, match="enable_channel99"):
+        push.connect()
+    assert not snapshots and not sent and client.export_token() == before
+
+
+@pytest.mark.parametrize("raw_id", [None, True, 1.5, "", "x" * 33, "bad:id"])
+def test_branded_migration_never_saves_an_unusable_account_id(wire, raw_id):
+    sent, replies = wire
     snapshots: list[dict[str, Any]] = []
     client = EzvizClient(
         "user", "password", REGION, brand="beansview", on_token_updated=snapshots.append
     )
-    before = client.export_token()
-    for operation in (client.enable_channel99, client.get_mqtt_client):
-        with pytest.raises(PyEzvizError, match="not supported for Beans View"):
-            operation()
-    with requests.Session() as session, pytest.raises(PyEzvizError, match="Beans View"):
-        MQTTClient({**before, "username": "user"}, session)
-    assert not snapshots and not sent and client.export_token() == before
-    assert not BEANSVIEW_PROFILE.registration
+    replies.extend([KEY, {**OK, "loginUser": {"username": "user", "userId": raw_id}}])
+    with pytest.raises(PyEzvizError, match=r"user ID|User ID"):
+        client.enable_channel99()
+    assert not snapshots and not client.export_token().get("session_id") and len(sent) == 2
+
+
+def test_branded_push_migration_saves_separate_identity_across_regions_and_refresh(wire):
+    sent, replies = wire
+    snapshots: list[dict[str, Any]] = []
+    feature = "ab" * 16
+    client = EzvizClient(
+        "user",
+        "password",
+        token={
+            "api_url": "first.example.invalid",
+            "brand": "beansview",
+            "session_id": "old",
+            "rf_session_id": "old-refresh",
+        },
+        feature_code=feature,
+        on_token_updated=snapshots.append,
+    )
+    replies.extend(
+        [
+            KEY,
+            {"meta": {"code": 1100}, "loginArea": {"apiDomain": REGION}},
+            KEY,
+            {**OK, "loginUser": {"username": "user", "userId": "uid"}},
+            SERVICES,
+        ]
+    )
+    migrated = client.enable_channel99()
+    assert migrated["push_profile"] == "beansview-channel99" and migrated["user_id"] == "uid"
+    assert [r.method for r in sent] == ["GET", "POST", "GET", "POST", "GET"]
+    assert all("sessionId" not in r.headers for r in sent[:4])
+    assert [urlsplit(r.url).hostname for r in sent] == ["first.example.invalid"] * 2 + [REGION] * 3
+    restored = EzvizClient(token=json.loads(json.dumps(snapshots[-1])), feature_code=feature)
+    restored.close_session()
+    replies.append(ROTATED)
+    restored.enable_channel99()
+    assert sent[-1].headers["sessionId"] == "first" and sent[-1].method == "PUT"
+    assert [urlsplit(r.url).path for r in [sent[1], sent[3], sent[-1]]] == [
+        "/v3/users/login/v6",
+        "/v3/users/login/v6",
+        "/v3/apigateway/login",
+    ]
+    for request in [sent[1], sent[3], sent[-1]]:
+        form = parse_qs(request.body)
+        assert json.loads(form["pushRegisterJson"][0]) == [{"channel": 99}]
+        assert json.loads(form["pushExtJson"][0]) == {"language": "", "protoVer": "2"}
+    assert all(identity(r) == BEANS and r.headers["featureCode"] == feature for r in sent)
+    assert all(r.headers["osVersion"] == "13" for r in sent)
+    assert restored.export_token()["push_profile"] == "beansview-channel99"

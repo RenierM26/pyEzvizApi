@@ -68,8 +68,10 @@ SDK does not try another brand when credentials are rejected.
 
 An unmarked token retains the historical EZVIZ identity. If you previously
 patched the constants for Beans View, log in once with the preset and use
-a separate token file; do not relabel an old session. Channel-99/MQTT push
-remains EZVIZ-only: the Beans View push registration has not been verified.
+a separate token file; do not relabel an old session. For notifications, pass a
+durable `on_token_updated` callback and call `enable_channel99()` before
+`get_mqtt_client()`. See [Beans View push](channel99.md#beans-view) for
+registration details and what has been tested offline.
 See [issue #486](https://github.com/RenierM26/pyEzvizApi/issues/486) for
 the reporter's tested app version and camera.
 

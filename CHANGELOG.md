@@ -7,8 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
-- Add opt-in Beans View account HTTP identity via `EzvizClient(..., brand="beansview")`
-  or CLI `--brand beansview`, retained across saved sessions and refresh (#486).
+- Add opt-in Beans View account and channel-99 push support via
+  `EzvizClient(..., brand="beansview")` or CLI `--brand beansview`. Branded
+  push registration, saved keys, and MQTT topics stay separate from EZVIZ (#486).
 
 - Add weekly scheduled-light window editing and smart-outlet weekly timers,
   countdown, and energy history. Window edits preserve sibling windows.

@@ -17,6 +17,7 @@ import time
 from typing import Any, cast
 
 from pyezvizapi.client import EzvizClient
+from pyezvizapi.cloud.identity import has_channel99_login, resolve_brand
 from pyezvizapi.cloud.token_store import save_private_token
 from pyezvizapi.exceptions import EzvizAuthVerificationCode, PyEzvizError
 
@@ -55,6 +56,9 @@ def _save_token_file(path: str | None, token: dict[str, Any]) -> None:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     """Parse standalone listener arguments."""
     parser = argparse.ArgumentParser(prog="test_mqtt")
+    parser.add_argument(
+        "--brand", choices=("ezviz", "beansview"), help="Account brand for a fresh login"
+    )
     parser.add_argument("-u", "--username", required=False, help="Ezviz username")
     parser.add_argument("-p", "--password", required=False, help="Ezviz password")
     parser.add_argument(
@@ -83,17 +87,18 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     token = _load_token_file(args.token_file)
 
-    if token and token.get("brand", "ezviz") != "ezviz":
-        _LOGGER.error("Channel-99 push is only supported for EZVIZ accounts")
+    try:
+        resolve_brand(token or {}, args.brand)
+        migrated = has_channel99_login(token or {})
+    except PyEzvizError as error:
+        _LOGGER.error("Listener failed: %s", error)
         return 1
 
     username = args.username
     password = args.password
 
     # If no token and missing username/password, prompt interactively
-    if (not token or token.get("push_profile") != "android-channel99") and (
-        not username or not password
-    ):
+    if not migrated and (not username or not password):
         _LOGGER.info("No token found. Please enter Ezviz credentials")
         username = username or input("Username: ")
         password = password or getpass("Password: ")
@@ -107,17 +112,14 @@ def main(argv: list[str] | None = None) -> int:
             password,
             args.region,
             token=token,
+            brand=args.brand,
             on_token_updated=lambda snapshot: _save_token_file(args.token_file, snapshot),
         )
         try:
             client.enable_channel99()
         except EzvizAuthVerificationCode:
-            mfa_code = input("MFA code required, please input MFA code.\n")
-            try:
-                code_int = int(mfa_code.strip())
-            except ValueError:
-                code_int = None
-            client.enable_channel99(sms_code=code_int)
+            mfa_code = input("MFA code required, please input MFA code.\n").strip()
+            client.enable_channel99(sms_code=mfa_code)
 
         mqtt_client = client.get_mqtt_client(on_message_callback=message_handler)
         mqtt_client.connect()

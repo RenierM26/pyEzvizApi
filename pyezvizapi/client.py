@@ -62,7 +62,7 @@ from pyezvizapi.cloud.challenges import (
     PHONE_CHANNELS,
     parse_channels,
 )
-from pyezvizapi.cloud.identity import Brand, require_ezviz_push, resolve_brand
+from pyezvizapi.cloud.identity import Brand, channel99_profile, has_channel99_login, resolve_brand
 from pyezvizapi.cloud.login import (
     LoginVerification,
     _MfaChannelPolicy,
@@ -877,10 +877,12 @@ class EzvizClient:
                 self._on_token_updated(deepcopy(dict(self._token)))
 
     def _restore_push_login(self, previous: dict[str, Any], user: dict[str, Any]) -> None:
-        if previous.get("push_profile") != PUSH_PROFILE:
+        if not has_channel99_login(previous):
             return
-        self._token["push_profile"] = PUSH_PROFILE
-        self._token["user_id"] = str(user["userId"])
+        raw_id = user.get("userId")
+        self._token["user_id"] = _compat_module_3.push_user_id(
+            str(raw_id) if type(raw_id) is int else raw_id, channel99_profile(previous)
+        )
         if previous.get("user_id") != self._token["user_id"]:
             self._token.pop("push_state", None)
 
@@ -918,6 +920,9 @@ class EzvizClient:
                 )
                 self._captcha_state.clear()
                 session_id = str(json_result["loginSession"]["sessionId"])
+                self._restore_push_login(
+                    cast(dict[str, Any], previous_push), json_result["loginUser"]
+                )
                 self._token.update(
                     {
                         "session_id": session_id,
@@ -937,9 +942,6 @@ class EzvizClient:
                 # A fresh login may change profile/region. Never persist old discovery
                 # alongside new credentials: a failed lookup must be retried on resume.
                 self._token.pop("service_urls", None)
-                self._restore_push_login(
-                    cast(dict[str, Any], previous_push), json_result["loginUser"]
-                )
                 self._notify_token_updated()
 
                 self._token["service_urls"] = self.get_service_urls()
@@ -973,7 +975,6 @@ class EzvizClient:
 
     def _post_login(self, smscode: str | None, *, image_code: str | None = None) -> JsonDict:
         """Construct one regional credential request, including a freshly fetched key."""
-        push_enabled = self._token.get("push_profile") == PUSH_PROFILE
         endpoint, password = self._login_credentials()
         payload = {
             "account": self.account,
@@ -987,8 +988,7 @@ class EzvizClient:
 
         if image_code is not None:
             payload["imageCode"] = image_code
-        if push_enabled:
-            payload.update(ANDROID_PROFILE.registration)
+        payload.update(profile_for_token(self._token).registration)
         try:
             req = budgeted_http_call(
                 self._session,
@@ -1406,7 +1406,7 @@ class EzvizClient:
         image_code = self._captcha_state.consume(
             captcha, captcha_code, self._captcha_context(_CaptchaPurpose.LOGIN)
         )
-        if not migrate or self._token.get("push_profile") == PUSH_PROFILE:
+        if not migrate or has_channel99_login(self._token):
             validate_feature_code(cast(dict[str, Any], self._token), feature_code=self.feature_code)
         return code, image_code
 
@@ -3511,18 +3511,18 @@ class EzvizClient:
     ) -> JsonDict:
         """Prepare an Android-profile login for channel-99 push.
 
-        Legacy web-profile tokens require a fresh credential login (and MFA if
+        Ordinary account tokens require a fresh credential login (and MFA if
         required). Merely changing headers does not migrate an existing session.
         Persist the returned token before starting push reception.
         """
         with request_budget_lock(self._token_lock):
-            require_ezviz_push(self._token)
+            push = channel99_profile(self._token)
             sms_code, image_code = self._authentication_preflight(
                 sms_code, mfa_channel, mfa_account, captcha, captcha_code, migrate=True
             )
             if self.mqtt_client is not None:
                 raise PyEzvizError("Stop and discard the MQTT client before migrating login")
-            if self._token.get("push_profile") == PUSH_PROFILE:
+            if self._token.get("push_profile") == push.name:
                 if image_code is not None:
                     return self._login(sms_code, request_mfa=request_mfa, image_code=image_code)
                 return self.login(sms_code, request_mfa=request_mfa)
@@ -3530,13 +3530,13 @@ class EzvizClient:
                 raise EzvizAuthTokenExpired(
                     "Channel-99 migration requires a fresh credential login"
                 )
-            self._token["push_profile"] = PUSH_PROFILE
+            self._token["push_profile"] = push.name
             self._token["feature_code"] = self.feature_code
             for key in ("push_state", "service_urls", "user_id", "username"):
                 cast(dict[str, Any], self._token).pop(key, None)
             synchronize_http_headers(
                 self._session.headers,
-                ANDROID_PROFILE,
+                push,
                 None,
                 scope="profile",
                 feature_code=self.feature_code,
@@ -4659,7 +4659,6 @@ class EzvizClient:
     ) -> MQTTClient:
         """Return a push client sharing this client's session and token-save callback."""
         with request_budget_lock(self._token_lock):
-            require_ezviz_push(self._token)
             if self.mqtt_client is None:
                 self.mqtt_client = MQTTClient(
                     token=cast(dict[Any, Any], self._token),

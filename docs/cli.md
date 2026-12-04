@@ -22,8 +22,20 @@ pyezvizapi --token-file beansview.json --save-token devices status
 
 The second command restores the brand from the saved token. Existing
 unmarked tokens are EZVIZ tokens. Use the normal `--region` option if
-needed; choosing a brand does not choose a region. The `mqtt` command
-does not support Beans View. See [Python usage](python-api.md#beans-view-accounts).
+needed; choosing a brand does not choose a region.
+
+For push, run the listener in a private directory. On the first run the
+standalone listener prompts for credentials without putting the password on the
+command line; it stores the migrated token and writes received notifications
+to `mqtt_messages.jsonl`. Later the main CLI can listen with the token alone:
+
+```bash
+python -m pyezvizapi.cli.mqtt_listener --brand beansview --token-file beansview-push.json
+pyezvizapi --token-file beansview-push.json mqtt
+```
+
+The main `mqtt` command also takes the same global brand and credential options
+as the device command above. See [channel-99 validation and limits](channel99.md#beans-view).
 
 ## Login verification
 

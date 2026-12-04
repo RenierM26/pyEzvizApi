@@ -6,13 +6,24 @@ at its boundary; a TypedDict alone is not runtime validation.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from typing import Any, NotRequired, TypedDict
 
-from pyezvizapi.cloud.identity import Brand, require_ezviz_push, resolve_feature_code
-from pyezvizapi.constants import FEATURE_CODE, PROFILE
-from pyezvizapi.exceptions import EzvizAuthTokenExpired, PyEzvizError
+from pyezvizapi.cloud.identity import (
+    Brand,
+    channel99_profile,
+    has_channel99_login,
+    resolve_feature_code,
+)
+from pyezvizapi.constants import (
+    ANDROID_PROFILE,
+    BEANSVIEW_CHANNEL99_PROFILE,
+    FEATURE_CODE,
+    Channel99Profile,
+)
+from pyezvizapi.exceptions import EzvizAuthTokenExpired, EzvizPushFatalError, PyEzvizError
 
 
 class ServiceUrls(TypedDict):
@@ -83,12 +94,22 @@ def _push_endpoint(urls: Any) -> tuple[str, int]:
     return host, port
 
 
-def _push_serial(user_id: Any, *, feature_code: str | None = None) -> bytes:
-    """Validate the account component and native subserial length bound."""
-    if not isinstance(user_id, str) or re.fullmatch(r"[A-Za-z0-9_.-]+", user_id) is None:
+def push_user_id(value: object, profile: Channel99Profile) -> str:
+    """Require an account ID representable in this Android app's native namespace."""
+    if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_.-]+", value) is None:
         raise PyEzvizError("Invalid channel-99 user ID")
+    if profile is BEANSVIEW_CHANNEL99_PROFILE and len(value) > 32:
+        raise PyEzvizError("User ID exceeds the Beans View native field limit")
+    return value
+
+
+def _push_serial(
+    user_id: Any, profile: Channel99Profile = ANDROID_PROFILE, *, feature_code: str | None = None
+) -> bytes:
+    """Validate the account component and native subserial length bound."""
+    user_id = push_user_id(user_id, profile)
     selected = resolve_feature_code(feature_code, FEATURE_CODE)
-    serial = f"MOBILE:ys7:{user_id}:{selected}".encode("ascii")
+    serial = f"MOBILE:{profile.app_type}:{user_id}:{selected}".encode("ascii")
     if len(serial) > 127:
         raise PyEzvizError("Channel-99 user ID exceeds protocol limit")
     return serial
@@ -97,7 +118,7 @@ def _push_serial(user_id: Any, *, feature_code: str | None = None) -> bytes:
 def validate_feature_code(token: dict[str, Any], *, feature_code: str | None = None) -> None:
     """Reject saved channel-99 credentials bound to a different selected identity."""
     expected = resolve_feature_code(feature_code, FEATURE_CODE)
-    if token.get("push_profile") == PROFILE and token.get("feature_code") != expected:
+    if has_channel99_login(token) and token.get("feature_code") != expected:
         raise EzvizAuthTokenExpired(
             "Channel-99 host feature code changed or is missing; "
             "create a fresh login without the old token or push state"
@@ -105,13 +126,23 @@ def validate_feature_code(token: dict[str, Any], *, feature_code: str | None = N
 
 
 def validate_push_token(token: dict[str, Any], *, feature_code: str | None = None) -> None:
-    """Validate persisted login/discovery before starting the push worker."""
-    require_ezviz_push(token)
+    """Validate the saved account's own push profile before starting a worker."""
+    validated_push_serial(token, channel99_profile(token), feature_code=feature_code)
+
+
+def validated_push_serial(
+    token: dict[str, Any], profile: Channel99Profile, *, feature_code: str | None = None
+) -> bytes:
+    """Validate saved state before network I/O; return the exact native subserial."""
+    if channel99_profile(token) is not profile or token.get("push_profile") != profile.name:
+        raise EzvizAuthTokenExpired(
+            "Push identity changed; migrate with EzvizClient.enable_channel99()"
+        )
     validate_feature_code(token, feature_code=feature_code)
     if not all(token.get(key) for key in ("user_id", "feature_code", "session_id", "api_url")):
         raise PyEzvizError("Channel-99 login metadata is incomplete; migrate the login first")
     _push_endpoint(token.get("service_urls", {}))
-    _push_serial(token["user_id"], feature_code=feature_code)
+    serial = _push_serial(token["user_id"], profile, feature_code=feature_code)
     if ":" in _hostname(token["api_url"]):
         raise PyEzvizError("IPv6 API hosts are not supported")
     if (
@@ -119,5 +150,15 @@ def validate_push_token(token: dict[str, Any], *, feature_code: str | None = Non
         or re.fullmatch(r"[!-~]+", token["session_id"]) is None
     ):
         raise PyEzvizError("Invalid channel-99 session ID")
-    if not isinstance(token.get("push_state", {}), dict):
+    state = token.get("push_state", {})
+    if not isinstance(state, dict):
         raise PyEzvizError("Invalid saved push state")
+    # Beans View has no legacy key records. Never try keys copied from EZVIZ,
+    # another account or installation (or keys without their binding).
+    if (
+        state
+        and (profile is BEANSVIEW_CHANNEL99_PROFILE or "identity" in state)
+        and state.get("identity") != hashlib.sha256(serial).hexdigest()
+    ):
+        raise EzvizPushFatalError("Saved push state belongs to a different or unknown identity")
+    return serial

@@ -4,7 +4,12 @@ from collections.abc import Mapping
 import re
 from typing import Literal, TypedDict
 
-from pyezvizapi.constants import FEATURE_CODE
+from pyezvizapi.constants import (
+    ANDROID_PROFILE,
+    BEANSVIEW_CHANNEL99_PROFILE,
+    FEATURE_CODE,
+    Channel99Profile,
+)
 from pyezvizapi.exceptions import PyEzvizError
 
 Brand = Literal["ezviz", "beansview"]
@@ -17,17 +22,26 @@ def resolve_brand(token: Mapping[str, object], requested: Brand | None = None) -
         raise PyEzvizError("Unknown account brand; expected ezviz or beansview")
     if token and requested is not None and saved != requested:
         raise PyEzvizError("Token belongs to a different brand; start a fresh login without it")
+    marker = token.get("push_profile")
     if requested == "beansview" or saved == "beansview":
-        if token.get("push_profile") is not None or token.get("push_state") is not None:
-            raise PyEzvizError("Beans View tokens cannot carry EZVIZ channel-99 push state")
+        if marker != BEANSVIEW_CHANNEL99_PROFILE.name and (
+            marker is not None or token.get("push_state") is not None
+        ):
+            raise PyEzvizError("Beans View push state requires the Beans View channel-99 profile")
         return "beansview"
+    if marker == BEANSVIEW_CHANNEL99_PROFILE.name:
+        raise PyEzvizError("Beans View channel-99 login requires the Beans View account brand")
     return "ezviz"
 
 
-def require_ezviz_push(token: Mapping[str, object]) -> None:
-    """The traced channel-99 registration and native identity are EZVIZ-only."""
-    if resolve_brand(token) != "ezviz":
-        raise PyEzvizError("Channel-99 push is not supported for Beans View accounts")
+def channel99_profile(token: Mapping[str, object]) -> Channel99Profile:
+    """Select only the push contract traced for this account's brand."""
+    return BEANSVIEW_CHANNEL99_PROFILE if resolve_brand(token) == "beansview" else ANDROID_PROFILE
+
+
+def has_channel99_login(token: Mapping[str, object]) -> bool:
+    """An ordinary HTTP login, even a branded one, has not registered for push."""
+    return token.get("push_profile") == channel99_profile(token).name
 
 
 def resolve_feature_code(feature_code: str | None, default: str) -> str:

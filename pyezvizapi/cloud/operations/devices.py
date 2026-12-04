@@ -20,7 +20,7 @@ from pyezvizapi._shared.image_records import (
     is_image_envelope,
     parse_image_envelope,
 )
-from pyezvizapi.constants import DeviceCatagories
+from pyezvizapi.constants import BEANSVIEW_PROFILE, WEB_PROFILE, DeviceCatagories
 from pyezvizapi.devices.snapshot import DeviceKind
 
 if TYPE_CHECKING:
@@ -466,6 +466,9 @@ def get_cam_key(
                 "resultDes": str       # Status message in chinese
             }
     """
+    # This legacy form duplicates two of the common headers in its body.
+    # Preserve the historical form for both standard EZVIZ login modes.
+    profile = BEANSVIEW_PROFILE if self._token.get("brand") == "beansview" else WEB_PROFILE
     attempts = max(0, max_retries)
     for attempt in range(attempts + 1):
         json_output = self._request_json(
@@ -474,8 +477,8 @@ def get_cam_key(
             data={
                 "checkcode": smscode,
                 "serial": serial,
-                "clientNo": "web_site",
-                "clientType": 3,
+                "clientNo": profile.headers["clientNo"],
+                "clientType": int(profile.headers["clientType"]),
                 "netType": "WIFI",
                 "featureCode": self.feature_code,
                 "sessionId": self._token.get("session_id"),

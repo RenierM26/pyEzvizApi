@@ -62,6 +62,7 @@ from pyezvizapi.cloud.challenges import (
     PHONE_CHANNELS,
     parse_channels,
 )
+from pyezvizapi.cloud.identity import Brand, require_ezviz_push, resolve_brand
 from pyezvizapi.cloud.login import (
     LoginVerification,
     _MfaChannelPolicy,
@@ -804,6 +805,7 @@ class EzvizClient:
         on_token_updated: Callable[[dict[str, Any]], None] | None = None,
         feature_code: str | None = None,
         login_api: Literal["v5", "v6"] = "v6",
+        brand: Brand | None = None,
     ) -> None:
         """Initialize the client, optionally with an application-persisted identity.
 
@@ -811,9 +813,12 @@ class EzvizClient:
         When omitted the historical MAC-derived identity is retained. Applications
         must persist their chosen identity before first login and provide it again
         with saved credentials; tokens never implicitly override this selection.
+        Use ``brand="beansview"`` for a new Beans View account login. Saved
+        tokens remember their brand; unmarked tokens keep their EZVIZ identity.
         """
         if login_api not in ("v5", "v6"):
             raise PyEzvizError("login_api must be v5 or v6")
+        selected_brand = resolve_brand(token or {}, brand)
         self._login_api = login_api
         self._login_verification = LoginVerification()
         self._captcha_state = CaptchaState()
@@ -834,6 +839,8 @@ class EzvizClient:
                 "api_url": url,
             },
         )
+        if selected_brand == "beansview":
+            self._token = {**self._token, "brand": selected_brand}
         self._session = requests.session()
         synchronize_http_headers(
             self._session.headers,
@@ -3509,6 +3516,7 @@ class EzvizClient:
         Persist the returned token before starting push reception.
         """
         with request_budget_lock(self._token_lock):
+            require_ezviz_push(self._token)
             sms_code, image_code = self._authentication_preflight(
                 sms_code, mfa_channel, mfa_account, captcha, captcha_code, migrate=True
             )
@@ -4651,6 +4659,7 @@ class EzvizClient:
     ) -> MQTTClient:
         """Return a push client sharing this client's session and token-save callback."""
         with request_budget_lock(self._token_lock):
+            require_ezviz_push(self._token)
             if self.mqtt_client is None:
                 self.mqtt_client = MQTTClient(
                     token=cast(dict[Any, Any], self._token),

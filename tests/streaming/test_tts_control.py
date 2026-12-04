@@ -342,10 +342,15 @@ def _mock_token_http(
     return calls
 
 
+@pytest.mark.parametrize("beansview", [False, True])
 def test_exact_device_smoke_separates_account_session_and_relay_token(
-    monkeypatch: pytest.MonkeyPatch, tls_contexts: tuple[ssl.SSLContext, ssl.SSLContext],
+    beansview: bool, monkeypatch: pytest.MonkeyPatch, tls_contexts: tuple[ssl.SSLContext, ssl.SSLContext],
 ) -> None:
     calls = _mock_token_http(monkeypatch)
+    login = dict(_SMOKE_LOGIN)
+    if beansview:
+        del login["push_profile"]
+        login["brand"] = "beansview"
 
     def exchange(connection: ssl.SSLSocket) -> None:
         header, start = _frame(connection)
@@ -360,11 +365,12 @@ def test_exact_device_smoke_separates_account_session_and_relay_token(
 
     with _local_relay(monkeypatch, tls_contexts, exchange) as (relay, peer):
         reply = protected_device_tts_smoke(
-            _smoke_inventory(relay), relay.serial, _PARAMETERS, saved_login=_SMOKE_LOGIN,
+            _smoke_inventory(relay), relay.serial, _PARAMETERS, saved_login=login,
         )
         assert reply.status == 0
         assert peer.result(4) is None
     assert len(calls) == 1
+    assert calls[0].headers["appId"] == ("NB" if beansview else "ys7")
 
 
 @pytest.mark.parametrize(

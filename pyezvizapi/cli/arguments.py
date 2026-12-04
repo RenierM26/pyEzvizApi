@@ -1575,6 +1575,11 @@ def add_stream_hcnetsdk_command_plan_generate_arguments(subparsers_stream: Any) 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI syntax without account, camera or optional decoder access."""
     parser = argparse.ArgumentParser(prog="pyezvizapi")
+    parser.add_argument(
+        "--brand",
+        choices=("ezviz", "beansview"),
+        help="Account brand for a fresh login (default: saved token brand or ezviz)",
+    )
     parser.add_argument("-u", "--username", required=False, help="Ezviz username")
     parser.add_argument("-p", "--password", required=False, help="Ezviz Password")
     parser.add_argument(

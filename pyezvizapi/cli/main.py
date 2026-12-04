@@ -47,6 +47,7 @@ from pyezvizapi.constants import (
     DefenseModeType,
     DeviceSwitchType,
 )
+from pyezvizapi.cloud.identity import require_ezviz_push
 from pyezvizapi.exceptions import EzvizAuthVerificationCode, EzvizNoMediaError, PyEzvizError
 from pyezvizapi.streaming.local.hcnetsdk.api import (
     HCNETSDK_COMMAND_PORT_CONTROL_FAMILY,
@@ -1566,10 +1567,13 @@ def main(argv: list[str] | None = None) -> int:
             _LOGGER.error("%s", exp)
             return 1
 
+    brand_options = {"brand": args.brand} if args.brand is not None else {}
     client: EzvizClient | None = None
     if _save_clip_can_run_without_cloud_credentials(args):
         try:
-            client = EzvizClient(args.username, args.password, args.region, token=token)
+            client = EzvizClient(
+                args.username, args.password, args.region, token=token, **brand_options
+            )
             return _handle_save(args, client)
         except PyEzvizError as exp:
             _LOGGER.error("%s", exp)
@@ -1598,8 +1602,11 @@ def main(argv: list[str] | None = None) -> int:
             args.region,
             token=token,
             on_token_updated=save if persist else None,
+            **brand_options,
         )
         if args.action == "mqtt":
+            # Reject before optional MFA-channel discovery in the push command.
+            require_ezviz_push(brand_options or token or {})
             return _handle_mqtt(args, client)
         _login(
             client,

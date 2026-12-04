@@ -123,6 +123,22 @@ ANDROID_PROFILE: Final = HttpProfile(
     registration=_immutable(_ANDROID_REGISTRATION),
 )
 
+# Issue #486: ordinary account HTTP, not Android channel-99 push registration.
+BEANSVIEW_PROFILE: Final = HttpProfile(
+    name="beansview",
+    headers=_immutable(
+        {
+            **WEB_PROFILE.headers,
+            "customno": "nb",
+            "appId": "NB",
+            "clientType": "2003",
+            "clientVersion": "1.3.6.1023",
+            "clientNo": "google",
+        }
+    ),
+    registration=_immutable({}),
+)
+
 # Historical internal names retained while callers migrate to the profile object.
 PROFILE: Final = ANDROID_PROFILE.name
 HEADERS: Final = _immutable(_ANDROID_OVERRIDES)

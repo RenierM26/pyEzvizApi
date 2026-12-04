@@ -1,10 +1,33 @@
 """Validate application-owned identities without changing process-wide defaults."""
 
+from collections.abc import Mapping
 import re
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from pyezvizapi.constants import FEATURE_CODE
 from pyezvizapi.exceptions import PyEzvizError
+
+Brand = Literal["ezviz", "beansview"]
+
+
+def resolve_brand(token: Mapping[str, object], requested: Brand | None = None) -> Brand:
+    """Bind a fresh login to a preset; never relabel an existing token."""
+    saved = token.get("brand", "ezviz")
+    if saved not in ("ezviz", "beansview") or requested not in (None, "ezviz", "beansview"):
+        raise PyEzvizError("Unknown account brand; expected ezviz or beansview")
+    if token and requested is not None and saved != requested:
+        raise PyEzvizError("Token belongs to a different brand; start a fresh login without it")
+    if requested == "beansview" or saved == "beansview":
+        if token.get("push_profile") is not None or token.get("push_state") is not None:
+            raise PyEzvizError("Beans View tokens cannot carry EZVIZ channel-99 push state")
+        return "beansview"
+    return "ezviz"
+
+
+def require_ezviz_push(token: Mapping[str, object]) -> None:
+    """The traced channel-99 registration and native identity are EZVIZ-only."""
+    if resolve_brand(token) != "ezviz":
+        raise PyEzvizError("Channel-99 push is not supported for Beans View accounts")
 
 
 def resolve_feature_code(feature_code: str | None, default: str) -> str:

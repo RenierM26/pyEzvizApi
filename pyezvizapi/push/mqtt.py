@@ -18,7 +18,7 @@ from typing import Any, TypedDict, cast
 import requests
 
 from pyezvizapi.cloud.auth import discover_services, isolated_session, refresh_credentials
-from pyezvizapi.cloud.identity import resolve_feature_code
+from pyezvizapi.cloud.identity import require_ezviz_push, resolve_feature_code
 from pyezvizapi.cloud.token import (
     ClientToken as EzvizToken,
     ServiceUrls,
@@ -134,6 +134,7 @@ class MQTTClient:
         Raises:
             PyEzvizError: If the provided token is missing required fields.
         """
+        require_ezviz_push(token or {})
         if not token or not token.get("username"):
             raise PyEzvizError(
                 "Ezviz internal username is required. Ensure EzvizClient.login() was called first."

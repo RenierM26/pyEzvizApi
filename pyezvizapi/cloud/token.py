@@ -10,7 +10,7 @@ import ipaddress
 import re
 from typing import Any, NotRequired, TypedDict
 
-from pyezvizapi.cloud.identity import resolve_feature_code
+from pyezvizapi.cloud.identity import Brand, require_ezviz_push, resolve_feature_code
 from pyezvizapi.constants import FEATURE_CODE, PROFILE
 from pyezvizapi.exceptions import EzvizAuthTokenExpired, PyEzvizError
 
@@ -36,6 +36,7 @@ class ClientToken(TypedDict):
     rf_session_id: NotRequired[str | None]
     username: NotRequired[str | None]
     api_url: str
+    brand: NotRequired[Brand]
     feature_code: NotRequired[str]
     hardware_code: NotRequired[str]
     push_profile: NotRequired[str]
@@ -105,6 +106,7 @@ def validate_feature_code(token: dict[str, Any], *, feature_code: str | None = N
 
 def validate_push_token(token: dict[str, Any], *, feature_code: str | None = None) -> None:
     """Validate persisted login/discovery before starting the push worker."""
+    require_ezviz_push(token)
     validate_feature_code(token, feature_code=feature_code)
     if not all(token.get(key) for key in ("user_id", "feature_code", "session_id", "api_url")):
         raise PyEzvizError("Channel-99 login metadata is incomplete; migrate the login first")

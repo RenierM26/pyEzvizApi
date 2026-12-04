@@ -10,6 +10,21 @@ Use `pyezvizapi --help`, `pyezvizapi camera --help`, and
 `pyezvizapi stream local-sdk-dump --help` for the installed version's full flags.
 `python -m pyezvizapi` is an equivalent entry point.
 
+### Beans View login
+
+Select the account brand **before** the command, and use a fresh private
+token file rather than an existing EZVIZ token:
+
+```bash
+pyezvizapi --brand beansview -u YOUR_USERNAME -p YOUR_PASSWORD --token-file beansview.json --save-token devices status
+pyezvizapi --token-file beansview.json --save-token devices status
+```
+
+The second command restores the brand from the saved token. Existing
+unmarked tokens are EZVIZ tokens. Use the normal `--region` option if
+needed; choosing a brand does not choose a region. The `mqtt` command
+does not support Beans View. See [Python usage](python-api.md#beans-view-accounts).
+
 ## Login verification
 
 The CLI keeps verification codes as strings, including leading zeros. Select

@@ -57,6 +57,22 @@ finally:
   token. Password login uses v6 by default; only select `login_api="v5"`
   when the account's region is independently known to require it.
 
+### Beans View accounts
+
+For an account created in the Beans View app, start a fresh login with
+`EzvizClient(account, password, brand="beansview")`. The SDK sets that
+client's account HTTP headers without changing other clients or the region.
+Save the complete token as below; `EzvizClient(token=saved_token)` restores
+the brand for ordinary requests, refresh and password reauthentication. The
+SDK does not try another brand when credentials are rejected.
+
+An unmarked token retains the historical EZVIZ identity. If you previously
+patched the constants for Beans View, log in once with the preset and use
+a separate token file; do not relabel an old session. Channel-99/MQTT push
+remains EZVIZ-only: the Beans View push registration has not been verified.
+See [issue #486](https://github.com/RenierM26/pyEzvizApi/issues/486) for
+the reporter's tested app version and camera.
+
 ## Reuse and persist the complete token
 
 After the first successful login, save `client.export_token()` into a

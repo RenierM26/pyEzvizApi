@@ -83,6 +83,10 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     token = _load_token_file(args.token_file)
 
+    if token and token.get("brand", "ezviz") != "ezviz":
+        _LOGGER.error("Channel-99 push is only supported for EZVIZ accounts")
+        return 1
+
     username = args.username
     password = args.password
 

@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping
 from typing import Any, Literal
 
-from pyezvizapi.constants import ANDROID_PROFILE, WEB_PROFILE, HttpProfile
+from pyezvizapi.cloud.identity import resolve_brand
+from pyezvizapi.constants import ANDROID_PROFILE, BEANSVIEW_PROFILE, WEB_PROFILE, HttpProfile
 
 
 def profile_for_token(token: Mapping[str, Any]) -> HttpProfile:
     """Select the HTTP identity bound to a persisted token."""
 
+    if resolve_brand(token) == "beansview":
+        return BEANSVIEW_PROFILE
     if token.get("push_profile") == ANDROID_PROFILE.name:
         return ANDROID_PROFILE
     return WEB_PROFILE
@@ -36,7 +39,7 @@ def recreated_session_header_for_token(
 ) -> object | str | None:
     """Return the historical session state used after transport recreation."""
 
-    if profile_for_token(token) is ANDROID_PROFILE:
+    if profile_for_token(token) is not WEB_PROFILE:
         return session_header_for_token(token)
     return WEB_PROFILE.headers["sessionId"]
 
@@ -74,6 +77,9 @@ def synchronize_http_headers(
         "identity": HttpProfile.IDENTITY_HEADER_NAMES,
         "session": ("sessionId",),
     }[scope]
+    if scope == "identity" and profile is BEANSVIEW_PROFILE:
+        # Prepared requests may not have gone through Session.prepare_request.
+        managed = (*managed, "appId", "customno", "clientType")
     for name in managed:
         if name in profile.headers:
             headers[name] = profile.headers[name]

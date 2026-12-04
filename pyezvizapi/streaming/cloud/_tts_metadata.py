@@ -54,6 +54,7 @@ _IDENTITY_FIELDS = (
     "username",
     "user_id",
     "push_profile",
+    "brand",
 )
 
 
@@ -178,7 +179,7 @@ class TtsMetadataSource:
     def _login(self) -> dict[str, Any]:
         # Do not retain password/account credential fields unrelated to binding.
         token = self._client.export_token()
-        login = {key: token.get(key) for key in _IDENTITY_FIELDS}
+        login = {key: token.get(key) for key in _IDENTITY_FIELDS if key in token}
         login["feature_code"] = self._client.feature_code
         _destination(login)
         feature_code = login["feature_code"]

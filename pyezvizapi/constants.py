@@ -29,6 +29,7 @@ def _generate_unique_code() -> str:
 
 
 FEATURE_CODE = _generate_unique_code()
+TERMINAL_NAME_B64: Final = "SGFzc2lv"  # SDK terminal name: "Hassio"
 XOR_KEY = b"\x0c\x0eJ^X\x15@Rr"
 DEFAULT_TIMEOUT = 25
 MAX_RETRIES = 3
@@ -118,6 +119,12 @@ class Channel99Profile(HttpProfile):
 
     registration_path: str
     app_type: str
+    register_on_change: bool = False
+
+    @property
+    def registration_marker(self) -> str | None:
+        """Value the app compares before sending a registration update."""
+        return self.registration["pushRegisterJson"] if self.register_on_change else None
 
 
 WEB_PROFILE: Final = HttpProfile(
@@ -155,6 +162,7 @@ BEANSVIEW_CHANNEL99_PROFILE: Final = Channel99Profile(
     registration=ANDROID_PROFILE.registration,
     registration_path="/v3/push",
     app_type="NB",
+    register_on_change=True,
 )
 
 # Historical internal names retained while callers migrate to the profile object.

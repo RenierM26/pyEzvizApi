@@ -466,23 +466,27 @@ def get_cam_key(
                 "resultDes": str       # Status message in chinese
             }
     """
+
     # This legacy form duplicates two of the common headers in its body.
     # Preserve the historical form for both standard EZVIZ login modes.
-    profile = BEANSVIEW_PROFILE if self._token.get("brand") == "beansview" else WEB_PROFILE
+    def key_form() -> _owner_types.JsonDict:
+        profile = BEANSVIEW_PROFILE if self._token.get("brand") == "beansview" else WEB_PROFILE
+        return {
+            "checkcode": smscode,
+            "serial": serial,
+            "clientNo": profile.headers["clientNo"],
+            "clientType": int(profile.headers["clientType"]),
+            "netType": "WIFI",
+            "featureCode": self.feature_code,
+            "sessionId": self._token.get("session_id"),
+        }
+
     attempts = max(0, max_retries)
     for attempt in range(attempts + 1):
         json_output = self._request_json(
             "POST",
             _owner.API_ENDPOINT_CAM_ENCRYPTKEY,
-            data={
-                "checkcode": smscode,
-                "serial": serial,
-                "clientNo": profile.headers["clientNo"],
-                "clientType": int(profile.headers["clientType"]),
-                "netType": "WIFI",
-                "featureCode": self.feature_code,
-                "sessionId": self._token.get("session_id"),
-            },
+            data=key_form,
             retry_401=True,
             max_retries=0,
         )

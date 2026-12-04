@@ -17,8 +17,14 @@ from typing import Any, TypedDict, cast
 
 import requests
 
-from pyezvizapi.cloud.auth import discover_services, isolated_session, refresh_credentials
+from pyezvizapi.cloud.auth import (
+    RefreshRejected,
+    discover_services,
+    isolated_session,
+    refresh_credentials,
+)
 from pyezvizapi.cloud.identity import channel99_profile, resolve_feature_code
+from pyezvizapi.cloud.responses import is_temporary_status, meta_code, parse_json
 from pyezvizapi.cloud.token import (
     ClientToken as EzvizToken,
     ServiceUrls,
@@ -75,6 +81,23 @@ class MqttData(TypedDict):
 # ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
+
+
+def _registration_accepted(response: requests.Response) -> bool:
+    """Return False only for an expired session; separate retries from fatal rejections."""
+    code: int | None = response.status_code
+    if 200 <= response.status_code < 300:
+        try:
+            code = meta_code(parse_json(response))
+        except PyEzvizError:
+            raise EzvizPushFatalError("Invalid channel-99 registration response") from None
+        if code == 200:
+            return True
+    if code in (401, 403):
+        return False
+    if is_temporary_status(code):
+        raise PyEzvizError("Channel-99 registration temporarily unavailable")
+    raise EzvizPushFatalError("Channel-99 registration rejected")
 
 
 class MQTTClient:
@@ -318,6 +341,9 @@ class MQTTClient:
             with self._token_lock:
                 if is_current is not None and not is_current():
                     return
+                marker = self._profile.registration_marker
+                if marker is not None and token.get("push_register_json") == marker:
+                    return
                 session.headers["sessionId"] = token["session_id"]
                 url = f"https://{token['api_url']}{self._profile.registration_path}"
             response = session.put(
@@ -326,17 +352,14 @@ class MQTTClient:
                 timeout=self._timeout,
                 allow_redirects=False,
             )
-            if 300 <= response.status_code < 400:
-                raise PyEzvizError("Channel-99 registration redirect refused")
-            expired = response.status_code in (401, 403)
-            if not expired:
-                response.raise_for_status()
-                code = response.json().get("meta", {}).get("code")
-                if code == 200:
-                    return
-                expired = code in (401, 403)
-            if not expired:
-                raise PyEzvizError("Channel-99 registration rejected")
+            if _registration_accepted(response):
+                if marker is not None:
+                    with self._token_lock:
+                        if is_current is None or is_current():
+                            save_token({**deepcopy(token), "push_register_json": marker})
+                            if is_current is None or is_current():
+                                token["push_register_json"] = marker
+                return
             if attempt or not token.get("rf_session_id"):
                 raise EzvizPushFatalError("Channel-99 session expired; reauthentication required")
             try:
@@ -367,7 +390,7 @@ class MQTTClient:
                         lambda: discover_services(session, token, self._timeout),
                         feature_code=self._feature_code,
                     )
-            except EzvizAuthTokenExpired as error:
+            except (EzvizAuthTokenExpired, RefreshRejected) as error:
                 raise EzvizPushFatalError(
                     "Channel-99 session expired; reauthentication required"
                 ) from error
@@ -376,7 +399,8 @@ class MQTTClient:
                 if (
                     isinstance(cause, requests.HTTPError)
                     and cause.response is not None
-                    and cause.response.status_code in (401, 403)
+                    and 400 <= cause.response.status_code < 500
+                    and not is_temporary_status(cause.response.status_code)
                 ):
                     raise EzvizPushFatalError(
                         "Channel-99 refresh rejected; reauthentication required"

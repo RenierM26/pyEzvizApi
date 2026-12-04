@@ -51,6 +51,7 @@ class ClientToken(TypedDict):
     feature_code: NotRequired[str]
     hardware_code: NotRequired[str]
     push_profile: NotRequired[str]
+    push_register_json: NotRequired[str]
     push_state: NotRequired[dict[str, Any]]
     user_id: NotRequired[str]
     service_urls: NotRequired[dict[str, Any]]
@@ -138,11 +139,10 @@ def validated_push_serial(
         raise EzvizAuthTokenExpired(
             "Push identity changed; migrate with EzvizClient.enable_channel99()"
         )
-    validate_feature_code(token, feature_code=feature_code)
+    validate_login_identity(token, feature_code=feature_code)
     if not all(token.get(key) for key in ("user_id", "feature_code", "session_id", "api_url")):
         raise PyEzvizError("Channel-99 login metadata is incomplete; migrate the login first")
     _push_endpoint(token.get("service_urls", {}))
-    serial = _push_serial(token["user_id"], profile, feature_code=feature_code)
     if ":" in _hostname(token["api_url"]):
         raise PyEzvizError("IPv6 API hosts are not supported")
     if (
@@ -150,15 +150,21 @@ def validated_push_serial(
         or re.fullmatch(r"[!-~]+", token["session_id"]) is None
     ):
         raise PyEzvizError("Invalid channel-99 session ID")
+    return _push_serial(token["user_id"], profile, feature_code=feature_code)
+
+
+def validate_login_identity(token: dict[str, Any], *, feature_code: str | None = None) -> None:
+    """Check saved keys before login/refresh without requiring cached discovery."""
+    validate_feature_code(token, feature_code=feature_code)
+    if not has_channel99_login(token):
+        return
+    profile = channel99_profile(token)
     state = token.get("push_state", {})
     if not isinstance(state, dict):
         raise PyEzvizError("Invalid saved push state")
     # Beans View has no legacy key records. Never try keys copied from EZVIZ,
     # another account or installation (or keys without their binding).
-    if (
-        state
-        and (profile is BEANSVIEW_CHANNEL99_PROFILE or "identity" in state)
-        and state.get("identity") != hashlib.sha256(serial).hexdigest()
-    ):
-        raise EzvizPushFatalError("Saved push state belongs to a different or unknown identity")
-    return serial
+    if state and (profile is BEANSVIEW_CHANNEL99_PROFILE or "identity" in state):
+        serial = _push_serial(token.get("user_id"), profile, feature_code=feature_code)
+        if state.get("identity") != hashlib.sha256(serial).hexdigest():
+            raise EzvizPushFatalError("Saved push state belongs to a different or unknown identity")

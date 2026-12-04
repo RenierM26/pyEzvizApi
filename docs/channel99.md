@@ -33,8 +33,13 @@ In `com.bvos.videoapp` (version code 35), `PushClientManager` always includes
 channel 99; the extra push parameters are an empty language and protocol
 version 2. A Google/Huawei channel is additional and requires its own provider
 token; the SDK does not request one. `UserApi.registPush` declares the route
-and query fields; login and refresh send the two JSON strings as form fields
-instead. The app's Retrofit login declaration is v5; the SDK retains its
+and query fields. Login and refresh already send the two JSON strings as form
+fields, and refresh includes the same base64 terminal name as login.
+`EZPushManager` caches `pushRegisterJson` and suppresses the separate PUT
+when it is unchanged. The SDK saves this value with a successful Beans View
+login, refresh, or registration update. Older tokens without it need at most
+one successful update; an ordinary broker reconnect does not repeat it.
+The app's Retrofit login declaration is v5; the SDK retains its
 existing v6 password login by default, with no automatic downgrade.
 
 `EZPushManager` supplies the literal long-link app type `NB`, the signed-in
@@ -114,10 +119,11 @@ cleans up normally. In Home Assistant, check this method from the integration's
 health/update path and surface the failure; do not block the event loop.
 
 A rejected push registration (HTTP or metadata 401/403) attempts one HTTPS
-refresh through an isolated client, durably saves the rotated token, and retries
-registration. This works for push-only clients without polling. Rejected refresh
-credentials require reauthentication rather than endless reconnect attempts.
-Transient network failures retain the normal reconnect behavior.
+refresh through an isolated client and durably saves the rotated token. That
+refresh also completes Beans View registration; the EZVIZ profile retries its
+registration PUT. Permanent registration rejections and redirects stop the
+worker and surface through `raise_if_failed()`. Network outages, rate limits
+and temporary service errors retain the normal reconnect behavior.
 
 ## Receiving events
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -13,6 +14,26 @@ from typing import Any
 from pyezvizapi.cloud.challenges import CHANNEL_NAMES, CaptchaChallenge, _CaptchaPurpose
 from pyezvizapi.cloud.login import verification_code
 from pyezvizapi.exceptions import EzvizAuthVerificationCode, EzvizLoginError, PyEzvizError
+
+
+def add_mfa_arguments(parser: argparse.ArgumentParser) -> None:
+    """Offer the same verification options on both CLI entry points."""
+    parser.add_argument(
+        "--mfa-channel",
+        choices=("email", "sms", "voice", "whatsapp", "zalo"),
+        default=None,
+        help="Login verification channel (historical default: email)",
+    )
+    parser.add_argument(
+        "--mfa-country-code",
+        default=None,
+        help="Telephone country code for channel discovery (e.g. 27); required for voice/WhatsApp/Zalo",
+    )
+    parser.add_argument(
+        "--mfa-account",
+        default=None,
+        help="Explicit bound MFA contact if the login response does not provide it",
+    )
 
 
 def _answer_captcha(challenge: CaptchaChallenge) -> str:

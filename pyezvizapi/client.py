@@ -50,6 +50,7 @@ from pyezvizapi.cloud.auth_http import auth_http_response
 from pyezvizapi.cloud.auth import (
     encrypt_login_password,
     fetch_login_public_key,
+    install_login_credentials,
     refresh_credentials,
 )
 from pyezvizapi.cloud.challenges import (
@@ -824,7 +825,7 @@ class EzvizClient:
         self._captcha_state = CaptchaState()
         self._mfa_channel_policy = _MfaChannelPolicy()
         self._feature_code = _resolve_feature_code(feature_code, FEATURE_CODE)
-        validate_feature_code(token or {}, feature_code=self._feature_code)
+        _compat_module_3.validate_login_identity(token or {}, feature_code=self._feature_code)
         self._token_lock = RLock()
         self._on_token_updated = on_token_updated
         self.account = account
@@ -876,16 +877,6 @@ class EzvizClient:
             if self._on_token_updated is not None:
                 self._on_token_updated(deepcopy(dict(self._token)))
 
-    def _restore_push_login(self, previous: dict[str, Any], user: dict[str, Any]) -> None:
-        if not has_channel99_login(previous):
-            return
-        raw_id = user.get("userId")
-        self._token["user_id"] = _compat_module_3.push_user_id(
-            str(raw_id) if type(raw_id) is int else raw_id, channel99_profile(previous)
-        )
-        if previous.get("user_id") != self._token["user_id"]:
-            self._token.pop("push_state", None)
-
     def _login_credentials(self) -> tuple[str, str | None]:
         """Use v6 by default; legacy v5 is explicit, never a network-error fallback."""
         if self._login_api == "v5" or not self.password:
@@ -907,7 +898,6 @@ class EzvizClient:
         self._normalize_auth_region()
 
         for redirects in range(3):
-            previous_push = dict(self._token)
             json_result = (
                 self._post_login(smscode)
                 if image_code is None
@@ -915,23 +905,13 @@ class EzvizClient:
             )
             code = self._meta_code(json_result)
             if code == 200:
+                session_id = install_login_credentials(
+                    cast(dict[str, Any], self._token), json_result, feature_code=self.feature_code
+                )
                 self._login_verification = LoginVerification(
                     channel=self._login_verification.channel,
                 )
                 self._captcha_state.clear()
-                session_id = str(json_result["loginSession"]["sessionId"])
-                self._restore_push_login(
-                    cast(dict[str, Any], previous_push), json_result["loginUser"]
-                )
-                self._token.update(
-                    {
-                        "session_id": session_id,
-                        "rf_session_id": str(json_result["loginSession"]["rfSessionId"]),
-                        "username": str(json_result["loginUser"]["username"]),
-                        "api_url": str(json_result["loginArea"]["apiDomain"]),
-                        "feature_code": self.feature_code,
-                    }
-                )
                 synchronize_http_headers(
                     self._session.headers,
                     profile_for_token(self._token),
@@ -939,9 +919,6 @@ class EzvizClient:
                     scope="session",
                     feature_code=self.feature_code,
                 )
-                # A fresh login may change profile/region. Never persist old discovery
-                # alongside new credentials: a failed lookup must be retried on resume.
-                self._token.pop("service_urls", None)
                 self._notify_token_updated()
 
                 self._token["service_urls"] = self.get_service_urls()
@@ -982,7 +959,7 @@ class EzvizClient:
             "featureCode": self.feature_code,
             "msgType": str(self._login_verification.login_channel) if smscode is not None else "0",
             "bizType": "TERMINAL_BIND" if smscode is not None else "",
-            "cuName": "SGFzc2lv",  # hassio base64 encoded
+            "cuName": _compat_module_8.TERMINAL_NAME_B64,
             "smsCode": smscode,
         }
 
@@ -1066,7 +1043,7 @@ class EzvizClient:
         url: str,
         *,
         params: JsonDict | None = None,
-        data: JsonDict | str | None = None,
+        data: JsonDict | str | Callable[[], JsonDict] | None = None,
         json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
         allow_redirects: bool = True,
@@ -1095,7 +1072,8 @@ class EzvizClient:
                     method=method,
                     url=url,
                     params=params,
-                    data=data,
+                    # Session-bound forms must be rebuilt under the lock on every attempt.
+                    data=data() if callable(data) else data,
                     json=json_body,
                     timeout=bounded_request_timeout(self._timeout),
                     **({} if allow_redirects else {"allow_redirects": False}),
@@ -1241,7 +1219,7 @@ class EzvizClient:
         path: str,
         *,
         params: JsonDict | None = None,
-        data: JsonDict | str | None = None,
+        data: JsonDict | str | Callable[[], JsonDict] | None = None,
         json_body: JsonDict | list[Any] | None = None,
         retry_401: bool = True,
         allow_redirects: bool = True,
@@ -1407,7 +1385,9 @@ class EzvizClient:
             captcha, captcha_code, self._captcha_context(_CaptchaPurpose.LOGIN)
         )
         if not migrate or has_channel99_login(self._token):
-            validate_feature_code(cast(dict[str, Any], self._token), feature_code=self.feature_code)
+            _compat_module_3.validate_login_identity(
+                cast(dict[str, Any], self._token), feature_code=self.feature_code
+            )
         return code, image_code
 
     def get_captcha(self, *, for_mfa: bool = False) -> CaptchaChallenge:
@@ -3532,7 +3512,7 @@ class EzvizClient:
                 )
             self._token["push_profile"] = push.name
             self._token["feature_code"] = self.feature_code
-            for key in ("push_state", "service_urls", "user_id", "username"):
+            for key in ("push_state", "push_register_json", "service_urls", "user_id", "username"):
                 cast(dict[str, Any], self._token).pop(key, None)
             synchronize_http_headers(
                 self._session.headers,
@@ -3586,14 +3566,10 @@ class EzvizClient:
             except EzvizAuthTokenExpired:
                 if not (self.account and self.password):
                     raise
-                self._token.update(
-                    {
-                        "session_id": None,
-                        "rf_session_id": None,
-                        "username": None,
-                        "api_url": self._token["api_url"],
-                    }
-                )
+                # Invalidate only the rejected credentials. Keep the account and its
+                # keys together until a complete replacement login is validated.
+                self._token.update({"session_id": None, "rf_session_id": None})
+                self._session.headers.pop("sessionId", None)
                 return self._login(sms_code, request_mfa=request_mfa)
             return cast(dict[Any, Any], self._token)
 

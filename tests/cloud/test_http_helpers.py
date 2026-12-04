@@ -2857,7 +2857,7 @@ def test_get_cam_key_retries_and_returns_encrypt_key(monkeypatch) -> None:
     assert client.get_cam_key("CAM123", smscode=123456, max_retries=1) == "ENC123"
     assert len(calls) == 2
     assert calls[0]["method"] == "POST"
-    assert calls[0]["data"] == {
+    assert calls[0]["data"]() == {
         "checkcode": 123456,
         "serial": "CAM123",
         "clientNo": "web_site",

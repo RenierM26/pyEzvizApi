@@ -34,8 +34,10 @@ python -m pyezvizapi.cli.mqtt_listener --brand beansview --token-file beansview-
 pyezvizapi --token-file beansview-push.json mqtt
 ```
 
-The main `mqtt` command also takes the same global brand and credential options
-as the device command above. See [channel-99 validation and limits](channel99.md#beans-view).
+Both listeners support the same human-completed CAPTCHA and MFA flow and the
+same `--mfa-channel`, `--mfa-account` and `--mfa-country-code` options.
+If no code was requested, they do not prompt for one. The main `mqtt` command
+takes the same global brand and credential options as the device command above. See [channel-99 validation and limits](channel99.md#beans-view).
 
 ## Login verification
 
@@ -49,9 +51,9 @@ pyezvizapi -u YOUR_USERNAME -p YOUR_PASSWORD --mfa-channel sms --save-token devi
 ```
 
 These options also apply to `mqtt` profile migration. A successful code request
-is not proof of delivery. CAPTCHA, terminal management, region selection and
-security-contact flows require recovery in the EZVIZ app; the CLI does not loop
-or send extra codes for them. See [login recovery](auth/login-recovery.md).
+is not proof of delivery. The CLI can display a temporary private image for a
+supported CAPTCHA. Unsupported terminal, region or security-contact challenges
+still require recovery in the app; the CLI does not loop or send extra codes. See [login recovery](auth/login-recovery.md).
 
 ## Command families
 

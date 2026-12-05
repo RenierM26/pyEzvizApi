@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
+  for password login, refresh and Channel-99 registration. Lock-event delivery
+  and coexistence with the official phone app still need live validation (#507).
+
 - Add [CP2 settings](docs/pagelist-state.md#cp2-screen-and-wi-fi-sleep-controls)
   for screen brightness, timeout and Wi-Fi sleep mode. Only reported settings
   on the selected device are writable; an acknowledgement is not readback.
@@ -81,6 +85,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and consolidate current hardware observations in the Talk route guide.
 
 ### Fixed
+
+- Stop CLI account commands before login when their token file cannot be read
+  as a nonempty JSON object; an unreadable snapshot is not a fresh login.
 
 - Do not acknowledge a rejected v3 operation just because the same response
   also contains legacy `resultCode: 0`. Legacy-only responses are unchanged.

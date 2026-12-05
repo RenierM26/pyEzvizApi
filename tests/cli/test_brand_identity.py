@@ -12,17 +12,16 @@ from pyezvizapi.exceptions import EzvizAuthVerificationCode, EzvizLoginError
 
 
 @pytest.mark.parametrize("restore", [False, True])
-def test_cli_selects_brand_and_reuses_token(tmp_path, monkeypatch, restore):
+@pytest.mark.parametrize(
+    "brand,host", [("beansview", "apiieu.ezvizlife.com"), ("ezviz-cn", "api.ys7.com")]
+)
+def test_cli_selects_brand_and_reuses_token(tmp_path, monkeypatch, restore, brand, host):
     path = tmp_path / "token.json"
     options = ["--token-file", str(path), "--save-token"]
     if restore:
-        path.write_text(
-            json.dumps(
-                {"brand": "beansview", "api_url": "api.example.invalid", "session_id": "saved"}
-            )
-        )
+        path.write_text(json.dumps({"brand": brand, "api_url": host, "session_id": "saved"}))
     else:
-        options.extend(["--brand", "beansview", "-u", "user", "-p", "synthetic"])
+        options.extend(["--brand", brand, "-u", "user", "-p", "synthetic"])
     monkeypatch.setattr(cli, "_login", lambda *_args, **_kwargs: None)
     selected = []
 
@@ -32,16 +31,18 @@ def test_cli_selects_brand_and_reuses_token(tmp_path, monkeypatch, restore):
 
     monkeypatch.setattr(cli, "_handle_devices", devices)
     result = cli.main([*options, "devices", "status"])
-    assert result == 0 and selected == ["beansview"]
-    assert json.loads(path.read_text())["brand"] == "beansview"
+    assert result == 0 and selected == [brand]
+    saved = json.loads(path.read_text())
+    assert saved["brand"] == brand and saved["api_url"] == host
 
 
-def test_cli_mismatch_leaves_saved_token_untouched(tmp_path):
+@pytest.mark.parametrize("brand", ["beansview", "ezviz-cn"])
+def test_cli_mismatch_leaves_saved_token_untouched(tmp_path, brand):
     path = tmp_path / "token.json"
     original = json.dumps({"api_url": "api.example.invalid", "session_id": "legacy"})
     path.write_text(original)
     result = cli.main(
-        ["--token-file", str(path), "--save-token", "--brand", "beansview", "devices", "status"]
+        ["--token-file", str(path), "--save-token", "--brand", brand, "devices", "status"]
     )
     assert result == 1 and path.read_text() == original
 
@@ -76,19 +77,27 @@ def test_cli_mqtt_migrates_and_saves_a_branded_login(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("restore", [False, True])
-def test_standalone_push_selects_or_restores_beans_view_without_reprompt(
-    tmp_path, monkeypatch, restore
+@pytest.mark.parametrize(
+    "brand,host", [("beansview", "apiieu.ezvizlife.com"), ("ezviz-cn", "api.ys7.com")]
+)
+def test_standalone_push_selects_or_restores_brand_without_reprompt(
+    tmp_path, monkeypatch, restore, brand, host
 ):
     path = tmp_path / "token.json"
     args = ["--token-file", str(path)]
     if restore:
         path.write_text(
             json.dumps(
-                {"brand": "beansview", "session_id": "saved", "push_profile": "beansview-channel99"}
+                {
+                    "brand": brand,
+                    "session_id": "saved",
+                    "push_profile": f"{brand}-channel99",
+                    "api_url": host,
+                }
             )
         )
     else:
-        args.extend(["--brand", "beansview", "-u", "user", "-p", "synthetic"])
+        args.extend(["--brand", brand, "-u", "user", "-p", "synthetic"])
     client = Mock()
     client.get_mqtt_client.return_value.raise_if_failed.side_effect = KeyboardInterrupt
     factory = Mock(return_value=client)
@@ -97,7 +106,7 @@ def test_standalone_push_selects_or_restores_beans_view_without_reprompt(
     result = mqtt_listener.main(args)
     assert result == 0
     options = factory.call_args.kwargs
-    assert (options["brand"] or options["token"]["brand"]) == "beansview"
+    assert (options["brand"] or options["token"]["brand"]) == brand
     client.enable_channel99.assert_called_once()
     client.get_mqtt_client.return_value.connect.assert_called_once()
 
@@ -191,3 +200,65 @@ def test_standalone_handles_human_image_and_selected_otp(tmp_path, monkeypatch, 
         }
     assert client.enable_channel99.call_args.kwargs == {"sms_code": "001234", **options}
     client.cancel_captcha.assert_called_once_with()
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("explicit_legacy", [False, True])
+def test_mainland_push_forwards_identity_and_only_explicit_version(
+    tmp_path, monkeypatch, standalone, explicit_legacy
+):
+    path = tmp_path / "cn-token.json"
+    args = ["--brand", "ezviz-cn", "--token-file", str(path), "-u", "user", "-p", "synthetic"]
+    if explicit_legacy:
+        args.extend(["--login-api", "v3"])
+    client = Mock()
+    client.get_mqtt_client.return_value.raise_if_failed.side_effect = KeyboardInterrupt
+    factory = Mock(return_value=client)
+    module = mqtt_listener if standalone else cli
+    monkeypatch.setattr(module, "EzvizClient", factory)
+
+    assert module.main(args if standalone else [*args, "mqtt"]) == 0
+    assert factory.call_args.args[2] is None  # Do not override the SDK's mainland host.
+    assert factory.call_args.kwargs["brand"] == "ezviz-cn"
+    if explicit_legacy:
+        assert factory.call_args.kwargs["login_api"] == "v3"
+    else:
+        assert "login_api" not in factory.call_args.kwargs
+    client.enable_channel99.assert_called_once()
+    client.get_mqtt_client.return_value.connect.assert_called_once()
+
+
+def test_standalone_mainland_refuses_foreign_cache_before_prompt(tmp_path, monkeypatch):
+    path = tmp_path / "international.json"
+    original = json.dumps({"session_id": "saved", "push_profile": "android-channel99"})
+    path.write_text(original)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unexpected prompt"))
+    factory = Mock(side_effect=AssertionError("unexpected client"))
+    monkeypatch.setattr(mqtt_listener, "EzvizClient", factory)
+    assert mqtt_listener.main(["--brand", "ezviz-cn", "--token-file", str(path)]) == 1
+    assert path.read_text() == original
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("invalid", [b'{"session_id": "private-marker"', b'["private-marker"]', b"null", b"", b"{}", b"\xff"])
+def test_unreadable_token_never_starts_fresh_login(
+    tmp_path, monkeypatch, caplog, standalone, invalid
+):
+    path = tmp_path / "token.json"
+    path.write_bytes(invalid)
+    module = mqtt_listener if standalone else cli
+    monkeypatch.setattr(module, "EzvizClient", lambda *_a, **_kw: pytest.fail("fresh login"))
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unexpected prompt"))
+    options = ["--brand", "ezviz-cn", "--token-file", str(path)]
+    # Even explicitly supplied credentials must not replace the stored snapshot.
+    args = options if standalone else [*options, "-u", "account", "-p", "synthetic", "mqtt"]
+    assert module.main(args) == 1
+    assert path.read_bytes() == invalid
+    assert "token file" in caplog.text and "private-marker" not in caplog.text
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_listener_requires_nonempty_token_path_before_prompt(monkeypatch, standalone):
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unexpected prompt"))
+    args = ["--brand", "ezviz-cn", "--token-file", ""]
+    assert (mqtt_listener.main(args) if standalone else cli.main([*args, "mqtt"])) == 1

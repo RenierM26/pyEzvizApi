@@ -40,6 +40,7 @@ from pyezvizapi.constants import (
 )
 from pyezvizapi.exceptions import (
     EzvizAuthTokenExpired,
+    EzvizAuthVerificationCode,
     EzvizPushFatalError,
     EzvizTokenPersistenceError,
     HTTPError,
@@ -98,6 +99,14 @@ def _registration_accepted(response: requests.Response) -> bool:
     if is_temporary_status(code):
         raise PyEzvizError("Channel-99 registration temporarily unavailable")
     raise EzvizPushFatalError("Channel-99 registration rejected")
+
+
+def _discovery_binding(token: dict[str, Any]) -> tuple[Any, Any] | None:
+    """Compare only the saved LBS destination when detecting superseded attempts."""
+    urls = token.get("service_urls")
+    if not isinstance(urls, dict):
+        return None
+    return urls.get("pushDasDomain"), urls.get("pushDasPort", 8666)
 
 
 class MQTTClient:
@@ -229,6 +238,13 @@ class MQTTClient:
         if self._push_worker is not None:
             self._push_worker.stop()
 
+    def _scoped_push_state(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Isolate mainland keys on disk without changing the shared ys7 wire namespace."""
+        state = deepcopy(snapshot)
+        if self._brand == "ezviz-cn":
+            state["account_brand"] = self._brand
+        return state
+
     def _connect_channel99(self) -> None:
         """Start push in the background; persistence runs on the worker thread."""
         if self._on_token_updated is None:
@@ -254,15 +270,19 @@ class MQTTClient:
                 serial = validated_push_serial(
                     token, self._profile, feature_code=self._feature_code
                 )
-                user_id = token["user_id"]
+                api_url, user_id = token["api_url"], token["user_id"]
                 session_id = cast(str, token["session_id"])
                 state = deepcopy(token.get("push_state", {}))
                 if not isinstance(state, dict):
                     raise PyEzvizError("Invalid saved push state")
 
+                discovery = _discovery_binding(token)
+
                 def same_identity() -> bool:
                     return (
-                        token.get("brand", "ezviz") == self._brand
+                        _discovery_binding(token) == discovery
+                        and token.get("api_url") == api_url
+                        and token.get("brand", "ezviz") == self._brand
                         and token.get("push_profile") == self._profile.name
                         and token.get("user_id") == user_id
                         and token.get("feature_code") == self._feature_code
@@ -294,7 +314,7 @@ class MQTTClient:
                         # must not poison the shared token with creation_pending.
                         # After allocation, the previously committed pending guard
                         # remains in place if saving the returned device keys fails.
-                        committed_state = deepcopy(snapshot)
+                        committed_state = self._scoped_push_state(snapshot)
                         candidate = deepcopy(dict(token))
                         candidate["push_state"] = deepcopy(committed_state)
                         save_token(candidate)
@@ -337,6 +357,9 @@ class MQTTClient:
                 scope="profile",
                 feature_code=self._feature_code,
             )
+        # Mainland EzPushUtils sends a FormBody; the two existing apps send query
+        # parameters, even on the same /v3/push/token route.
+        as_form = self._profile.registration_as_form
         for attempt in range(2):
             with self._token_lock:
                 if is_current is not None and not is_current():
@@ -348,7 +371,8 @@ class MQTTClient:
                 url = f"https://{token['api_url']}{self._profile.registration_path}"
             response = session.put(
                 url,
-                params=self._profile.registration,
+                data=self._profile.registration if as_form else None,
+                params=None if as_form else self._profile.registration,
                 timeout=self._timeout,
                 allow_redirects=False,
             )
@@ -362,50 +386,63 @@ class MQTTClient:
                 return
             if attempt or not token.get("rf_session_id"):
                 raise EzvizPushFatalError("Channel-99 session expired; reauthentication required")
-            try:
-                with self._token_lock:
-                    # Polling may have rotated the credential while registration
-                    # was in flight. Leave that superseded attempt to the worker
-                    # rather than refreshing the replacement credential again.
-                    if is_current is not None and not is_current():
-                        return
+            with self._token_lock:
+                # Polling may have rotated the credential while registration
+                # was in flight. Leave that superseded attempt to the worker
+                # rather than refreshing the replacement credential again.
+                if is_current is not None and not is_current():
+                    return
 
-                    def notify() -> None:
-                        # Keep the polling transport current even if persistence fails.
-                        synchronize_http_headers(
-                            self._session.headers,
-                            profile_for_token(token),
-                            token["session_id"],
-                            scope="session",
-                        )
-                        if adopt_session is not None:
-                            adopt_session(cast(str, token["session_id"]))
-                        save_token(deepcopy(token))
-
-                    refresh_credentials(
-                        session,
-                        token,
-                        self._timeout,
-                        notify,
-                        lambda: discover_services(session, token, self._timeout),
-                        feature_code=self._feature_code,
+                def notify() -> None:
+                    # Keep the polling transport current even if persistence fails.
+                    synchronize_http_headers(
+                        self._session.headers,
+                        profile_for_token(token),
+                        token["session_id"],
+                        scope="session",
                     )
-            except (EzvizAuthTokenExpired, RefreshRejected) as error:
+                    if adopt_session is not None:
+                        adopt_session(cast(str, token["session_id"]))
+                    save_token(deepcopy(token))
+
+                self._refresh_channel99(session, token, notify)
+
+    def _refresh_channel99(
+        self,
+        session: requests.Session,
+        token: dict[str, Any],
+        notify: Callable[[], None],
+    ) -> None:
+        """Translate refresh failures requiring caller action into worker-fatal errors."""
+        try:
+            refresh_credentials(
+                session,
+                token,
+                self._timeout,
+                notify,
+                lambda: discover_services(session, token, self._timeout),
+                feature_code=self._feature_code,
+            )
+        except EzvizAuthVerificationCode as error:
+            raise EzvizPushFatalError(
+                "Channel-99 refresh requires terminal verification"
+            ) from error
+        except (EzvizAuthTokenExpired, RefreshRejected) as error:
+            raise EzvizPushFatalError(
+                "Channel-99 session expired; reauthentication required"
+            ) from error
+        except HTTPError as error:
+            cause = error.__cause__
+            if (
+                isinstance(cause, requests.HTTPError)
+                and cause.response is not None
+                and 400 <= cause.response.status_code < 500
+                and not is_temporary_status(cause.response.status_code)
+            ):
                 raise EzvizPushFatalError(
-                    "Channel-99 session expired; reauthentication required"
+                    "Channel-99 refresh rejected; reauthentication required"
                 ) from error
-            except HTTPError as error:
-                cause = error.__cause__
-                if (
-                    isinstance(cause, requests.HTTPError)
-                    and cause.response is not None
-                    and 400 <= cause.response.status_code < 500
-                    and not is_temporary_status(cause.response.status_code)
-                ):
-                    raise EzvizPushFatalError(
-                        "Channel-99 refresh rejected; reauthentication required"
-                    ) from error
-                raise
+            raise
 
     # ------------------------------------------------------------------
     # MQTT callbacks

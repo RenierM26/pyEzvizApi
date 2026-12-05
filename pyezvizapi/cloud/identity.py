@@ -2,41 +2,93 @@
 
 from collections.abc import Mapping
 import re
-from typing import Literal, TypedDict
+from typing import Literal, NamedTuple, TypedDict
 
 from pyezvizapi.constants import (
     ANDROID_PROFILE,
     BEANSVIEW_CHANNEL99_PROFILE,
+    BEANSVIEW_PROFILE,
     FEATURE_CODE,
+    MAINLAND_API_HOST,
+    MAINLAND_CHANNEL99_PROFILE,
+    MAINLAND_PROFILE,
+    WEB_PROFILE,
     Channel99Profile,
+    HttpProfile,
 )
-from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.exceptions import EzvizPushFatalError, PyEzvizError
 
-Brand = Literal["ezviz", "beansview"]
+Brand = Literal["ezviz", "beansview", "ezviz-cn"]
+LoginApi = Literal["v3", "v4", "v5", "v6"]
+
+
+class _BrandProfiles(NamedTuple):
+    http: HttpProfile
+    push: Channel99Profile
+
+
+_PROFILES: dict[Brand, _BrandProfiles] = {
+    "ezviz": _BrandProfiles(WEB_PROFILE, ANDROID_PROFILE),
+    "beansview": _BrandProfiles(BEANSVIEW_PROFILE, BEANSVIEW_CHANNEL99_PROFILE),
+    "ezviz-cn": _BrandProfiles(MAINLAND_PROFILE, MAINLAND_CHANNEL99_PROFILE),
+}
+
+
+_JAVA_TRIM = "".join(map(chr, range(0x21)))
+
+
+def mainland_account_input(account: str) -> str:
+    """Mirror Java String.trim() in the mainland Android password screen."""
+    return account.strip(_JAVA_TRIM)
 
 
 def resolve_brand(token: Mapping[str, object], requested: Brand | None = None) -> Brand:
     """Bind a fresh login to a preset; never relabel an existing token."""
     saved = token.get("brand", "ezviz")
-    if saved not in ("ezviz", "beansview") or requested not in (None, "ezviz", "beansview"):
-        raise PyEzvizError("Unknown account brand; expected ezviz or beansview")
+    if saved not in ("ezviz", "beansview", "ezviz-cn") or (
+        requested is not None and requested not in ("ezviz", "beansview", "ezviz-cn")
+    ):
+        raise PyEzvizError("Unknown account brand; expected ezviz, beansview or ezviz-cn")
     if token and requested is not None and saved != requested:
         raise PyEzvizError("Token belongs to a different brand; start a fresh login without it")
+    brand: Brand = requested or saved
+    # A tagged record is never legacy web state, even if the outer markers were lost.
+    state = token.get("push_state")
+    if isinstance(state, dict) and "account_brand" in state and state["account_brand"] != brand:
+        raise EzvizPushFatalError(
+            "Saved push state belongs to a different or unknown account brand"
+        )
     marker = token.get("push_profile")
-    if requested == "beansview" or saved == "beansview":
-        if marker != BEANSVIEW_CHANNEL99_PROFILE.name and (
-            marker is not None or token.get("push_state") is not None
-        ):
-            raise PyEzvizError("Beans View push state requires the Beans View channel-99 profile")
-        return "beansview"
-    if marker == BEANSVIEW_CHANNEL99_PROFILE.name:
-        raise PyEzvizError("Beans View channel-99 login requires the Beans View account brand")
-    return "ezviz"
+    if brand == "ezviz-cn" and token and token.get("api_url") != MAINLAND_API_HOST:
+        raise PyEzvizError("Mainland credentials require api.ys7.com")
+    if marker != _PROFILES[brand].push.name and (
+        (brand != "ezviz" and (marker is not None or state is not None))
+        or marker in (BEANSVIEW_CHANNEL99_PROFILE.name, MAINLAND_CHANNEL99_PROFILE.name)
+    ):
+        raise PyEzvizError("Channel-99 profile does not match the account brand")
+    return brand
+
+
+def login_api_for_brand(brand: Brand, requested: LoginApi | None) -> LoginApi:
+    """Never infer a weaker password route from a network or verification failure."""
+    if brand == "ezviz-cn":
+        if requested is not None and requested not in ("v3", "v4"):
+            raise PyEzvizError("Mainland login_api must be v4 or explicitly v3")
+        return requested or "v4"
+    if requested is not None and requested not in ("v5", "v6"):
+        raise PyEzvizError("login_api must be v5 or v6")
+    return requested or "v6"
 
 
 def channel99_profile(token: Mapping[str, object]) -> Channel99Profile:
     """Select only the push contract traced for this account's brand."""
-    return BEANSVIEW_CHANNEL99_PROFILE if resolve_brand(token) == "beansview" else ANDROID_PROFILE
+    return _PROFILES[resolve_brand(token)].push
+
+
+def profile_for_token(token: Mapping[str, object]) -> HttpProfile:
+    """Select the ordinary or push-enabled HTTP identity for this account."""
+    profiles = _PROFILES[resolve_brand(token)]
+    return profiles.push if token.get("push_profile") == profiles.push.name else profiles.http
 
 
 def has_channel99_login(token: Mapping[str, object]) -> bool:

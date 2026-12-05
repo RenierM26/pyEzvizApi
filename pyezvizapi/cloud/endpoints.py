@@ -3,6 +3,8 @@
 # API Endpoints
 API_ENDPOINT_CLOUDDEVICES = "/api/cloud/v2/cloudDevices/getAll"
 
+API_ENDPOINT_MAINLAND_LOGIN_V3 = "/v3/users/login/v3"
+API_ENDPOINT_MAINLAND_LOGIN_V4 = "/v3/users/login/v4"
 API_ENDPOINT_LOGIN = "/v3/users/login/v5"
 # App 7.6.x login: RSA-wrapped password digest, key from API_ENDPOINT_LOGIN_PUBLIC_KEY.
 API_ENDPOINT_LOGIN_V6 = "/v3/users/login/v6"

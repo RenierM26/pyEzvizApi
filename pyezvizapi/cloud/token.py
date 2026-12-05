@@ -21,6 +21,7 @@ from pyezvizapi.constants import (
     ANDROID_PROFILE,
     BEANSVIEW_CHANNEL99_PROFILE,
     FEATURE_CODE,
+    MAINLAND_CHANNEL99_PROFILE,
     Channel99Profile,
 )
 from pyezvizapi.exceptions import EzvizAuthTokenExpired, EzvizPushFatalError, PyEzvizError
@@ -99,8 +100,8 @@ def push_user_id(value: object, profile: Channel99Profile) -> str:
     """Require an account ID representable in this Android app's native namespace."""
     if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_.-]+", value) is None:
         raise PyEzvizError("Invalid channel-99 user ID")
-    if profile is BEANSVIEW_CHANNEL99_PROFILE and len(value) > 32:
-        raise PyEzvizError("User ID exceeds the Beans View native field limit")
+    if profile in (BEANSVIEW_CHANNEL99_PROFILE, MAINLAND_CHANNEL99_PROFILE) and len(value) > 32:
+        raise PyEzvizError("User ID exceeds the native field limit for this profile")
     return value
 
 
@@ -162,9 +163,15 @@ def validate_login_identity(token: dict[str, Any], *, feature_code: str | None =
     state = token.get("push_state", {})
     if not isinstance(state, dict):
         raise PyEzvizError("Invalid saved push state")
-    # Beans View has no legacy key records. Never try keys copied from EZVIZ,
+    if state and profile is MAINLAND_CHANNEL99_PROFILE and "account_brand" not in state:
+        raise EzvizPushFatalError(
+            "Saved push state belongs to a different or unknown account brand"
+        )
+    # Branded profiles have no legacy key records. Never try keys copied from EZVIZ,
     # another account or installation (or keys without their binding).
-    if state and (profile is BEANSVIEW_CHANNEL99_PROFILE or "identity" in state):
+    if state and (
+        profile in (BEANSVIEW_CHANNEL99_PROFILE, MAINLAND_CHANNEL99_PROFILE) or "identity" in state
+    ):
         serial = _push_serial(token.get("user_id"), profile, feature_code=feature_code)
         if state.get("identity") != hashlib.sha256(serial).hexdigest():
             raise EzvizPushFatalError("Saved push state belongs to a different or unknown identity")

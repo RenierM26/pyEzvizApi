@@ -294,7 +294,7 @@ class EzvizLanNetInterfaceConfig:
 
 @dataclass(frozen=True)
 class EzvizLanNetConfigV30:
-    """Known non-secret fields from a traced ``NET_DVR_NETCFG_V30`` response."""
+    """Parsed fields and the sensitive raw record from a traced ``NET_DVR_NETCFG_V30`` response."""
 
     declared_size: int
     ethernet: tuple[EzvizLanNetInterfaceConfig, ...]
@@ -304,7 +304,7 @@ class EzvizLanNetConfigV30:
     multicast_ip: str
     gateway_ip: str
     nfs_ip: str
-    raw: bytes
+    raw: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)

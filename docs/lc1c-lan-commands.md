@@ -73,6 +73,22 @@ native SDK reads. No addresses or captured device records are included here.
 This is not a network setter or a claim of support on all EZVIZ cameras.
 Neither the vendor SDK nor a cloud connection is required by the getter.
 
+For interface details, use the existing `client.net_config_v30().ethernet`
+getter. It returns two configuration slots in device order, not a count of
+active connections. On Air husky, the IPv4 address, subnet mask, link-mode
+code, configured port, MTU and MAC address for **both** slots matched a
+separate native V30 read. The packed slots start at bytes 4 and 68 (64-byte
+stride); a synthetic native-converter check independently distinguished the
+slots, address byte order and numeric fields.
+
+The corrected getter also reads the alarm host and port, resolver (IP or
+domain), multicast address and gateway. The legacy `nfs_ip` attribute now
+returns an empty string: this record has no NFS field. Unknown record sizes
+are rejected rather than decoded at guessed offsets. Unlike
+`network_diagnostics()`, the legacy result retains a sensitive `.raw` for
+compatibility. Do not log or serialize that record; it is excluded from the
+default object representation.
+
 ### Reboot the whole camera
 
 With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.

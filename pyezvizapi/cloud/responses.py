@@ -57,10 +57,10 @@ def normalize_json_payload(payload: Any) -> Any:
 
 
 def is_ok(payload: JsonDict) -> bool:
-    """Return True if payload indicates success for both API styles."""
+    """Use the v3 acknowledgement when present; otherwise accept legacy success."""
     meta = payload.get("meta")
-    if isinstance(meta, dict) and meta.get("code") == 200:
-        return True
+    if isinstance(meta, dict) and "code" in meta:
+        return meta["code"] == 200
     rc = payload.get("resultCode")
     return not isinstance(rc, bool) and rc in (0, "0")
 
@@ -155,10 +155,9 @@ def diagnostic_code(code: object) -> int | None:
 
 def _envelope_code(payload: Mapping[str, Any]) -> int | None:
     meta = payload.get("meta")
-    code = meta.get("code") if isinstance(meta, Mapping) else None
-    if code is None:
-        code = payload.get("resultCode", payload.get("status"))
-    return diagnostic_code(code)
+    if isinstance(meta, Mapping) and "code" in meta:
+        return diagnostic_code(meta["code"])
+    return diagnostic_code(payload.get("resultCode", payload.get("status")))
 
 
 def response_summary(payload: Any) -> str:

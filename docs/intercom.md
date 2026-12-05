@@ -65,6 +65,35 @@ volume = chime_value(data, "volume")
   observed legacy switch 611. They do not walk unrelated resource trees or try
   another route after a rejected write. Account write permissions still apply.
 
+## Android settings trace: HP5/HPD5, HP7 and CP2
+
+We replayed the settings handlers from the official Android app `com.ezviz`
+**7.6.9.1104** (version code 2141, `RevisionSetting` bundle 7.0.0.22862990)
+with synthetic device state and a fake transport. We then compared the captured
+requests with requests prepared independently by the SDK. This tests what the
+app sends and accepts, **not** what a particular device applied.
+
+| Control | Android observation | SDK behaviour and hardware evidence |
+| --- | --- | --- |
+| HP5/HPD5 monitor volume | `screenSoundSetting.setChimeMusicVolume` changes only `volume` in the complete reported `ChimeMusic` object; sends it as a query parameter. | The SDK preserves unknown fields, refuses missing observations and supports an explicit channel. Channel **0** comes from the [HPD5 firmware 5.3.6 report](https://github.com/Bobsilvio/ezviz_hp7/pull/68), not a hard-coded channel in the app. |
+| HP7 Do Not Disturb | `baseAction.setNoDistributeStatus` writes `enable=0/1` to the alarm route; on success it updates `alarmEnable`, **not** `callingEnable`. The incoming-call switch uses a separate calling route. | [HP7 firmware 5.3.6](https://github.com/Bobsilvio/ezviz_hp7/pull/75) reports that same field changing in both directions. The SDK keeps its existing form write; Android uses a query parameter. |
+| CP2 screen and Wi-Fi sleep | The CatEye brightness editor uses 1–15, the timeout picker offers 10/15/20/25/30 seconds and the Wi-Fi editor uses 0/1. `baseAction.setDeviceKeyValue` sends the key and value in the query on the **current** channel. | The SDK keeps the form writes reported to work on [CP2 firmware 5.4.0](https://github.com/Bobsilvio/ezviz_hp7/pull/77): channel **1** for the screen and **0** for Wi-Fi. A success on the wrong channel need not change the device. It does not try both routes. |
+
+The replay covered 14 writes: three brightness levels, all five timeout choices,
+both Wi-Fi modes, monitor volume 0 and 7 with an unrelated field, and both DND
+states with the call flag held constant. With the reported channels supplied
+as input, all 14 matched on HTTP method, path and decoded fields; query and
+form placement are distinguished above. Android's screen and Wi-Fi rows also
+have display, capability and work-mode gates. A reported SDK value does not
+promise that the app will show the corresponding editor.
+
+For two more cases (devconfig and alarm DND), the fake server returned
+`{"meta":{"code":2009},"resultCode":0}`. Android rejected both and did not
+update local state. The SDK now raises `EzvizApiError` with `code == 2009`;
+the explicit v3 code takes precedence. Legacy-only success still works. The
+replay made no cloud calls or device changes; fresh readback on the target
+hardware remains a separate check.
+
 ## Events
 
 `normalize_intercom_event` accepts unified messages, legacy alarm records and

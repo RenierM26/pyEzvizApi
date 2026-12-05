@@ -104,7 +104,8 @@ def test_cp2_catchall_values_do_not_enable_other_models(device_requests, categor
     assert not sent
 
 
-def test_cp2_rejects_wrong_serial_and_propagates_cloud_rejection(device_requests):
+@pytest.mark.parametrize("legacy", [{}, {"resultCode": 0}])
+def test_cp2_rejects_wrong_serial_and_propagates_cloud_rejection(device_requests, legacy):
     client, sent, replies = device_requests
     data = cp2_data()
     data["deviceInfos"].pop("deviceSubCategory")
@@ -112,7 +113,7 @@ def test_cp2_rejects_wrong_serial_and_propagates_cloud_rejection(device_requests
     with pytest.raises(PyEzvizError, match="serial"):
         set_cp2_setting(client, "OTHER", Cp2Setting.SCREEN_TIMEOUT, 15, data)
     assert not sent
-    replies.append({"meta": {"code": 2009}})
+    replies.append({"meta": {"code": 2009}, **legacy})
     with pytest.raises(EzvizApiError) as caught:
         set_cp2_setting(client, "VIEWER", Cp2Setting.SCREEN_TIMEOUT, 15, data)
     assert caught.value.code == 2009

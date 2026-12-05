@@ -361,6 +361,8 @@ brightness = reported_cp2_setting(data, Cp2Setting.SCREEN_BRIGHTNESS)
 | `WIFI_SLEEP_MODE` (`device_wifi_mode`) | 1 = low power; 0 = ultra-low power | 0 |
 
 The routes come from a [CP2 firmware 5.4.0 hardware report](https://github.com/Bobsilvio/ezviz_hp7/pull/77).
+The [Android settings trace](intercom.md#android-settings-trace-hp5hpd5-hp7-and-cp2)
+confirms the keys and choices and explains the app's different parameter placement.
 The same keys on another model do not establish write support. A read from the
 snapshot performs no I/O and returns `None` for absent or invalid values. A
 write requires an identified CP2 snapshot matching the target serial and a

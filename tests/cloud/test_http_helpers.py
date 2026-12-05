@@ -220,8 +220,10 @@ def test_meta_and_ok_helpers_support_modern_and_legacy_responses() -> None:
     assert EzvizClient._meta_code({"meta": {"code": "200"}}) == 200
     assert EzvizClient._meta_ok({"meta": {"code": 200}}) is True
     assert EzvizClient._is_ok({"meta": {"code": 200}}) is True
+    assert EzvizClient._is_ok({"meta": {"code": 200}, "resultCode": 7}) is True
     assert EzvizClient._is_ok({"resultCode": "0"}) is True
     assert EzvizClient._is_ok({"resultCode": 0}) is True
+    assert EzvizClient._is_ok({"meta": {}, "resultCode": 0}) is True
     assert EzvizClient._is_ok({"meta": {"code": 500}}) is False
     assert EzvizClient._response_code({"status": 200}) == 200
 
@@ -239,6 +241,9 @@ def test_ensure_ok_raises_contextual_error() -> None:
         ({"meta": {"code": "2009", "message": "PRIVATE_CANARY"}}, 2009),
         ({"resultCode": "-7", "token": "PRIVATE_CANARY"}, -7),
         ({"meta": {"code": 2004}, "resultCode": "123"}, 2004),
+        ({"meta": {"code": 2009}, "resultCode": 0}, 2009),
+        ({"meta": {"code": "PRIVATE_CANARY"}, "resultCode": "0"}, None),
+        ({"meta": {"code": None}, "resultCode": 0}, None),
         ({"meta": {"code": "PRIVATE_CANARY"}}, None),
         ({"meta": {"code": True}}, None),
         ({"status": []}, None),

@@ -82,6 +82,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Do not acknowledge a rejected v3 operation just because the same response
+  also contains legacy `resultCode: 0`. Legacy-only responses are unchanged.
 - Read HP7 Do Not Disturb from the alarm suppression flag when the main flag
   is absent. Keep string `"0"` distinct from `"1"` in push-notification status.
 - Omit CAS response bodies, keys and operation codes from debug logs and

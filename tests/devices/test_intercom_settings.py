@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from pyezvizapi import DevicePollOptions, EzvizClient, MonitorState
+from pyezvizapi import DevicePollOptions, EzvizApiError, EzvizClient, MonitorState
 from pyezvizapi.devices.intercom import do_not_disturb_value, set_intercom_chime
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.models import EzvizDeviceRecord
@@ -41,6 +41,17 @@ def test_intercom_dnd_does_not_apply_hp7_fallback_to_other_devices():
     assert do_not_disturb_value(data) is False
     data["device_category"] = "IPC"
     assert do_not_disturb_value(data) is None
+
+
+def test_dnd_v3_refusal_is_not_an_acknowledgement(device_requests):
+    client, sent, replies = device_requests
+    replies.append({"meta": {"code": 2009}, "resultCode": 0})
+    with pytest.raises(EzvizApiError) as caught:
+        client.do_not_disturb("OUTDOOR", 1)
+    assert caught.value.code == 2009
+    (request,) = sent
+    assert (request.method, urlsplit(request.url).path) == ("PUT", "/v3/alarms/OUTDOOR/1/nodisturb")
+    assert parse_qs(request.body) == {"enable": ["1"]}
 
 
 @pytest.mark.parametrize(

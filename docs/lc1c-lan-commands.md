@@ -46,8 +46,13 @@ reachability or the camera's uptime before considering another reboot.
 
 Evidence: the vendor's `NET_DVR_RebootDVR` emitted a body-less simple command
 (no operation-specific payload) on an authenticated loopback simulator.
-The native SDK accepted status 1 and failed on rejection. The Python method
-was tested offline; **no live LC1C reboot was performed**. There is no automatic
+The native SDK accepted status 1 and failed on rejection. In a live LC1C test
+(build 240524), the Python method sent one request and received an acknowledgment.
+Relative to that request, ping and TCP port 8000 were both unreachable at 2.2 s.
+Port 8000 briefly answered at 42.3 s, but a later probe failed; an open port alone
+was not a reliable readiness check. Both ping and port 8000 answered at 108.5 s,
+and an authenticated device-config read matched the original serial at 109.3 s.
+These timings describe one restart, not a required wait. There is no automatic
 cloud fallback. The existing, separate cloud API is `EzvizClient.reboot_camera(serial)`.
 
 ### Current imaging settings and picture adjustments

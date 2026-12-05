@@ -9140,3 +9140,52 @@ def test_camera_parameter_writes_cannot_interleave(monkeypatch):
         assert first.result(timeout=5).wdr_enabled == 1
         assert second.result(timeout=5).wdr_enabled == 1
     assert raw[118] == 3
+
+
+@pytest.mark.parametrize("case", ["save", "same", "sibling", "bad_start", "missing", "unsupported"])
+def test_day_night_schedule_verified_write(monkeypatch, case):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    ability = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True,
+        day_night_filter_type_range={"missing": None, "unsupported": "0,1,2"}.get(case, "0,1,2,3"),
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: ability)
+    raw = bytearray(range(152))
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[72:83] = bytes([2, 1, 0, 0, 0, 4, 10, 0, 0, 0, 0])
+    expected = raw[:]
+    expected[72:83] = bytes([3, 1, 7, 19, 0, 4, 10, 12, 13, 24, 25])
+    if case == "bad_start":
+        raw[81] = 255
+    reply = expected[:]
+    if case == "sibling":
+        reply[77] ^= 1
+    reads = [] if case in ("missing", "unsupported") else [expected if case == "same" else raw]
+    if case in ("save", "sibling"):
+        reads.append(reply)
+    writes: list[HcNetSdkCommandPortControlTemplate] = []
+    monkeypatch.setattr(
+        client, "camera_param_config", lambda: ezviz_lan_camera_param_config(reads.pop(0))
+    )
+    monkeypatch.setattr(client, "execute_template", writes.append)
+    if case in ("same", "save"):
+        result = client.set_camera_day_night_schedule(begin=(7, 12, 13), end=(19, 24, 25))
+        assert result.raw == expected
+    else:
+        with pytest.raises(PyEzvizError, match=r"advertise|read-back|recognized"):
+            client.set_camera_day_night_schedule(begin=(7, 12, 13), end=(19, 24, 25))
+    assert not reads
+    assert [(w.command_id, w.body_tail) for w in writes] == (
+        [(0x111095, expected)] if case in ("save", "sibling") else []
+    )
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [(0, 0), (24, 0, 0), (-1, 0, 0), (0, 60, 0), (0, 0, 60), (True, 0, 0), (0, 1.5, 0), (0, 0, 0)],
+)
+def test_day_night_schedule_invalid_before_io(monkeypatch, clock):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
+    with pytest.raises(PyEzvizError, match=r"endpoints|24-hour"):
+        client.set_camera_day_night_schedule(begin=(0, 0, 0), end=clock)

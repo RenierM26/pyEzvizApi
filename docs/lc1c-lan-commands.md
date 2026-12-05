@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Device switches](device-switches.md) · [Issue #6](https://github.com/RenierM26/pyEzvizApi/issues/6)
 
-Scope: LC1C, model CS-LC1C-A0-1F2WPFRL, firmware V5.3.4 build 240524. **Live** means a previous authenticated read on that camera. **Traced** means the matching-model firmware or vendor client, not a captured successful transaction. This is not a complete list of every command on either port. A parser, a socket accepting a connection or a command listed in a multi-model SDK is not evidence that a particular camera implements it.
+Scope: LC1C, model CS-LC1C-A0-1F2WPFRL, firmware V5.3.4 build 240524. **Live** means an authenticated operation on that camera. **Traced** means the matching-model firmware or vendor client, not a captured successful transaction. This is not a complete list of every command on either port. A parser, a socket accepting a connection or a command listed in a multi-model SDK is not evidence that a particular camera implements it.
 
 ## Port 8000: HikSDK device management
 
@@ -47,7 +47,21 @@ For a deliberate picture adjustment, use `client.set_camera_video_effects(bright
 
 Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. The SDK has no new setter for the exposure, white balance or power-line modes: decoding a byte does not prove which alternatives this SKU accepts.
 
-A separate Android pair, `apiGetDayNightConfigWithHandle` / `apiSetDayNightConfigWithHandle`, is a candidate for editing an imaging schedule. The save supplies filter mode, start and end down to seconds, **and** the night-to-day threshold. Do not infer that a successful basic CCD read means this camera accepts timed mode, or treat this record as the security floodlight schedule. A subsequent serial-matched port-8000 read confirmed that this LC1C advertises filter types 0, 1, 2 and 3 (day, night, auto and timed). In the same session the 152-byte CCD read reported mode 2, both endpoints 00:00:00, day-to-night threshold 0 and night-to-day threshold 4. The last two are camera-native levels on the advertised 0–7 scale. This is not an active schedule: mode 3 was not selected. The separate schedule-enable byte is reserved in the header and the Android save leaves it alone. Whether a live schedule save preserves these settings and what transitions the start/end represent are unverified.
+For scheduled day/night **imaging**, call
+`client.set_camera_day_night_schedule(begin=(7, 12, 13), end=(19, 24, 25))`.
+This selects timed mode (3). The endpoints are camera-local 24-hour times;
+equal endpoints are ambiguous and rejected. The method requires the camera
+to advertise timed mode. It preserves both thresholds, the reserved schedule
+byte, and the rest of the CCD record. Like the Android
+`apiSetDayNightConfigWithHandle` editor it sends the full record, not a separate
+request for each time. To leave timed mode while retaining the saved times,
+use `client.set_camera_day_night_mode(2)` for automatic imaging.
+
+**Live native SDK check (channel 1):** the LC1C accepted the example interval
+with both thresholds unchanged (0 and 4); all 152 readback bytes matched.
+The original automatic configuration, including both stored 00:00:00 times,
+was restored and matched byte for byte. This confirms storage, not which
+physical transition occurs at either endpoint. It is unrelated to the floodlight.
 
 SDK callers can distinguish capability from selection with `client.ipc_front_parameter_ability().timed_day_night_supported` and `client.camera_param_config().timed_day_night_active`. Both can be `None` when the respective data is absent or unrecognized. Neither reports the present optical state.
 

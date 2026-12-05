@@ -5113,6 +5113,40 @@ class HcNetSdkPurePythonClient:
         """Set the native day/night mode (0-3), preserving the existing schedule."""
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, mode, 3)
 
+    def set_camera_day_night_schedule(
+        self, *, begin: tuple[int, int, int], end: tuple[int, int, int]
+    ) -> EzvizLanCameraParamConfig:
+        """Select timed imaging with native (hour, minute, second) endpoints.
+
+        Preserve thresholds and unrelated settings. This is not a lamp timer.
+        """
+        for clock in (begin, end):
+            if (
+                not isinstance(clock, tuple)
+                or len(clock) != 3
+                or any(
+                    type(part) is not int or not 0 <= part <= limit
+                    for part, limit in zip(clock, (23, 59, 59), strict=True)
+                )
+            ):
+                raise PyEzvizError("Expected an (hour, minute, second) tuple in 24-hour time")
+        if begin == end:
+            raise PyEzvizError("Day/night schedule endpoints must differ")
+        if self.ipc_front_parameter_ability().timed_day_night_supported is not True:
+            raise PyEzvizError("Camera does not advertise timed day/night imaging")
+        base = HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET
+        return self._set_camera_param_bytes(
+            (
+                (base, 3, 3),
+                (base + 2, begin[0], 23),
+                (base + 3, end[0], 23),
+                (base + 7, begin[1], 59),
+                (base + 8, begin[2], 59),
+                (base + 9, end[1], 59),
+                (base + 10, end[2], 59),
+            )
+        )
+
     def set_camera_mirror_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the default camera's native mirror mode (0-3) and read it back."""
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET, mode, 3)

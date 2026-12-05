@@ -201,6 +201,14 @@ jobs:
         run: pip install -e . -r examples/ha_ezviz/requirements-test.txt
       - name: HA HTTP, config flow, stream and lifecycle controls
         run: python -m pytest examples/home_assistant/tests -o asyncio_mode=auto
+      - name: Exercise the standalone LAN alarm ZIP
+        run: |
+          stage="$(mktemp -d)"
+          python tools/build_ha_alarm.py "$stage/receiver.zip"
+          unzip -q "$stage/receiver.zip" -d "$stage"
+          mkdir "$stage/tests"
+          cp examples/home_assistant/tests/{conftest.py,test_lan_alarm.py} "$stage/tests/"
+          (cd "$stage" && PYTHONPATH="$stage" python -m pytest tests/test_lan_alarm.py -o asyncio_mode=auto)
       - name: Check out pinned ha-ezviz consumer
         uses: actions/checkout@v7
         with:
@@ -213,4 +221,4 @@ jobs:
           HA_EZVIZ_SOURCE: ${{ github.workspace }}/.qualification/ha-ezviz
         run: python -m pytest examples/ha_ezviz/tests -o asyncio_mode=auto
       - name: Typecheck integration with actual HA types
-        run: python -m mypy --config-file examples/home_assistant/mypy.ini examples/home_assistant/custom_components/ezviz_native
+        run: python -m mypy --config-file examples/home_assistant/mypy.ini examples/home_assistant/custom_components/ezviz_native examples/home_assistant/custom_components/ezviz_lan_alarm

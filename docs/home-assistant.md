@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [Integration API contract](home-assistant-contract.md)
 
-There are three distinct consumers. Installing this library does not install,
+These are distinct consumers. Installing this library does not install,
 upgrade or migrate any of them.
 
 | Consumer | Role | Current boundary |
@@ -10,6 +10,7 @@ upgrade or migrate any of them.
 | HA core `ezviz` | Official cloud integration, with HA's own dependency pin | Validate the exact HA version/source before a dependency bump; not covered by the custom integration's import snapshot |
 | `RenierM26/ha-ezviz` / `ezviz_cloud` | Separate custom cloud integration | Pinned-source offline acceptance; channel-99 push migration still required |
 | Repository `ezviz_native` example | Isolated native media validation integration | Development/test example, not a released cloud replacement or upstream HA feature |
+| Repository [EZVIZ LAN Alarm](ha-lan-alarm.md) | Standalone local motion binary sensor | UI setup; verified Air husky channel-one signatures; no cloud, MQTT or vendor SDK |
 
 ## Custom cloud integration qualification
 

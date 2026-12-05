@@ -1,0 +1,11 @@
+{
+  "domain": "ezviz_lan_alarm",
+  "name": "EZVIZ LAN Alarm",
+  "codeowners": ["@RenierM26"],
+  "config_flow": true,
+  "documentation": "https://github.com/RenierM26/pyEzvizApi/blob/main/docs/ha-lan-alarm.md",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "requirements": [],
+  "version": "0.1.0"
+}

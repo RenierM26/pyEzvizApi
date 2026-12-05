@@ -130,9 +130,15 @@ The pure-Python client verified every successful trial against the expected
 not the optical effect. The config also exposes `max_gain_db`,
 `auto_aperture_level`, and `custom_shutter_setting` as read-only fields.
 
-**Limits on this firmware:** Backlight region 1 was advertised but a trial
-from mode 0 did not pass verified readback; the original record was confirmed,
-and there is no new backlight setter. Hue read as 50 but had no advertised
+**Backlight compensation:** With WDR on, even native HCNetSDK acknowledged
+region 1 but left mode 0 unchanged. With WDR verified off, the Python LAN
+write from 0 to 1 (upper region) matched all 152 expected bytes. Restoring
+mode 0 and switching WDR back on restored the entire original record.
+`set_camera_backlight_mode(value)` requires WDR already off and an advertised
+standard region (0–5); it never disables WDR for the caller. Only the 0 ↔ 1
+transition was tested live. This is an exposure control, not the floodlight.
+
+**Limits on this firmware:** Hue read as 50 but had no advertised
 range; brightness and saturation ranges are not substitutes. WDR contrast
 also had no advertised range. ExposureSet advertised native codes 4–14, not a
 list of microsecond values; the separate custom-shutter range does not qualify

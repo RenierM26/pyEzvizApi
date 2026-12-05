@@ -5304,6 +5304,17 @@ class HcNetSdkPurePythonClient:
             required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, 2),
         )
 
+    def set_camera_backlight_mode(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set an advertised standard BLC region only when WDR is already off."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_BACKLIGHT_OFFSET,
+            caps.backlight_mode_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET, 0),
+            restrict=(0, 1, 2, 3, 4, 5),
+        )
+
     def set_camera_wdr_level(self, value: int) -> EzvizLanCameraParamConfig:
         """Set level one only when WDR is enabled."""
         caps = self.ipc_front_parameter_ability()

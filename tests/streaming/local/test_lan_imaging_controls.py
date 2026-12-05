@@ -15,6 +15,7 @@ CASES = [
     ("day_to_night_threshold", 76, "day_to_night_filter_level_range", "0,1,4", (72, 2)),
     ("night_to_day_threshold", 77, "night_to_day_filter_level_range", "0,1,4", (72, 2)),
     ("day_night_filter_time", 78, "day_night_filter_time", R, (72, 2)),
+    ("backlight_mode", 84, "backlight_mode_range", "0,1,2,3,4,5", (52, 0)),
     ("wdr_level", 53, "wdr_level_1_range", R, (52, 1)),
     ("gain_level", 12, "gain_level", R, (28, 1)),
 ]

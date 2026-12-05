@@ -43,6 +43,11 @@ image = client.camera_param_config()
 print(image.exposure_mode, image.white_balance_mode, image.power_line_frequency_hz, image.mirror_mode)
 ```
 
+Read `configured_exposure_time_us` together with `exposure_mode`. In manual
+mode it is the configured exposure time; in automatic mode it is the maximum,
+not the exposure of the last frame. The retained LC1C configuration reported
+automatic mode and 10,000 µs (10 ms). Missing or partial fields return `None`.
+
 For image gain, read `gain_level` and `user_gain_level` from
 `client.camera_param_config()`. The retained LC1C record reported 100 and 0,
 respectively, under automatic exposure. These are stored native settings, not

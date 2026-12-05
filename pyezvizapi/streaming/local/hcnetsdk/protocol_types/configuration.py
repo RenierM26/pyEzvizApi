@@ -530,6 +530,11 @@ class EzvizLanCameraParamConfig:
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET)
 
     @property
+    def configured_exposure_time_us(self) -> int | None:
+        """Manual exposure time, or the maximum under auto exposure; not a live reading."""
+        return _optional_raw_u32_be(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 4)
+
+    @property
     def white_balance_mode(self) -> int | None:
         """Reported native white-balance mode; preserve unknown firmware values."""
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET)

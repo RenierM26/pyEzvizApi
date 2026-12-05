@@ -9346,3 +9346,13 @@ def test_camera_gain_fields_respect_declared_size(size):
     image = ezviz_lan_camera_param_config(raw)
     assert image.gain_level == (100 if size > 12 else None)
     assert image.user_gain_level == (0 if size > 13 else None)
+
+
+@pytest.mark.parametrize("size", [32, 33, 34, 35, 36, 152])
+def test_configured_exposure_is_complete_big_endian_field(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[32:36] = (10000).to_bytes(4, "big")
+    raw[36:40] = (42).to_bytes(4, "big")
+    cfg = ezviz_lan_camera_param_config(raw)
+    assert cfg.configured_exposure_time_us == (10000 if size >= 36 else None)

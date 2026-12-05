@@ -102,6 +102,19 @@ whether defence is armed; cloud `STATUS.globalStatus` is an aggregate, not
 a local readback. No authenticated local defence read or direct write has
 been verified on this LC1C. Do not report a cloud fallback as a LAN operation.
 
+**Where the Android display gets its value:** In 7.4.1.0421, the IPC branch of
+`DetectionAlertActivity.isDefenceEnable()` reads the device status model's
+`isDefenceOn()`. The player accessor `PlayDataInfo.getDeviceGlobalStatus()`
+also reads that model and returns zero if the model is absent. Neither accessor
+sends a camera request. In both the 7.4.1 bytecode and the 7.6.9.1104 status
+model, integer values 0 and 32 mean off for this display. A cached off value
+(or the player's zero default) is not proof of a successful local read.
+
+In the inspected 7.6.9.1104 Android CAS interface, `queryBindBossMAC` queries
+an auto-defence *binding*, not the armed state. `ST_DEV_BASIC_INFO` contains
+alarm input/output counts but no armed-state field. Neither supplies the
+missing independent port-9010 readback.
+
 ## Provenance
 
 [Matching-model vendor firmware](https://usdownload.ezvizlife.com/device/CS-LC1C-A0-1F2WPFRL/2.0/CS-LC1C-A0-1F2WPFRL.dav): extracted `ezapp` SHA-256 `38c32670da9b30f5adb129ec9a1da870aeed5df86a24143fc1b3634017d8c8c2`. Build date matches; the installed camera binary was not hashed. The Android `libezstreamclient.so` used for the 9010 request/response cross-check had SHA-256 `9e05e2929a585e7165a0b0e3dabd2b43dcf2afa3b95b07a10dc0a1ebe585e0a5`.

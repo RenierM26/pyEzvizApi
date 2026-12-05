@@ -16,6 +16,7 @@ from typing import Any, BinaryIO, cast
 import pytest
 import requests
 
+from pyezvizapi import EzvizApiError
 from pyezvizapi.client import EzvizClient, _LocalStreamPacketMetadataRecorder
 from pyezvizapi.cloud.endpoints import (
     API_ENDPOINT_IOT_ACTION,
@@ -219,8 +220,10 @@ def test_meta_and_ok_helpers_support_modern_and_legacy_responses() -> None:
     assert EzvizClient._meta_code({"meta": {"code": "200"}}) == 200
     assert EzvizClient._meta_ok({"meta": {"code": 200}}) is True
     assert EzvizClient._is_ok({"meta": {"code": 200}}) is True
+    assert EzvizClient._is_ok({"meta": {"code": 200}, "resultCode": 7}) is True
     assert EzvizClient._is_ok({"resultCode": "0"}) is True
     assert EzvizClient._is_ok({"resultCode": 0}) is True
+    assert EzvizClient._is_ok({"meta": {}, "resultCode": 0}) is True
     assert EzvizClient._is_ok({"meta": {"code": 500}}) is False
     assert EzvizClient._response_code({"status": 200}) == 200
 
@@ -230,6 +233,61 @@ def test_ensure_ok_raises_contextual_error() -> None:
 
     with pytest.raises(PyEzvizError, match="Could not test"):
         client._ensure_ok({"meta": {"code": 500}}, "Could not test")
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"meta": {"code": "2009", "message": "PRIVATE_CANARY"}}, 2009),
+        ({"resultCode": "-7", "token": "PRIVATE_CANARY"}, -7),
+        ({"meta": {"code": 2004}, "resultCode": "123"}, 2004),
+        ({"meta": {"code": 2009}, "resultCode": 0}, 2009),
+        ({"meta": {"code": "PRIVATE_CANARY"}, "resultCode": "0"}, None),
+        ({"meta": {"code": None}, "resultCode": 0}, None),
+        ({"meta": {"code": "PRIVATE_CANARY"}}, None),
+        ({"meta": {"code": True}}, None),
+        ({"status": []}, None),
+        ({}, None),
+    ],
+)
+def test_vendor_rejection_exposes_only_numeric_code(payload, expected, caplog):
+    client = _client()
+    try:
+        with caplog.at_level("DEBUG"), pytest.raises(EzvizApiError) as caught:
+            client._ensure_ok(payload, "Write failed")
+        assert isinstance(caught.value, PyEzvizError)
+        assert caught.value.code == expected
+        assert "PRIVATE_CANARY" not in repr(caught.value) + caplog.text
+    finally:
+        client.close_session()
+
+
+def test_debug_and_typed_rejection_agree_on_malformed_v3_without_logging_response_keys(
+    monkeypatch, caplog
+):
+    client = _client()
+    payload = {"meta": {"code": "unknown"}, "resultCode": 0, "PRIVATE_FIELD_CANARY": 1}
+    monkeypatch.setattr(
+        client, "_http_request", lambda *args, **kwargs: _response(text=json.dumps(payload))
+    )
+    try:
+        with (
+            caplog.at_level("DEBUG", logger="pyezvizapi.client"),
+            pytest.raises(EzvizApiError) as caught,
+        ):
+            client.set_dev_config_kv("TEST", 1, "device_screen_lightness", 8)
+        assert caught.value.code is None
+        assert client._response_code(payload) is None
+        assert "PRIVATE_FIELD_CANARY" not in caplog.text
+    finally:
+        client.close_session()
+
+
+@pytest.mark.parametrize("legacy", [{}, {"resultCode": 0}])
+def test_canonical_string_v3_success_matches_the_other_sdk_helpers(legacy):
+    payload = {"meta": {"code": "200"}, **legacy}
+    assert EzvizClient._meta_ok(payload)
+    assert EzvizClient._is_ok(payload)
 
 
 def test_http_request_relogs_and_retries_on_401(monkeypatch) -> None:

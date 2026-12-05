@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from pyezvizapi.constants import DeviceSwitchType
+from pyezvizapi.devices.metadata import device_category
 from pyezvizapi.devices.payload import switch_rows
 
 _COMMON = {
@@ -51,6 +52,18 @@ def power_state(value: Any) -> bool | None:
     return {True: True, False: False, "1": True, "0": False}.get(value)
 
 
+def do_not_disturb_value(data: Mapping[str, Any]) -> bool | None:
+    """Reported intercom DND, not the inverse push switch or call suppression."""
+    category = device_category(data, require_agreement=True)
+    block = data.get("NODISTURB")
+    if category not in ("BDoorBell", "DBScreen") or not isinstance(block, Mapping):
+        return None
+    value = block.get("enable")
+    if value is None and category == "BDoorBell":
+        value = block.get("alarmEnable")
+    return power_state(value)
+
+
 def camera_switch_states(data: Mapping[str, Any], *, channel_no: int = 0) -> dict[int, bool | None]:
     """Read explicit channel rows with unscoped observations as fallback.
 
@@ -80,6 +93,8 @@ def observed_fields(raw: Mapping, kind: str) -> frozenset[str]:
     """Conservative known property paths; absence is unknown, never unsupported."""
     paths = _COMMON | (_CAMERA if kind == "camera" else {})
     result = {key for key, path in paths.items() if _present(raw, path)}
+    if kind in ("camera", "monitor") and do_not_disturb_value(raw) is not None:
+        result.add("do_not_disturb")
     if kind == "plug" and plug_power(raw)[0]:
         result.add("is_on")
     elif kind == "light":

@@ -7,6 +7,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add [CP2 settings](docs/pagelist-state.md#cp2-screen-and-wi-fi-sleep-controls)
+  for screen brightness, timeout and Wi-Fi sleep mode. Only reported settings
+  on the selected device are writable; an acknowledgement is not readback.
+- Allow an explicit chime write channel on HP5/HPD5 indoor monitors.
+  [Intercom helpers](docs/intercom.md) preserve the observed chime fields.
+- Expose numeric cloud rejection codes as `EzvizApiError.code` on devconfig
+  writes and other operations using the shared response checks. Existing
+  `PyEzvizError` handlers and retry behavior are unchanged.
 - Add an opt-in [LAN alarm listener and decoder](docs/ha-lan-alarm.md) for
   integrations, plus a metadata-only receiver CLI. The two verified Air husky
   upload layouts identify channel-one motion, not unique incidents or motion end.
@@ -74,6 +82,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Do not acknowledge a rejected v3 operation just because the same response
+  also contains legacy `resultCode: 0`. Legacy-only responses are unchanged.
+- Read HP7 Do Not Disturb from the alarm suppression flag when the main flag
+  is absent. Keep string `"0"` distinct from `"1"` in push-notification status.
+- Omit CAS response bodies, keys and operation codes from debug logs and
+  result representations. Missing or incomplete CAS sessions now raise
+  `EzvizApiError` with the numeric CAS result in `code`, when provided.
+  No credential retry or change to the raw response API.
 - Correct the V30 network interface stride and address fields on the qualified
   492-byte layout. The legacy `nfs_ip` is empty (no such field in this layout);
   the retained, potentially sensitive raw configuration is omitted from repr.

@@ -153,6 +153,7 @@ and optional alarm/history reads. See [polling details](device_inventory.md#owne
 | --- | --- |
 | `EzvizAuthVerificationCode` or other `EzvizLoginError` | Inspect `reason` and follow [login recovery](auth/login-recovery.md#stable-error-categories). Catch the verification subtype first if you handle it separately. |
 | `EzvizAuthTokenExpired` | Restore the matching installation identity if applicable, or reauthenticate; do not blindly reuse rejected credentials. |
+| `EzvizApiError` (a `PyEzvizError`) | For devconfig writes and other operations using the shared cloud response checks, `error.code` is the numeric vendor code, or `None` if unavailable. For a [missing CAS session](streaming.md#when-cas-returns-no-lan-session), it is the XML `Result`, not an HTTP status. Do not parse error text or treat a code as permission to repeat a command. |
 | SDK `HTTPError`, other `PyEzvizError`, Requests transport errors, or `TimeoutError` | Keep HTTP, API payload rejection, transport, and bounded timeout failures distinct. Not every transport exception subclasses `PyEzvizError`. Inspect the endpoint-specific contract before retrying; a timed-out write may already have reached the device or service. |
 
 `close_session()` closes and recreates local HTTP session state without

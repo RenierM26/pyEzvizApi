@@ -341,11 +341,40 @@ SDK references: [inventory assembly](../pyezvizapi/cloud/operations/devices.py),
 [native configuration](../pyezvizapi/streaming/local/hcnetsdk/api.py),
 and the [pagelist fixture](../tests/fixtures/page_list_response.json).
 
+### CP2 screen and Wi-Fi sleep controls
+
+Use `Cp2Setting`, `reported_cp2_setting`, and `set_cp2_setting` from
+`pyezvizapi.devices.cateye` with the current **per-device** inventory record:
+
+```python
+from pyezvizapi.devices.cateye import Cp2Setting, reported_cp2_setting, set_cp2_setting
+
+data = client.get_device_infos(serial)
+brightness = reported_cp2_setting(data, Cp2Setting.SCREEN_BRIGHTNESS)
+# Explicit command only: set_cp2_setting(client, serial, Cp2Setting.SCREEN_BRIGHTNESS, 8, data)
+```
+
+| Setting | Wire values | Write channel |
+| --- | --- | --- |
+| `SCREEN_BRIGHTNESS` (`device_screen_lightness`) | 1–15 | 1 |
+| `SCREEN_TIMEOUT` (`device_screen_overtime`) | 10, 15, 20, 25 or 30 seconds | 1 |
+| `WIFI_SLEEP_MODE` (`device_wifi_mode`) | 1 = low power; 0 = ultra-low power | 0 |
+
+The routes come from a [CP2 firmware 5.4.0 hardware report](https://github.com/Bobsilvio/ezviz_hp7/pull/77).
+The [Android settings trace](intercom.md#android-settings-trace-hp5hpd5-hp7-and-cp2)
+confirms the keys and choices and explains the app's different parameter placement.
+The same keys on another model do not establish write support. A read from the
+snapshot performs no I/O and returns `None` for absent or invalid values. A
+write requires an identified CP2 snapshot matching the target serial and a
+valid observation of that setting. If supplied categories, model identifiers
+or serials disagree, no write is sent. The helper does not poll, resend a rejected command,
+or update the snapshot. A successful cloud response is not device readback.
+
 ### Fixture coverage: status optionals
 
 - **Mapped above:** `Alarm_AdvancedDetect`, `Alarm_DetectHumanCar`, `Alarm_Light`, `AlgorithmInfo`, `ChimeMusic`, `CustomVoice_Volume`, `NightVision_Model`, `OSD`, `Record_Mode`, `batteryCameraWorkMode`, `device_ICR_DSS`, `device_bell`, `display_mode`, `inverse_mode`, `IndicatorLight`.
 - **Reported telemetry or metadata; no setter inferred:** `4G_Info`, `Battery_WorkStatus`, `DB_Chime_ConnInfo`, `OnlineStatus`, `RecordCoverStorage`, `Route_LinkageStatus`, `StorageFirstRecordTime`, `cloudChannelList`, `diskCapacity`, `diskCid`, `diskHealth`, `hfullViewURL`, `kms_version`, `lastUpgradeTime`, `latestUnbandTime`, `latestUnbindTime`, `networkingMode`, `powerRemaining`, `powerStatus`, `powerType`, `superState`, `updateCode`, `updateProcessExtend`, `wanIp`.
-- **Unmapped setting or ambiguous field:** `Alarm_Interval`, `Auto_night_vision`, `BodyDetectTimeInterval`, `CustomVoice`, `ICR`, `OneClickMute`, `PresetEffect`, `ROI`, `Remind_Way`, `SpeakerConfig`, `Temperature_Threshold`, `daylightSavingTime`, `device_auto_rouse`, `device_screen_lightness`, `device_screen_overtime`, `device_static_DNS`, `device_video_time`, `device_wifi_mode`, `gesture_remind_type`, `image_para`, `language`, `lightcamera_delay_off`, `preset`, `pri_cover_area`, `returnToPoint`, `sound_detect_type`, `talkMode`, `talk_speaker_volume`, `timeFormat`, `timeZone`, `tzCode`, `video_para`, `voiceIndex`.
+- **Unmapped setting or ambiguous field:** `Alarm_Interval`, `Auto_night_vision`, `BodyDetectTimeInterval`, `CustomVoice`, `ICR`, `OneClickMute`, `PresetEffect`, `ROI`, `Remind_Way`, `SpeakerConfig`, `Temperature_Threshold`, `daylightSavingTime`, `device_auto_rouse`, `device_static_DNS`, `device_video_time`, `gesture_remind_type`, `image_para`, `language`, `lightcamera_delay_off`, `preset`, `pri_cover_area`, `returnToPoint`, `sound_detect_type`, `talkMode`, `talk_speaker_volume`, `timeFormat`, `timeZone`, `tzCode`, `video_para`, `voiceIndex`.
 
 ### Mute schedules and app tracking
 

@@ -328,6 +328,26 @@ Both public setter calls above were separately tested on Air husky: cloud
 and LAN counts went 396 → 395 → 396, and the entire original record was
 restored. No other model's write or physical detection response is implied.
 
+### Positive motion sensitivity and timestamp date format
+
+On Air husky, `video_pic_ability().motion_sensitivity_range` reported (0, 5).
+`motion_detection_config().sensitivity_code` reads the native setting;
+`set_motion_sensitivity(3)` sets a **positive native level**, not an Android
+slider index. Both the current and requested levels must be advertised and
+motion handling must already be enabled. The setter will not arm the camera,
+enable disabled detection, or request zero.
+
+`timestamp_date_format()` returns a numeric date pattern.
+`set_timestamp_date_format("YYYY-MM-DD")` accepts the dashed or slashed
+year-first, month-first, or day-first patterns only when the camera lists
+the corresponding SDK option and also advertises its current format. It
+does not change timestamp visibility, 12/24-hour format, or weekday display.
+
+The public LAN setters were tested separately on Air husky: sensitivity
+4 → 3 → 4, and DD-MM-YYYY → YYYY-MM-DD → DD-MM-YYYY. Each trial changed one
+byte and restoration matched all 1,968 original bytes. This verified stored
+settings, not the motion response or the appearance of the rendered date.
+
 ### Microphone noise filter (read-only)
 
 `client.audio_input_noise_filter()` returns the configured filter flag on

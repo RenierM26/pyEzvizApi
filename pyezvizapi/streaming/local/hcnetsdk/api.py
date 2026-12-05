@@ -4896,6 +4896,15 @@ _LEGACY_PICTURE_NAME_VISIBLE_OFFSET = 0x68
 _LEGACY_PICTURE_OSD_OFFSET = 0x78C
 _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET = 0x790
 # Single-byte byDispWeek and byHourOSDType in the packed OSD tail.
+# Public name -> (packed byOSDType code, VideoPicAbility option).
+_LEGACY_DATE_FORMATS = {
+    "YYYY-MM-DD": (0, "xxxx-xx-xxYMD"),
+    "MM-DD-YYYY": (1, "xx-xx-xxxxMDY"),
+    "DD-MM-YYYY": (4, "xx-xx-xxxxDMY"),
+    "MM/DD/YYYY": (6, "xx/xx/xxxxM/D/Y"),
+    "YYYY/MM/DD": (7, "xxxx/xx/xxY/M/D"),
+    "DD/MM/YYYY": (8, "xx/xx/xxxxD/M/Y"),
+}
 _LEGACY_PICTURE_WEEKDAY_OFFSET = 0x795
 _LEGACY_PICTURE_HOUR_OFFSET = 0x797
 _LEGACY_PICTURE_OVERLAY_MAX_X = 704
@@ -5645,6 +5654,56 @@ class HcNetSdkPurePythonClient:
     def motion_detection_config(self) -> EzvizLanMotionConfig:
         """Read the default channel's stored grid and raw flags in one picture GET."""
         return decode_legacy_motion(self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, 1)))
+
+    def set_motion_sensitivity(self, level: int) -> None:
+        """Set a positive legacy motion sensitivity code; never enable or disable alarms."""
+        if type(level) is not int or not 1 <= level <= 5:
+            raise PyEzvizError("Expected a native motion sensitivity level from 1 to 5")
+        with self._settings_lock:
+            bounds = self.video_pic_ability().motion_sensitivity_range
+            if bounds is None or not bounds[0] <= level <= bounds[1]:
+                raise PyEzvizError("Camera did not advertise the requested sensitivity")
+            raw = self._legacy_picture_raw()
+            current = raw[0x560]
+            if not max(1, bounds[0]) <= current <= bounds[1] or raw[0x561] != 1:
+                raise PyEzvizError(
+                    "Motion handling and a supported positive sensitivity must be active"
+                )
+            if level != current:
+                self._write_verified_config(
+                    _LEGACY_PICTURE_WRITE_COMMAND,
+                    raw[:0x560] + bytes([level]) + raw[0x561:],
+                    self._read_exact_legacy_picture_config,
+                    "Motion sensitivity read-back did not match",
+                    channel=1,
+                )
+
+    def timestamp_date_format(self) -> str:
+        """Read the stored numeric date format of the default channel's timestamp."""
+        return self._picture_date_format(self._legacy_picture_raw())
+
+    @staticmethod
+    def _picture_date_format(raw: bytes) -> str:
+        for name, (code, _) in _LEGACY_DATE_FORMATS.items():
+            if raw[0x794] == code:
+                return name
+        raise PyEzvizError("Unrecognized numeric timestamp date format")
+
+    def set_timestamp_date_format(self, date_format: str) -> None:
+        """Select an advertised numeric date format without changing the clock or weekday."""
+        if not isinstance(date_format, str) or date_format not in _LEGACY_DATE_FORMATS:
+            raise PyEzvizError("Unknown numeric timestamp date format")
+        with self._settings_lock:
+            options = self.video_pic_ability().osd_type_option_list
+            code, option = _LEGACY_DATE_FORMATS[date_format]
+            if option not in options:
+                raise PyEzvizError("Camera did not advertise the requested date format")
+            raw = self._legacy_picture_raw()
+            current = self._picture_date_format(raw)
+            if _LEGACY_DATE_FORMATS[current][1] not in options:
+                raise PyEzvizError("Camera did not advertise its current date format")
+            if current != date_format:
+                self._write_picture_field(raw, 0x794, bytes([code]))
 
     def set_motion_detection_cell(
         self, row: int, column: int, selected: bool, *, editor_shape: tuple[int, int]

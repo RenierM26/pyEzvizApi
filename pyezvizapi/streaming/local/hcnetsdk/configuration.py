@@ -1761,7 +1761,17 @@ def ezviz_lan_video_pic_ability(
         root = _owner.ET.fromstring(_owner._device_ability_response_text(response))
     except _owner.ET.ParseError as err:
         raise _owner.PyEzvizError("Invalid EZVIZ LAN video-picture ability XML") from err
+    # Absent bounds are unknown, not zero. This legacy record uses codes 0..5.
+    levels = ("0", "1", "2", "3", "4", "5")
+    low = _owner._xml_attr(root, "sensitivityLevel", "min", parent="MotionDetection")
+    high = _owner._xml_attr(root, "sensitivityLevel", "max", parent="MotionDetection")
+    sensitivity_range = (
+        (int(low), int(high))
+        if low is not None and high is not None and low in levels and high in levels and low <= high
+        else None
+    )
     return _owner.EzvizLanVideoPicAbility(
+        motion_sensitivity_range=sensitivity_range,
         channel_no=_owner._xml_descendant_text(root, "channelNO"),
         channel_name_enabled=_owner._xml_descendant_bool_text(
             root, "enabled", parent="ChannelName", default=False

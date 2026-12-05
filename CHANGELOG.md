@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add [CP2 settings](docs/pagelist-state.md#cp2-screen-and-wi-fi-sleep-controls)
+  for screen brightness, timeout and Wi-Fi sleep mode. Only reported settings
+  on the selected device are writable; an acknowledgement is not readback.
 - Allow an explicit chime write channel on HP5/HPD5 indoor monitors.
   [Intercom helpers](docs/intercom.md) preserve the observed chime fields.
 - Expose numeric cloud rejection codes as `EzvizApiError.code` on devconfig

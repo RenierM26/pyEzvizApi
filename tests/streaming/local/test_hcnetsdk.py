@@ -9379,3 +9379,83 @@ def test_manual_white_balance_gains_respect_declared_size(size):
     cfg = ezviz_lan_camera_param_config(raw)
     assert cfg.manual_white_balance_red_gain == (0 if size >= 22 else None)
     assert cfg.manual_white_balance_blue_gain == (47 if size >= 23 else None)
+
+
+def test_local_reboot_requires_confirmation_before_connecting() -> None:
+    def unexpected(*args: object) -> None:
+        pytest.fail("No socket should be opened")
+
+    client = HcNetSdkPurePythonClient(
+        HcNetSdkLanEndpoint(serial="C00000001", host="192.0.2.10"),
+        "synthetic",
+        socket_factory=unexpected,
+    )
+    with pytest.raises(PyEzvizError, match="confirm=True"):
+        client.reboot_camera()
+
+
+@pytest.mark.parametrize(
+    ("expected_serial", "login_status", "reply", "error"),
+    [
+        ("C00000001", 1, build_hcnetsdk_tcp_frame(field_8=1), None),
+        ("LC1C-C00000001", 1, build_hcnetsdk_tcp_frame(field_8=1), None),
+        ("C00000002", 1, b"", "serial"),
+        ("001", 1, b"", "serial"),
+        ("", 1, b"", "serial"),
+        ("C00000001", 23, b"", "login"),
+        ("C00000001", 1, build_hcnetsdk_tcp_frame(field_8=23), "status 23"),
+        ("C00000001", 1, b"", "outcome unknown"),
+        ("C00000001", 1, bytes(8), "outcome unknown"),
+        ("C00000001", 1, bytes(8) + bytes.fromhex("0000000100000000"), "outcome unknown"),
+        ("C00000001", 1, build_hcnetsdk_tcp_frame(b"extra", field_8=1), "outcome unknown"),
+    ],
+)
+def test_local_reboot_checks_identity_and_never_replays(
+    expected_serial: str,
+    login_status: int,
+    reply: bytes,
+    error: str | None,
+) -> None:
+    key = RSA.generate(1024)
+    challenge = b"0123456789abcdef0123456789abcdef"
+    login = _FakeSocket(
+        [
+            build_hcnetsdk_tcp_frame(
+                PKCS1_v1_5.new(key.publickey()).encrypt(challenge) + b"s" * 64
+            ),
+            build_hcnetsdk_tcp_frame(
+                HCNETSDK_COMMAND_PORT_TEST_SESSION_ID + b"LC1C-C00000001\x00",
+                field_4=0x10A24BF1,
+                field_8=login_status,
+            ),
+        ]
+    )
+    control = _FakeSocket([reply])
+    sockets = [login, control]
+
+    def connect(address: tuple[str, int], timeout: float | None) -> _FakeSocket:
+        assert address == ("192.0.2.10", 8000)
+        return sockets.pop(0)
+
+    client = HcNetSdkPurePythonClient(
+        HcNetSdkLanEndpoint(serial=expected_serial, host="192.0.2.10"),
+        "synthetic",
+        local_ip="192.0.2.56",
+        rsa_key=key,
+        socket_factory=connect,
+    )
+    if error is None:
+        assert client.reboot_camera(confirm=True) is True
+    else:
+        with pytest.raises(PyEzvizError, match=error):
+            client.reboot_camera(confirm=True)
+    if error in ("serial", "login"):
+        assert not control.sent
+        assert sockets == ([control] if expected_serial else [login, control])
+        return
+    assert login.closed and control.closed and not sockets
+    (sent,) = control.sent
+    frame = parse_hcnetsdk_tcp_frame(sent)
+    assert frame.header.field_12 == 0x30900
+    assert frame.header.total_length == 32
+    assert frame.body[4:] == HCNETSDK_COMMAND_PORT_TEST_SESSION_ID + bytes(8)

@@ -34,6 +34,22 @@ print(caps.get("SystemCap", {}).get("ServicesSwitchCap"))
 
 The method performs one capability GET via the existing authenticated transport, with no cloud fallback. It returns the contents of the `Capabilities` object, retaining unknown keys and empty sections. A missing flag is not false. An advertised service is not necessarily enabled. An empty reply, malformed JSON or a status-only document raises `PyEzvizError`, not an empty capability list.
 
+### Reboot the whole camera
+
+With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.
+This is the authenticated HikSDK management action, not a factory reset or a
+per-channel action. Expect streams and recording to be interrupted. The client
+checks the serial in the login reply and sends at most one reboot request.
+`True` means **acknowledged**, not that the camera has finished restarting.
+If the connection drops before the reply, the outcome is unknown: check
+reachability or the camera's uptime before considering another reboot.
+
+Evidence: the vendor's `NET_DVR_RebootDVR` emitted a body-less simple command
+(no operation-specific payload) on an authenticated loopback simulator.
+The native SDK accepted status 1 and failed on rejection. The Python method
+was tested offline; **no live LC1C reboot was performed**. There is no automatic
+cloud fallback. The existing, separate cloud API is `EzvizClient.reboot_camera(serial)`.
+
 ### Current imaging settings and picture adjustments
 
 On the default camera configuration, `client.camera_param_config()` reads the basic CCD structure (SDK command 1067). In addition to the four picture levels and day/night values, the result exposes `exposure_mode`, `white_balance_mode`, `mirror_mode` (native integers), and `power_line_frequency_hz` (50 or 60). These are current settings, not the allowed options from `ipc_front_parameter_ability()`. Shorter structures return `None` for fields they do not contain. Unknown raw modes are preserved; an unknown frequency code has no Hz mapping.

@@ -4960,6 +4960,62 @@ class HcNetSdkPurePythonClient:
             deadline=deadline,
         )
 
+    def reboot_camera(self, *, confirm: bool = False) -> bool:
+        """Request a whole-device LAN reboot once; True means acknowledged, not recovered.
+
+        Requires an explicit confirmation and a matching serial from this login.
+        A lost acknowledgment is ambiguous: check the camera, do not replay.
+        """
+        if confirm is not True:
+            raise PyEzvizError("Camera reboot requires confirm=True")
+        serial = self.endpoint.serial
+        if not serial or not serial.strip():
+            raise PyEzvizError("Camera reboot requires an expected device serial")
+        with (
+            self._settings_lock,
+            closing(
+                HcNetSdkCommandPortClient(
+                    self.endpoint, timeout=self.timeout, socket_factory=self.socket_factory
+                )
+            ) as login,
+        ):
+            session = login.login(
+                password=self.password,
+                username=self.username,
+                local_ip=self.local_ip,
+                rsa_key=self.rsa_key,
+                max_frame_bytes=4096,
+            )
+            if session.second_response.header.field_8 != 1:
+                raise PyEzvizError("Camera reboot login was not acknowledged")
+            # HikSDK may prefix the nine-character EZVIZ serial with model/build data.
+            if session.serial != serial and not (
+                re.fullmatch(r"[A-Za-z0-9]{9}", serial) and session.serial.endswith(serial)
+            ):
+                raise PyEzvizError("Camera reboot refused: login serial does not match")
+            request = HcNetSdkCommandPortControlTemplate(0x30900).to_frame(
+                session_id=session.session_id,
+                auth_seed=session.auth_seed,
+                key=session.challenge,
+                local_ip=self.local_ip or str(login.sock.getsockname()[0]),
+            )
+            with closing(
+                HcNetSdkCommandPortClient(
+                    self.endpoint, timeout=self.timeout, socket_factory=self.socket_factory
+                )
+            ) as control:
+                control.connect()
+                try:
+                    control.send_command_frame(request)
+                    ack = control.read_tcp_frame(max_frame_bytes=16, allow_short_ack=False)
+                except (OSError, PyEzvizError) as err:
+                    raise PyEzvizError(
+                        "Camera reboot outcome unknown; check the device before retrying"
+                    ) from err
+            if ack.header.field_8 != 1:
+                raise PyEzvizError(f"Camera rejected reboot (status {ack.header.field_8})")
+            return True
+
     def device_ability(self, request: HcNetSdkDeviceAbilityRequest) -> bytes:
         """Read ``NET_DVR_GetDeviceAbility`` through pure Python command-port IO."""
         return hcnetsdk_get_device_ability_command_port(

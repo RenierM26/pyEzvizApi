@@ -121,6 +121,51 @@ is not a specification for raw TCP. No wire decoder or alarm delivery is
 claimed. Qualification needs a receiver reachable from the camera and a
 known motion event correlated with what that receiver sees.
 
+### Receive a test alarm connection (experimental TCP listener)
+
+Run this **on the receiver**, not on the camera. Substitute the receiver’s
+actual LAN IPv4 address for `192.0.2.10`, the camera’s for `192.0.2.20`, and
+choose an unused local port. The command prints the listening address to
+stderr, waits once, then exits. It does not change the camera’s destination.
+
+```console
+$ pyezvizapi-alarm-receiver --bind 192.0.2.10 --port 7200 --peer 192.0.2.20 --timeout 60
+```
+
+The command writes only JSON metadata to stdout: source IP, byte count and
+stop reason. Exit status 0 means a matching TCP connection was observed (even
+an empty one), 1 means no matching connection arrived in time, and 2 means
+invalid arguments or a socket error. With no arguments it listens on loopback
+at an OS-assigned port for 30 seconds. It never prints or saves the payload.
+
+For private protocol analysis, the Python API also provides the stream prefix
+in memory:
+
+```python
+from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver
+
+with LanAlarmReceiver(bind_host="192.0.2.10", port=7200, expected_peer="192.0.2.20") as rx:
+    try:
+        capture = rx.receive(timeout=60)
+    except TimeoutError:
+        print("No connection from the expected peer")
+    else:
+        print(len(capture.payload), capture.end_reason)
+```
+
+Each call observes **one connection**, not one event. It joins TCP reads until
+end-of-stream (`eof`), connection reset (`reset`), the shared accept/read
+deadline (`timeout`), or the byte cap (`limit`, even if the stream was exactly
+that long). The default cap is 64 KiB; the maximum is 1 MiB. Call `receive`
+again inside the same context to accept another connection.
+
+Use a trusted LAN, not a publicly forwarded port. A LAN bind requires an
+explicit peer IP; this is a source filter, **not authentication**. Treat the
+bytes as private and untrusted. This listener sends no application response,
+does not decode messages, and is not an SDK alarm subscription. Synthetic
+loopback sends verify the receiver; the Husky’s outbound transport, handshake
+and motion payload have not been confirmed. Silence does not rule out alarms.
+
 ### Reboot the whole camera
 
 With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.

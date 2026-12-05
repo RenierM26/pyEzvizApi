@@ -47,6 +47,7 @@ Issues = "https://github.com/RenierM26/pyEzvizApi/issues"
 [project.scripts]
 pyezvizapi = "pyezvizapi.cli.main:main"
 pyezvizapi-capabilities = "pyezvizapi.cli.capabilities:main"
+pyezvizapi-alarm-receiver = "pyezvizapi.cli.alarm_receiver:main"
 
 [project.optional-dependencies]
 images = ["Pillow>=11"]

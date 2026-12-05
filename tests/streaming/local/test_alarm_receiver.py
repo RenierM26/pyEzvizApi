@@ -1,0 +1,121 @@
+"""Exercise the passive receiver with synthetic loopback streams only."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import socket
+
+import pytest
+
+from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver
+
+
+@contextmanager
+def connected(receiver: LanAlarmReceiver) -> Iterator[socket.socket]:
+    with socket.create_connection(receiver.address, timeout=2) as sock:
+        yield sock
+
+
+def test_split_stream_and_separate_connections() -> None:
+    with LanAlarmReceiver(expected_peer="127.0.0.1") as rx, ThreadPoolExecutor(1) as pool:
+        for secret in (b"first synthetic payload", b"second synthetic payload"):
+            future = pool.submit(rx.receive, timeout=2)
+            with connected(rx) as sender:
+                sender.sendall(secret[:6])
+                sender.sendall(secret[6:])
+                sender.shutdown(socket.SHUT_WR)
+                assert not sender.recv(1)  # passive receiver never sends application bytes
+            capture = future.result(2)
+            assert capture.payload == secret
+            assert capture.peer == "127.0.0.1"
+            assert capture.end_reason == "eof"
+            assert "synthetic" not in repr(capture)
+
+
+def test_limit_does_not_wait_for_sender_to_close() -> None:
+    with LanAlarmReceiver(max_bytes=4) as rx, connected(rx) as sender:
+        sender.sendall(b"0123456789")
+        result = rx.receive(timeout=2)
+        assert (result.payload, result.end_reason) == (b"0123", "limit")
+
+
+def test_no_matching_connection_times_out() -> None:
+    with (
+        LanAlarmReceiver(expected_peer="192.0.2.55") as rx,
+        connected(rx),
+        pytest.raises(TimeoutError),
+    ):
+        rx.receive(timeout=0.05)
+
+
+@pytest.mark.parametrize("payload", [b"", b"partial"])
+def test_open_stream_deadline_returns_prefix(payload: bytes) -> None:
+    with LanAlarmReceiver() as rx, connected(rx) as sender:
+        sender.sendall(payload)
+        result = rx.receive(timeout=0.1)
+        assert (result.payload, result.end_reason) == (payload, "timeout")
+
+
+def test_empty_connection_is_not_a_decoded_event() -> None:
+    with LanAlarmReceiver() as rx, connected(rx) as sender:
+        sender.shutdown(socket.SHUT_WR)
+        result = rx.receive(timeout=1)
+        assert (result.payload, result.end_reason) == (b"", "eof")
+
+
+def test_requires_context_and_closes_after_exception() -> None:
+    rx = LanAlarmReceiver()
+    with pytest.raises(RuntimeError, match="not listening"):
+        _ = rx.address
+    with pytest.raises(RuntimeError, match="already listening"), rx, rx:
+        pytest.fail("re-entered")
+    with pytest.raises(RuntimeError, match="not listening"):
+        rx.receive()
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "localhost"])
+def test_refuses_unsuitable_bind(host: str) -> None:
+    with pytest.raises(ValueError):
+        LanAlarmReceiver(bind_host=host)
+
+
+def test_lan_bind_requires_specific_peer() -> None:
+    with pytest.raises(ValueError, match="expected_peer"):
+        LanAlarmReceiver(bind_host="192.0.2.5")
+    with pytest.raises(ValueError):
+        LanAlarmReceiver(bind_host="192.0.2.5", expected_peer="0.0.0.0")
+
+
+@pytest.mark.parametrize("size", [-1, 0, True, 1048577])
+def test_invalid_size(size: int) -> None:
+    with pytest.raises(ValueError, match="max_bytes"):
+        LanAlarmReceiver(max_bytes=size)
+
+
+@pytest.mark.parametrize("port", [-1, True, 65536])
+def test_invalid_port(port: int) -> None:
+    with pytest.raises(ValueError, match="port"):
+        LanAlarmReceiver(port=port)
+
+
+@pytest.mark.parametrize("seconds", [-1, 0, True, float("nan"), float("inf"), 301])
+def test_invalid_timeout(seconds: float) -> None:
+    with LanAlarmReceiver() as rx, pytest.raises(ValueError, match="timeout"):
+        rx.receive(timeout=seconds)
+
+
+def test_reset_after_accept_preserves_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    def read(size: int) -> bytes:
+        assert size > 0
+        try:
+            return next(chunks)
+        except StopIteration:
+            raise ConnectionResetError from None
+
+    chunks = iter([b"prefix"])
+    with LanAlarmReceiver() as rx, connected(rx):
+        monkeypatch.setattr(socket.socket, "recv", lambda self, size: read(size))
+        result = rx.receive(timeout=1)
+    assert (result.payload, result.end_reason) == (b"prefix", "reset")

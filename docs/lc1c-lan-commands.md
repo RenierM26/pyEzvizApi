@@ -80,6 +80,28 @@ These are SDK frame operations, not HTTP endpoints or plaintext XML sent to the 
 
 The 9010 tables recovered for basic info, preview and playback contained 1, 3 and 9 rows, respectively. That is not a count of distinct, tested commands. The 8000 service is a different dispatcher; these tables cannot exclude a feature there. On neither port is there a verified route to the persistent manual floodlight state. Cloud switch 303 and the timed alarm should not be presented as interchangeable LAN controls.
 
+### Defence: a CAS write is not a port-9010 getter/setter
+
+In Android 7.6.9.1104, `CASClient_DevDefence` calls
+`CreateChangeDefenceStatusReq`, sends operation **0x300f** via
+`SendTransferDataToCAS`, then calls `ParseChangeDefenceStatusRsp`. Unlike
+`CASClient_QueryBasicInfo`, this routine has no direct-to-device send branch.
+The inner operation agrees with [the Python CAS client](../pyezvizapi/cloud/cas.py);
+the outer CAS verification envelope goes to the cloud service over TLS.
+
+The matching-model firmware contains a `ChangeDefenceStatusReq` diagnostic.
+Its resource mapping includes `Video/EventSubscription/DefenceStatus` for
+0x300f, but also maps that number to an outlet power operation in a different
+context. This is a resource translation table, not a list of handlers exposed
+by the port-9010 listener. Device-side support for a relayed write therefore
+does not establish direct LAN dispatch.
+
+The change-response parser reads `Response/Result`, not the persisted armed
+state. The basic-info reply's `AlarmIOSum` describes alarm I/O counts, not
+whether defence is armed; cloud `STATUS.globalStatus` is an aggregate, not
+a local readback. No authenticated local defence read or direct write has
+been verified on this LC1C. Do not report a cloud fallback as a LAN operation.
+
 ## Provenance
 
 [Matching-model vendor firmware](https://usdownload.ezvizlife.com/device/CS-LC1C-A0-1F2WPFRL/2.0/CS-LC1C-A0-1F2WPFRL.dav): extracted `ezapp` SHA-256 `38c32670da9b30f5adb129ec9a1da870aeed5df86a24143fc1b3634017d8c8c2`. Build date matches; the installed camera binary was not hashed. The Android `libezstreamclient.so` used for the 9010 request/response cross-check had SHA-256 `9e05e2929a585e7165a0b0e3dabd2b43dcf2afa3b95b07a10dc0a1ebe585e0a5`.

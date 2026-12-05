@@ -333,6 +333,22 @@ def test_logout_deletes_session_and_closes_local_session(monkeypatch) -> None:
     assert closed is True
 
 
+def test_mainland_logout_refuses_redirect_without_treating_its_body_as_success(monkeypatch):
+    client = EzvizClient(token={"brand": "ezviz-cn", "session_id": "test", "api_url": "api.ys7.com"})
+    calls = []
+
+    def fake_delete(**kwargs):
+        calls.append(kwargs)
+        return _response({"meta": {"code": 200}}, status_code=307)
+
+    monkeypatch.setattr(client._session, "delete", fake_delete)
+    with pytest.raises(PyEzvizError, match="redirect"):
+        client.logout()
+    assert [(call["url"], call["allow_redirects"]) for call in calls] == [
+        ("https://api.ys7.com/v3/users/logout/v2", False),
+    ]
+
+
 def test_logout_returns_false_for_non_ok_meta_and_still_closes(monkeypatch) -> None:
     client = EzvizClient(token={"session_id": "session-id", "api_url": "apiieu.ezvizlife.com"})
     closed = False

@@ -237,3 +237,28 @@ def test_standalone_mainland_refuses_foreign_cache_before_prompt(tmp_path, monke
     monkeypatch.setattr(mqtt_listener, "EzvizClient", factory)
     assert mqtt_listener.main(["--brand", "ezviz-cn", "--token-file", str(path)]) == 1
     assert path.read_text() == original
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize("invalid", [b'{"session_id": "private-marker"', b'["private-marker"]', b"null", b"", b"{}", b"\xff"])
+def test_unreadable_token_never_starts_fresh_login(
+    tmp_path, monkeypatch, caplog, standalone, invalid
+):
+    path = tmp_path / "token.json"
+    path.write_bytes(invalid)
+    module = mqtt_listener if standalone else cli
+    monkeypatch.setattr(module, "EzvizClient", lambda *_a, **_kw: pytest.fail("fresh login"))
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unexpected prompt"))
+    options = ["--brand", "ezviz-cn", "--token-file", str(path)]
+    # Even explicitly supplied credentials must not replace the stored snapshot.
+    args = options if standalone else [*options, "-u", "account", "-p", "synthetic", "mqtt"]
+    assert module.main(args) == 1
+    assert path.read_bytes() == invalid
+    assert "token file" in caplog.text and "private-marker" not in caplog.text
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_listener_requires_nonempty_token_path_before_prompt(monkeypatch, standalone):
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unexpected prompt"))
+    args = ["--brand", "ezviz-cn", "--token-file", ""]
+    assert (mqtt_listener.main(args) if standalone else cli.main([*args, "mqtt"])) == 1

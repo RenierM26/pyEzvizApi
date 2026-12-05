@@ -12,17 +12,32 @@ import requests
 
 from pyezvizapi.client import EzvizClient
 from pyezvizapi.constants import MAINLAND_CHANNEL99_PROFILE, MAINLAND_PROFILE
+from pyezvizapi.exceptions import EzvizAuthVerificationCode, EzvizPushFatalError
 from pyezvizapi.push.longlink.auth import authenticate
 from pyezvizapi.push.longlink.profile import profile_for_token
+from pyezvizapi.push.longlink.session import Channel99Session
 from pyezvizapi.push.mqtt import MQTTClient
-from tests.push.test_branded_channel99 import PHONE, attempt
+from tests.push.test_branded_channel99 import PHONE
 from tests.push.test_longlink_auth import TOKEN, Peer
 
 MARKER = '[{"channel":"99"}]'
 SERIAL = f"MOBILE:ys7:test-user:{PHONE}".encode()
 
 
-def saved():
+def attempt(push: MQTTClient) -> Channel99Session:
+    push.connect()
+    assert push._push_worker is not None
+    session = push._push_worker.factory()
+    assert isinstance(session, Channel99Session)
+    return session
+
+
+def prepare(session: Channel99Session) -> None:
+    assert session.prepare is not None
+    session.prepare()
+
+
+def saved() -> dict[str, Any]:
     return {
         "brand": "ezviz-cn",
         "api_url": "api.ys7.com",
@@ -65,13 +80,13 @@ def test_mainland_update_is_form_only_and_not_repeated_after_success(monkeypatch
     monkeypatch.setattr(requests.Session, "send", send)
     owner = EzvizClient(token=token, feature_code=PHONE, on_token_updated=snapshots.append)
     run = attempt(owner.get_mqtt_client())
-    run.prepare()
+    prepare(run)
     assert run.is_current() and run.credentials_input() == ("rotated" if expired else TOKEN)
     assert snapshots[-1]["push_register_json"] == MARKER
     restored = EzvizClient(
         token=snapshots[-1], feature_code=PHONE, on_token_updated=snapshots.append
     )
-    attempt(restored.get_mqtt_client()).prepare()
+    prepare(attempt(restored.get_mqtt_client()))
     assert [urlsplit(r.url).path for r in wire] == (
         ["/v3/push/token", "/v3/apigateway/login"] if expired else ["/v3/push/token"]
     )
@@ -120,4 +135,42 @@ def test_changed_host_stops_pending_registration_before_sending_credentials():
     run = attempt(push)
     token["api_url"] = "alternate.invalid"
     assert not run.is_current()
-    run.prepare()
+    prepare(run)
+
+
+def test_mainland_refresh_challenge_stops_worker_without_retry(monkeypatch):
+    calls = []
+
+    def send(_session, request, **_kwargs):
+        calls.append(urlsplit(request.url).path)
+        response = requests.Response()
+        response.status_code = 401 if len(calls) == 1 else 200
+        response._content = b'{"meta":{"code":6002}}'
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    token = saved()
+    persist = Mock()
+    push = MQTTClient(token, requests.Session(), feature_code=PHONE, on_token_updated=persist)
+    push.connect()
+    worker = push._push_worker
+    assert worker is not None
+    monkeypatch.setattr(worker._stopped, "wait", lambda _: True)
+    worker._run()
+    with pytest.raises(EzvizPushFatalError, match="verification") as failure:
+        push.raise_if_failed()
+    assert isinstance(failure.value.__cause__, EzvizAuthVerificationCode)
+    assert failure.value.__cause__.code == 6002
+    assert calls == ["/v3/push/token", "/v3/apigateway/login"]
+    assert token == saved() and push.get_push_diagnostics()["transient_failures"] == 0
+    persist.assert_not_called()
+
+
+def test_reconnect_uses_updated_discovery_not_superseded_endpoint():
+    token = saved()
+    push = MQTTClient(token, requests.Session(), feature_code=PHONE, on_token_updated=Mock())
+    run = attempt(push)
+    token["service_urls"]["pushDasDomain"] = "new-lbs.invalid"
+    assert not run.is_current()
+    prepare(run)
+    assert attempt(push).endpoint == ("new-lbs.invalid", 8666)

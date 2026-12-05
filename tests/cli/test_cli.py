@@ -5,6 +5,7 @@ from collections.abc import Iterable
 import importlib.util
 import io
 import json
+from pathlib import Path
 import sys
 from typing import Any, BinaryIO, ClassVar, cast
 
@@ -890,6 +891,9 @@ def test_cloud_video_decrypt_can_use_explicit_key_without_login(
     tmp_path,
     capsys,
 ) -> None:
+    monkeypatch.chdir(tmp_path)
+    # A purely local operation does not depend on a usable account token.
+    (tmp_path / "ezviz_token.json").write_text("not a token")
     input_path = tmp_path / "clip.tmp"
     output_path = tmp_path / "clip.ps"
     input_path.write_bytes(NATIVE_ENCRYPTED_PAYLOAD)
@@ -1426,13 +1430,14 @@ def test_save_clip_command_port_source_does_not_require_cloud_credentials(
 ) -> None:
     fake_client = _install_fake_client(monkeypatch)
     output_path = tmp_path / "www" / "front.ts"
-    missing_token = tmp_path / "missing-token.json"
+    unrelated_token = tmp_path / "unrelated-token.json"
+    unrelated_token.write_text("not a token")
 
     assert (
         cli_module.main(
             [
                 "--token-file",
-                str(missing_token),
+                str(unrelated_token),
                 "--json",
                 "save",
                 "clip",
@@ -1464,6 +1469,17 @@ def test_save_clip_command_port_source_does_not_require_cloud_credentials(
     )
     assert output_path.read_bytes() == MPEGTS_PAYLOAD
     assert json.loads(capsys.readouterr().out)["source"] == "hcnetsdk-command-port"
+
+
+def test_command_port_discovery_still_uses_saved_account(tmp_path, monkeypatch):
+    fake_client = _install_fake_client(monkeypatch)
+    path = _token_file(tmp_path)
+    assert cli_module.main([
+        "--token-file", path, "save", "clip", "--source", "hcnetsdk-command-port",
+        "--serial", "CAM123", "--output", str(tmp_path / "clip.ts"),
+        "--hcnetsdk-command-frame-hex", "00000010",
+    ]) == 0
+    assert fake_client.instances[0].token == json.loads(Path(path).read_text())
 
 
 def test_save_clip_can_use_hcnetsdk_command_port_plan_file(

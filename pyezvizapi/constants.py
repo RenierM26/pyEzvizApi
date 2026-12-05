@@ -6,7 +6,7 @@ the Ezviz API to descriptive names.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum, unique
 from hashlib import md5
 from types import MappingProxyType
@@ -104,10 +104,13 @@ class HttpProfile:
     headers: Mapping[str, str]
     registration: Mapping[str, str]
 
-    PROFILE_HEADER_NAMES: ClassVar = tuple(dict.fromkeys((*REQUEST_HEADER, *_ANDROID_OVERRIDES)))
+    extra_identity_headers: tuple[str, ...] = field(default=(), kw_only=True)
+
+    PROFILE_HEADER_NAMES: ClassVar = (*REQUEST_HEADER, "clientName")
     IDENTITY_HEADER_NAMES: ClassVar = (
         "sessionId",
         "featureCode",
+        "clientName",
         *_ANDROID_OVERRIDES,
     )
     DEFAULT_SESSION: ClassVar = object()
@@ -120,6 +123,7 @@ class Channel99Profile(HttpProfile):
     registration_path: str
     app_type: str
     register_on_change: bool = False
+    registration_as_form: bool = False
 
     @property
     def registration_marker(self) -> str | None:
@@ -144,6 +148,7 @@ ANDROID_PROFILE: Final = Channel99Profile(
 MAINLAND_API_HOST: Final = "api.ys7.com"
 MAINLAND_PROFILE: Final = HttpProfile(
     name="ezviz-cn",
+    extra_identity_headers=("appId", "customno", "clientType"),
     headers=_immutable(
         {
             **REQUEST_HEADER,
@@ -157,16 +162,19 @@ MAINLAND_PROFILE: Final = HttpProfile(
 )
 MAINLAND_CHANNEL99_PROFILE: Final = Channel99Profile(
     name="ezviz-cn-channel99",
+    extra_identity_headers=MAINLAND_PROFILE.extra_identity_headers,
     headers=MAINLAND_PROFILE.headers,
     registration=_immutable({"pushRegisterJson": '[{"channel":"99"}]'}),
     registration_path="/v3/push/token",
     app_type="ys7",
     register_on_change=True,
+    registration_as_form=True,
 )
 
 # Ordinary account logins opt into push only through enable_channel99().
 BEANSVIEW_PROFILE: Final = HttpProfile(
     name="beansview",
+    extra_identity_headers=("appId", "customno", "clientType"),
     headers=_immutable(
         {
             **WEB_PROFILE.headers,
@@ -182,6 +190,7 @@ BEANSVIEW_PROFILE: Final = HttpProfile(
 
 BEANSVIEW_CHANNEL99_PROFILE: Final = Channel99Profile(
     name="beansview-channel99",
+    extra_identity_headers=BEANSVIEW_PROFILE.extra_identity_headers,
     headers=_immutable({**BEANSVIEW_PROFILE.headers, "osVersion": _ANDROID_OVERRIDES["osVersion"]}),
     registration=ANDROID_PROFILE.registration,
     registration_path="/v3/push",

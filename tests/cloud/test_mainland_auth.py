@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from pyezvizapi.client import EzvizClient
-from pyezvizapi.cloud.auth import fetch_login_public_key
+from pyezvizapi.cloud.auth import discover_services, fetch_login_public_key
 from pyezvizapi.exceptions import (
     EzvizAuthVerificationCode,
     EzvizLoginError,
@@ -24,7 +24,8 @@ KEY = {"meta": {"code": 200}, "publicKey": LOGIN_PUBLIC_KEY}
 INFO = {"sessionId": "first", "rfSessionId": "rf1", "userId": "user", "userName": "username"}
 OK = {"meta": {"code": 200}, "sessionInfo": INFO}
 SERVICES = {"meta": {"code": 200}, "systemConfigInfo": {"sysConf": "one|two"}}
-ROTATED = {"meta": {"code": 200}, "sessionInfo": {"sessionId": "second", "refreshSessionId": "rf2"}}
+ROTATED_INFO = {"sessionId": "second", "refreshSessionId": "rf2"}
+ROTATED = {"meta": {"code": 200}, "sessionInfo": ROTATED_INFO}
 DIGEST = hashlib.md5(b"password", usedforsecurity=False).hexdigest()
 
 
@@ -76,7 +77,8 @@ def test_mainland_login_and_restart_rotate_on_same_origin(wire, push):
     digest, epoch = decrypt_login_password(form.pop("password")[0]).split(",")
     assert digest == DIGEST and epoch.isdigit()
     registration = {"pushRegisterJson": ['[{"channel":"99"}]']} if push else {}
-    assert decrypt_login_password(form.pop("account")[0]) == "account"
+    account = form.pop("account")[0]
+    assert decrypt_login_password(account) == "account"
     assert form == {
         "encrypted": ["1"],
         "featureCode": [FEATURE],
@@ -221,3 +223,84 @@ def test_unwrappable_account_fails_before_post_without_plaintext_fallback(wire):
     with pytest.raises(PyEzvizError, match="wrap login field"):
         client.enable_channel99()
     assert paths(sent) == [("GET", "/v3/users/publickey")]
+
+
+def test_answering_refresh_challenge_posts_supplied_code_to_login(wire):
+    sent, replies = wire
+    saved = {"api_url": HOST, "brand": "ezviz-cn", "session_id": "old", "rf_session_id": "refresh"}
+    client = EzvizClient("account", "password", token=saved)
+    replies.extend([{**ROTATED, "meta": {"code": 6002}}, KEY, OK, SERVICES])
+    with pytest.raises(EzvizAuthVerificationCode):
+        client.login()
+    client.login("001234")
+    assert paths(sent) == [
+        ("PUT", "/v3/apigateway/login"),
+        ("GET", "/v3/users/publickey"),
+        ("POST", "/v3/users/login/v4"),
+        ("GET", "/v3/configurations/system/info"),
+    ]
+    fields = parse_qs(sent[2].body)
+    assert fields["smsCode"] == ["001234"] and fields["msgType"] == ["1"]
+
+
+@pytest.mark.parametrize("operation", ["login", "refresh"])
+@pytest.mark.parametrize("field", ["session", "refresh"])
+def test_mainland_bad_header_credential_rejected_before_install(wire, operation, field):
+    sent, replies = wire
+    snapshots: list[dict[str, Any]] = []
+    if operation == "login":
+        key = "sessionId" if field == "session" else "rfSessionId"
+        client = EzvizClient(
+            "account", "password", brand="ezviz-cn", on_token_updated=snapshots.append
+        )
+        replies.extend([KEY, {**OK, "sessionInfo": {**INFO, key: "secret\nmarker"}}])
+    else:
+        key = "sessionId" if field == "session" else "refreshSessionId"
+        saved = {"api_url": HOST, "brand": "ezviz-cn", "session_id": "old", "rf_session_id": "rf"}
+        client = EzvizClient(token=saved, on_token_updated=snapshots.append)
+        replies.append({**ROTATED, "sessionInfo": {**ROTATED_INFO, key: "secret\nmarker"}})
+    before = client.export_token()
+    with pytest.raises(PyEzvizError, match="credential fields") as caught:
+        client.login()
+    assert "secret" not in str(caught.value)
+    assert client.export_token() == before and not snapshots
+    assert len(sent) == (2 if operation == "login" else 1)
+
+
+@pytest.mark.parametrize("key", ["session_id", "rf_session_id"])
+def test_bad_saved_header_credential_rejected_locally(wire, key):
+    saved = {"api_url": HOST, "brand": "ezviz-cn", "session_id": "sid", "rf_session_id": "rf"}
+    with pytest.raises(PyEzvizError, match="credential fields") as caught:
+        EzvizClient(token={**saved, key: " secret"}).login()
+    assert "secret" not in str(caught.value)
+    assert not wire[0]
+
+
+def test_discovery_401_does_not_recursively_refresh(wire):
+    sent, replies = wire
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient("account", "password", brand="ezviz-cn", on_token_updated=snapshots.append)
+    replies.extend([KEY, OK, (401, {})])
+    with pytest.raises(HTTPError):
+        client.login()
+    assert len(sent) == 3 and len(snapshots) == 1
+    assert snapshots[0]["session_id"] == "first" and "service_urls" not in snapshots[0]
+
+
+@pytest.mark.parametrize("payload", [(302, SERVICES), {"meta": {"code": 200}}])
+def test_worker_discovery_refuses_redirect_and_missing_config(wire, payload):
+    sent, replies = wire
+    replies.append(payload)
+    with requests.Session() as session, pytest.raises(PyEzvizError):
+        discover_services(session, {"api_url": HOST, "brand": "ezviz-cn"}, 1)
+    assert paths(sent) == [("GET", "/v3/configurations/system/info")]
+
+
+def test_missing_discovery_configuration_is_not_persisted_as_success(wire):
+    _sent, replies = wire
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient("account", "password", brand="ezviz-cn", on_token_updated=snapshots.append)
+    replies.extend([KEY, OK, {"meta": {"code": 200}}])
+    with pytest.raises(PyEzvizError, match="systemConfigInfo"):
+        client.login()
+    assert len(snapshots) == 1 and "service_urls" not in client.export_token()

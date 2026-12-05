@@ -47,15 +47,24 @@ finally:
     client.close_session()
 ```
 
-- The initial MFA channel defaults to email. `sms_code` is the submission
+- For international accounts, the initial MFA channel defaults to email. `sms_code` is the submission
   argument for the selected delivery method, including email. Keep it as text
   so leading zeros survive. `code_sent` means the server accepted a code
   request, not that the message arrived. See [login recovery](auth/login-recovery.md)
   for contact selection, `request_mfa=False`, explicit resend, and human CAPTCHA.
-- For a fresh login, `url=` takes the regional **host name**, not a full URL;
+- For a fresh international login, `url=` takes the regional **host name**, not a full URL;
   the default is `apiieu.ezvizlife.com`. Do not use it to reroute an existing
   token. Password login uses v6 by default; only select `login_api="v5"`
   when the account's region is independently known to require it.
+
+### Mainland China accounts
+
+For accounts on `api.ys7.com`, construct `EzvizClient(account, password,
+brand="ezviz-cn")`; setting `url=` alone does not select the mainland
+login protocol. Use a separate private token store. The saved token restores
+the brand, not a legacy password-version override. See [mainland login and
+push](channel99.md#mainland-china-accounts) for v4/v3 selection and terminal
+verification limits.
 
 ### Beans View accounts
 

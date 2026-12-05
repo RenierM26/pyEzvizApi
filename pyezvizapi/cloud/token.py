@@ -163,14 +163,11 @@ def validate_login_identity(token: dict[str, Any], *, feature_code: str | None =
     state = token.get("push_state", {})
     if not isinstance(state, dict):
         raise PyEzvizError("Invalid saved push state")
-    if state and (
-        (profile is MAINLAND_CHANNEL99_PROFILE and state.get("account_brand") != "ezviz-cn")
-        or ("account_brand" in state and state["account_brand"] != token.get("brand", "ezviz"))
-    ):
+    if state and profile is MAINLAND_CHANNEL99_PROFILE and "account_brand" not in state:
         raise EzvizPushFatalError(
             "Saved push state belongs to a different or unknown account brand"
         )
-    # Beans View has no legacy key records. Never try keys copied from EZVIZ,
+    # Branded profiles have no legacy key records. Never try keys copied from EZVIZ,
     # another account or installation (or keys without their binding).
     if state and (
         profile in (BEANSVIEW_CHANNEL99_PROFILE, MAINLAND_CHANNEL99_PROFILE) or "identity" in state

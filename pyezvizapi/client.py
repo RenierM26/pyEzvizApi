@@ -54,6 +54,7 @@ from pyezvizapi.cloud.auth import (
     mainland_terminal_challenge,
     mainland_v4_fields,
     refresh_credentials,
+    validate_saved_mainland_credentials,
 )
 from pyezvizapi.cloud.challenges import (
     CaptchaChallenge,
@@ -836,7 +837,10 @@ class EzvizClient:
                 if selected_brand == "ezviz-cn"
                 else "apiieu.ezvizlife.com"
             )
-        self._login_verification = LoginVerification()
+        self._login_verification = (
+            LoginVerification(channel=1) if selected_brand == "ezviz-cn" else LoginVerification()
+        )
+        validate_saved_mainland_credentials(token or {})
         self._captcha_state = CaptchaState()
         self._mfa_channel_policy = _MfaChannelPolicy()
         self._feature_code = _resolve_feature_code(feature_code, FEATURE_CODE)
@@ -895,10 +899,10 @@ class EzvizClient:
     def _login_credentials(self) -> tuple[str, dict[str, str | None]]:
         """Prepare one credential form; never pick a different route after a failure."""
         fields = {"account": self.account, "password": self.password}
+        if self._login_api in ("v3", "v4") and not (self.account and self.password):
+            raise PyEzvizError("Mainland password login requires an account and password")
         if self._login_api == "v3":
             return _compat_module_4.API_ENDPOINT_MAINLAND_LOGIN_V3, fields
-        if self._login_api == "v4" and not self.password:
-            raise PyEzvizError("Mainland password login requires a password")
         if self._login_api == "v5" or not self.password:
             return API_ENDPOINT_LOGIN, fields
         public_key = fetch_login_public_key(
@@ -1533,6 +1537,9 @@ class EzvizClient:
             json_output = self._request_json(
                 "GET",
                 API_ENDPOINT_SERVER_INFO,
+                # Login/rotation call discovery themselves: do not recursively
+                # refresh a freshly issued mainland session on discovery 401.
+                retry_401=self._token.get("brand") != "ezviz-cn",
                 allow_redirects=self._token.get("brand") != "ezviz-cn",
             )
         except requests.ConnectionError as err:  # pragma: no cover - keep behavior
@@ -1540,7 +1547,9 @@ class EzvizClient:
         if not self._meta_ok(json_output):
             raise PyEzvizError(f"Error getting Service URLs: {self._response_summary(json_output)}")
 
-        service_urls = _api_response.object_section(json_output, "systemConfigInfo")
+        service_urls = _api_response.object_section(
+            json_output, "systemConfigInfo", required=self._token.get("brand") == "ezviz-cn"
+        )
         service_urls["sysConf"] = str(service_urls.get("sysConf", "")).split("|")
         return service_urls
 
@@ -3590,7 +3599,11 @@ class EzvizClient:
             sms_code, image_code = self._authentication_preflight(
                 sms_code, mfa_channel, mfa_account, captcha, captcha_code
             )
-            if image_code is not None:
+            # A mainland refresh cannot carry a verification code. An explicit
+            # answer must go to credential login, not repeat the same refresh.
+            if image_code is not None or (
+                sms_code is not None and self._token.get("brand") == "ezviz-cn"
+            ):
                 return self._login(sms_code, request_mfa=request_mfa, image_code=image_code)
             return self._login_or_refresh(sms_code, request_mfa=request_mfa)
 
@@ -3634,7 +3647,10 @@ class EzvizClient:
                     "delete",
                     url=f"https://{self._token['api_url']}{API_ENDPOINT_LOGOUT}",
                     timeout=bounded_request_timeout(self._timeout),
+                    allow_redirects=False,
                 )
+                if 300 <= req.status_code < 400:
+                    raise PyEzvizError("Unexpected redirect during logout")
                 req.raise_for_status()
 
             except requests.HTTPError as err:

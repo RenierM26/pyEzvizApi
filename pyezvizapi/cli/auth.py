@@ -72,6 +72,10 @@ def _answer_captcha(challenge: CaptchaChallenge) -> str:
 
 def _otp(error: EzvizAuthVerificationCode | None = None) -> str | None:
     if error is not None and error.code in (6002, 1011, 1012) and not error.code_sent:
+        if error.reason == "security_verification_required":
+            raise PyEzvizError(
+                "Complete terminal/security verification in the official app."
+            ) from None
         if error.reason == "verification_phone_unavailable":
             raise error
         raise PyEzvizError(

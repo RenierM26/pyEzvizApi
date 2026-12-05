@@ -7,7 +7,8 @@ persisted before discovery; storage failures must propagate to the caller.
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+import re
 import time
 from typing import Any
 
@@ -118,16 +119,32 @@ def discover_services(
         response.raise_for_status()
     except requests.HTTPError as error:
         raise HTTPError from error
+    if 300 <= response.status_code < 400:
+        raise PyEzvizError("Service discovery redirect refused")
     result = parse_json(response)
     if meta_code(result) != 200:
         raise PyEzvizError("Error getting service URLs")
-    urls = object_section(result, "systemConfigInfo")
+    urls = object_section(result, "systemConfigInfo", required=token.get("brand") == "ezviz-cn")
     urls["sysConf"] = str(urls.get("sysConf", "")).split("|")
     return urls
 
 
 class RefreshRejected(PyEzvizError):
     """The server refused this refresh or did not return a usable credential pair."""
+
+
+def _header_credential(value: object) -> bool:
+    # Match the printable, space-free session IDs accepted by the push transport.
+    # requests' InvalidHeader can include the value: validate before persisting or sending.
+    return isinstance(value, str) and re.fullmatch(r"[!-~]+", value) is not None
+
+
+def validate_saved_mainland_credentials(token: Mapping[str, object]) -> None:
+    if token.get("brand") == "ezviz-cn":
+        for field in ("session_id", "rf_session_id"):
+            value = token.get(field)
+            if value is not None and not _header_credential(value):
+                raise PyEzvizError("Invalid saved mainland credential fields")
 
 
 def mainland_terminal_challenge() -> EzvizAuthVerificationCode:
@@ -171,6 +188,8 @@ def install_login_credentials(
         region = required(area, "apiDomain")
     session_id = required(session, "sessionId")
     refresh_id = required(session, "rfSessionId")
+    if mainland and not all(_header_credential(value) for value in (session_id, refresh_id)):
+        raise PyEzvizError("Invalid mainland login credential fields")
     profile = profile_for_token(token)
     if isinstance(profile, Channel99Profile):
         raw_id = user.get("userId")
@@ -204,6 +223,7 @@ def refresh_credentials(
 ) -> None:
     """Rotate an existing login; account/password fallback belongs to the caller."""
     selected = resolve_feature_code(feature_code, FEATURE_CODE)
+    validate_saved_mainland_credentials(token)
     validate_login_identity(token, feature_code=selected)
     profile = profile_for_token(token)
     mainland = token.get("brand") == "ezviz-cn"
@@ -255,6 +275,7 @@ def refresh_credentials(
         or not session_id
         or not isinstance(refresh_id, str)
         or not refresh_id
+        or (mainland and not all(_header_credential(value) for value in (session_id, refresh_id)))
     ):
         raise RefreshRejected("Invalid refresh credential fields")
     token.update(session_id=session_id, rf_session_id=refresh_id)

@@ -78,6 +78,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Stop CLI account commands before login when their token file cannot be read
+  as a nonempty JSON object; an unreadable snapshot is not a fresh login.
+
 - Correct the V30 network interface stride and address fields on the qualified
   492-byte layout. The legacy `nfs_ip` is empty (no such field in this layout);
   the retained, potentially sensitive raw configuration is omitted from repr.

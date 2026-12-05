@@ -14,10 +14,11 @@ import logging
 from pathlib import Path
 import sys
 import time
-from typing import Any, cast
+from typing import Any
 
 from pyezvizapi.cli.auth import add_account_arguments, add_mfa_arguments
 from pyezvizapi.cli.commands.push import login_for_push
+from pyezvizapi.cli.token_file import load_token_file as _load_token_file
 from pyezvizapi.client import EzvizClient
 from pyezvizapi.cloud.identity import has_channel99_login, resolve_brand
 from pyezvizapi.cloud.token_store import save_private_token
@@ -34,19 +35,6 @@ def message_handler(msg: dict[str, Any]) -> None:
     _LOGGER.info("📩 New MQTT message: %s", msg)
     with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(json.dumps(msg, ensure_ascii=False) + "\n")
-
-
-def _load_token_file(path: str | None) -> dict[str, Any] | None:
-    if not path:
-        return None
-    p = Path(path)
-    if not p.exists():
-        return None
-    try:
-        return cast(dict[str, Any], json.loads(p.read_text(encoding="utf-8")))
-    except (OSError, json.JSONDecodeError):
-        _LOGGER.warning("Failed to read token file: %s", p)
-        return None
 
 
 def _save_token_file(path: str | None, token: dict[str, Any]) -> None:
@@ -77,9 +65,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """Entry point for testing MQTT messages."""
     args = _parse_args(argv)
-    token = _load_token_file(args.token_file)
-
     try:
+        token = _load_token_file(args.token_file)
         resolve_brand(token or {}, args.brand)
         migrated = has_channel99_login(token or {})
     except PyEzvizError as error:
@@ -89,9 +76,8 @@ def main(argv: list[str] | None = None) -> int:
     username = args.username
     password = args.password
 
-    # If no token and missing username/password, prompt interactively
     if not migrated and (not username or not password):
-        _LOGGER.info("No token found. Please enter Ezviz credentials")
+        _LOGGER.info("Channel-99 login requires account credentials.")
         username = username or input("Username: ")
         password = password or getpass("Password: ")
 

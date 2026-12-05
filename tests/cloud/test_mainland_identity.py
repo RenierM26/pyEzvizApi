@@ -8,8 +8,9 @@ import requests
 
 from pyezvizapi.client import EzvizClient
 from pyezvizapi.cloud.token import push_user_id, validated_push_serial
-from pyezvizapi.constants import MAINLAND_CHANNEL99_PROFILE
+from pyezvizapi.constants import MAINLAND_CHANNEL99_PROFILE, WEB_PROFILE
 from pyezvizapi.exceptions import EzvizPushFatalError, PyEzvizError
+from pyezvizapi.push.longlink.profile import synchronize_http_headers
 
 FEATURE = "34" * 16
 SERIAL = f"MOBILE:ys7:user:{FEATURE}".encode()
@@ -71,3 +72,19 @@ def test_mainland_native_user_id_boundary():
     assert push_user_id("a" * 32, MAINLAND_CHANNEL99_PROFILE) == "a" * 32
     with pytest.raises(PyEzvizError, match="native field limit"):
         push_user_id("a" * 33, MAINLAND_CHANNEL99_PROFILE)
+
+
+def test_orphaned_mainland_state_does_not_downgrade_to_an_unmarked_web_token(monkeypatch):
+    token = {k: v for k, v in SAVED.items() if k not in ("brand", "push_profile")}
+    monkeypatch.setattr(requests, "session", lambda: pytest.fail("created HTTP transport"))
+    with pytest.raises(EzvizPushFatalError, match="brand"):
+        EzvizClient(token=token, feature_code=FEATURE)
+
+
+def test_repurposed_session_drops_mainland_only_headers():
+    session = requests.Session()
+    synchronize_http_headers(session.headers, MAINLAND_CHANNEL99_PROFILE, scope="profile")
+    session.headers["X-Endpoint"] = "keep"
+    synchronize_http_headers(session.headers, WEB_PROFILE, scope="profile")
+    assert "clientName" not in session.headers
+    assert session.headers["X-Endpoint"] == "keep"

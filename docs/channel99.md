@@ -16,8 +16,9 @@ The pinned `ha-ezviz` consumer has not implemented these prerequisites; see
 
 For accounts on `api.ys7.com`, select **`ezviz-cn`** on the first login.
 Specifying a region alone does not select this profile. For example, run the
-standalone listener from a **private directory**; it prompts for the password
-and writes received messages to `mqtt_messages.jsonl`:
+standalone listener from a **private directory**; it prompts for missing
+credentials and logs received messages both to the terminal and to
+`mqtt_messages.jsonl`. Keep both private: events can identify people and devices.
 
 ```bash
 python -m pyezvizapi.cli.mqtt_listener --brand ezviz-cn --token-file mainland-push.json
@@ -54,8 +55,9 @@ digest over HTTPS without v4's additional RSA wrapping. No HTTP error selects
 a weaker login or a different host. If a terminal challenge is returned,
 it is **not** a successful login. The SDK does not automatically send
 mainland verification codes or implement the app's trusted-terminal approval
-workflow. Regional redirects and other policy-specific workflows may need
-further work; do not bypass a challenge by changing the login version.
+workflow. The SDK refuses mainland login redirects rather than sending
+credentials to another host. Do not try to bypass a challenge by changing
+the login version.
 
 **What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
 (`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.

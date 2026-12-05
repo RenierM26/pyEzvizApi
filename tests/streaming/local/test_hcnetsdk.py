@@ -478,6 +478,7 @@ from pyezvizapi.streaming.local.hcnetsdk.api import (
     parse_ezviz_local_sdk_frame,
     parse_ezviz_local_sdk_frame_header,
     parse_ezviz_local_sdk_xml_fields,
+    parse_hcnetsdk_command_port_login_session,
     parse_hcnetsdk_semantic_log_line,
     parse_hcnetsdk_tcp_frame,
     parse_hcnetsdk_tcp_frame_header,
@@ -9406,15 +9407,15 @@ def test_local_reboot_requires_confirmation_before_connecting() -> None:
 
 
 def _reboot_test_client(
-    *, expected_serial: str, serial_field: bytes, login_status: int, control: _FakeSocket
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    expected_serial: str,
+    serial_field: bytes,
+    login_status: int,
+    control: _FakeSocket,
 ) -> tuple[HcNetSdkPurePythonClient, _FakeSocket, list[_FakeSocket]]:
-    key = RSA.generate(1024)
-    challenge = b"0123456789abcdef0123456789abcdef"
     login = _FakeSocket(
         [
-            build_hcnetsdk_tcp_frame(
-                PKCS1_v1_5.new(key.publickey()).encrypt(challenge) + b"s" * 64
-            ),
             build_hcnetsdk_tcp_frame(
                 HCNETSDK_COMMAND_PORT_TEST_SESSION_ID + serial_field,
                 field_4=0x10A24BF1,
@@ -9422,6 +9423,19 @@ def _reboot_test_client(
             ),
         ]
     )
+    # Login cryptography is tested separately. Feed the real session parser
+    # device-shaped status and identity bytes; do not generate a key for a mock.
+    def scripted_login(
+        transport: HcNetSdkCommandPortClient, **_kwargs: object
+    ) -> HcNetSdkCommandPortLoginSession:
+        transport.connect()
+        return parse_hcnetsdk_command_port_login_session(
+            parse_hcnetsdk_tcp_frame(build_hcnetsdk_tcp_frame()),
+            transport.read_tcp_frame(max_frame_bytes=4096),
+            challenge=b"0123456789abcdef0123456789abcdef",
+        )
+
+    monkeypatch.setattr(HcNetSdkCommandPortClient, "login", scripted_login)
     sockets = [login, control]
 
     def connect(address: tuple[str, int], timeout: float | None) -> _FakeSocket:
@@ -9432,7 +9446,6 @@ def _reboot_test_client(
         HcNetSdkLanEndpoint(serial=expected_serial, host="192.0.2.10"),
         "synthetic",
         local_ip="192.0.2.56",
-        rsa_key=key,
         socket_factory=connect,
     )
     return client, login, sockets
@@ -9455,6 +9468,7 @@ def _reboot_test_client(
     ],
 )
 def test_local_reboot_checks_identity_and_never_replays(
+    monkeypatch: pytest.MonkeyPatch,
     expected_serial: str,
     login_status: int,
     reply: bytes,
@@ -9462,6 +9476,7 @@ def test_local_reboot_checks_identity_and_never_replays(
 ) -> None:
     control = _FakeSocket([reply])
     client, login, sockets = _reboot_test_client(
+        monkeypatch,
         expected_serial=expected_serial,
         serial_field=b"LC1C-C00000001\x00",
         login_status=login_status,
@@ -9486,9 +9501,12 @@ def test_local_reboot_checks_identity_and_never_replays(
 
 
 @pytest.mark.parametrize("serial_field", [b"LC1C-C000\xff00001", b"LC1C-\nC00000001"])
-def test_local_reboot_requires_intact_printable_login_serial(serial_field: bytes) -> None:
+def test_local_reboot_requires_intact_printable_login_serial(
+    monkeypatch: pytest.MonkeyPatch, serial_field: bytes
+) -> None:
     control = _FakeSocket([])
     client, login, sockets = _reboot_test_client(
+        monkeypatch,
         expected_serial="C00000001", serial_field=serial_field, login_status=1, control=control
     )
     with pytest.raises(PyEzvizError, match="serial"):
@@ -9497,7 +9515,9 @@ def test_local_reboot_requires_intact_printable_login_serial(serial_field: bytes
 
 
 @pytest.mark.parametrize("failure", ["write", "read"])
-def test_local_reboot_transport_failure_is_ambiguous_and_not_retried(failure: str) -> None:
+def test_local_reboot_transport_failure_is_ambiguous_and_not_retried(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
     class FailingSocket(_FakeSocket):
         def sendall(self, data: bytes) -> None:
             super().sendall(data)
@@ -9509,6 +9529,7 @@ def test_local_reboot_transport_failure_is_ambiguous_and_not_retried(failure: st
 
     control = FailingSocket([])
     client, login, sockets = _reboot_test_client(
+        monkeypatch,
         expected_serial="C00000001", serial_field=b"C00000001", login_status=1, control=control
     )
     with pytest.raises(PyEzvizError, match="outcome unknown") as caught:

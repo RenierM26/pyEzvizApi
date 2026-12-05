@@ -159,6 +159,21 @@ reachability:
   logs a failure and returns `-1`. It performs no device query and does not
   populate an armed-state result. This observation is specific to that build.
 
+**Firmware-side cross-check:** Following the references to the actual
+`ChangeDefenceStatusReq` parser (not just searching its name) leads to
+an alarm request dispatcher. The same dispatcher references the distinct
+`GetDefenceScheduleReq` parser. The initialization code installs the
+dispatcher as a callback in an extension named `alarm`, version `V2.0.0`.
+This identifies a device-side consumer, not its network ingress. It is not
+one of the three direct-local basic-info/preview/playback registration lists
+described above. No link from the authenticated 9010 listener to this
+extension has been established.
+
+Do not substitute the schedule reader for a current-state getter. The
+schedule diagnostics describe enablement and per-day begin/end times.
+The firmware separately names platform-facing alarm-defence status reporting
+and set parsing; those names do not identify a direct-LAN request/reply.
+
 ## Provenance
 
 [Matching-model vendor firmware](https://usdownload.ezvizlife.com/device/CS-LC1C-A0-1F2WPFRL/2.0/CS-LC1C-A0-1F2WPFRL.dav): extracted `ezapp` SHA-256 `38c32670da9b30f5adb129ec9a1da870aeed5df86a24143fc1b3634017d8c8c2`. Build date matches; the installed camera binary was not hashed. The Android `libezstreamclient.so` used for the 9010 request/response cross-check had SHA-256 `9e05e2929a585e7165a0b0e3dabd2b43dcf2afa3b95b07a10dc0a1ebe585e0a5`.

@@ -71,7 +71,7 @@ These are SDK frame operations, not HTTP endpoints or plaintext XML sent to the 
 
 | Request | Reply / limits | Evidence |
 | --- | --- | --- |
-| Basic information, `0x3003`: XML `Request` containing `OperationCode` | Android looks for `Response` and `Result`. Model, firmware and channel count (`DevType`, `FirmwareVersion`, `ChanSum`) match the firmware response fields. No successful LC1C frame pair is retained for this operation. | Client and firmware trace |
+| Basic information, `0x3003`: XML `Request` containing `OperationCode` | Android looks for `Response` and `Result`. Model, firmware and channel count (`DevType`, `FirmwareVersion`, `ChanSum`) match the firmware response fields. Live: using CAS-provisioned device credentials, direct request 0x3003 received reply 0x3004 with header status 0. The 416-byte frame had a 352-byte body and a matching trailer digest. The body contained plaintext Response XML with Result 0, matching serial, LC1C model and firmware build 240524. No cloud relay carried the basic-info query. | Client, firmware and live |
 | Preview, `0x2011`: channel, operation code and receiver information | `0x2012`; the SDK reads the returned `Session` for stream setup. | SDK and matching preview registration |
 | Stream setup, `0x3105`: `Session`, `Rate`, `Mode` on the stream socket | `0x3106` setup reply; media is separate from the command reply. | SDK and matching stream registration |
 | Session control, `0x2013`: the existing stop helper supplies the operation code and its own accepted preview session | `0x2014`; the stop helper checks `Result=0`. The SDK also recognizes this command pair in a pre-start flow; the ID alone does not mean stop. | SDK and firmware; no new stop test on LC1C |

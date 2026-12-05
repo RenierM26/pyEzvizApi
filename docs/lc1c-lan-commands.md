@@ -145,6 +145,20 @@ an auto-defence *binding*, not the armed state. `ST_DEV_BASIC_INFO` contains
 alarm input/output counts but no armed-state field. Neither supplies the
 missing independent port-9010 readback.
 
+Two further vendor-client checks distinguish client support from firmware
+reachability:
+
+- The Windows EZVIZ Studio plugin `hplugin/netstream/libCASClient.dll`
+  (SHA-256 `8976e1e7886134825b5be4e84bbfe38c16ff57b20b134bab88daaa9df221555e`)
+  contains the diagnostic “ChangeDefenceStatus not supported by Send to device
+  directly” and a separate CAS-transfer failure diagnostic for the same request.
+  This corroborates the Android relay path; it is not a rejection captured
+  from the LC1C.
+- The Android CAS export `CASClient_GetDevStatusInfo` looks like a possible
+  getter by name, but in the inspected library its entire implementation
+  logs a failure and returns `-1`. It performs no device query and does not
+  populate an armed-state result. This observation is specific to that build.
+
 ## Provenance
 
 [Matching-model vendor firmware](https://usdownload.ezvizlife.com/device/CS-LC1C-A0-1F2WPFRL/2.0/CS-LC1C-A0-1F2WPFRL.dav): extracted `ezapp` SHA-256 `38c32670da9b30f5adb129ec9a1da870aeed5df86a24143fc1b3634017d8c8c2`. Build date matches; the installed camera binary was not hashed. The Android `libezstreamclient.so` used for the 9010 request/response cross-check had SHA-256 `9e05e2929a585e7165a0b0e3dabd2b43dcf2afa3b95b07a10dc0a1ebe585e0a5`.

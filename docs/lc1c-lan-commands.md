@@ -47,6 +47,32 @@ print(caps.get("SystemCap", {}).get("ServicesSwitchCap"))
 
 The method performs one capability GET via the existing authenticated transport, with no cloud fallback. It returns the contents of the `Capabilities` object, retaining unknown keys and empty sections. A missing flag is not false. An advertised service is not necessarily enabled. An empty reply, malformed JSON or a status-only document raises `PyEzvizError`, not an empty capability list.
 
+### Read network diagnostics (verified on Air husky)
+
+Using the authenticated port-8000 client above:
+
+```python
+network = client.network_diagnostics()
+print(network.dhcp_enabled, network.http_port)
+print(network.primary_dns_ipv4, network.secondary_dns_ipv4)
+```
+
+This reads **stored configuration**, not reachability. A configured HTTP port
+does not establish that a web service is listening. DHCP is `True` or `False`
+only for known codes; unavailable or unrecognized codes return `None`. A zero
+IPv4 DNS address or zero HTTP port also returns `None`. `ipv6_mode_code` is the
+device's raw code (0 = router advertisement, 1 = manual, 2 = DHCP); unknown
+codes are preserved. It does not indicate that IPv6 is connected.
+
+The client uses the existing device-wide V30 configuration read (SDK 1000)
+and accepts only the verified 492-byte wire layout. It returns these five
+fields, not the raw network record, which can include PPPoE credentials.
+Air husky (CS-CV310 family) reported DHCP enabled, IPv6 mode 0 and HTTP port
+80. Both IPv4 DNS entries and the other three fields matched independent
+native SDK reads. No addresses or captured device records are included here.
+This is not a network setter or a claim of support on all EZVIZ cameras.
+Neither the vendor SDK nor a cloud connection is required by the getter.
+
 ### Reboot the whole camera
 
 With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.

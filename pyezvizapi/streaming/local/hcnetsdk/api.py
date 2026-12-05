@@ -63,6 +63,10 @@ from pyezvizapi.streaming.local.hcnetsdk.motion import (
     decode_legacy_motion,
     decode_legacy_motion_schedule,
 )
+from pyezvizapi.streaming.local.hcnetsdk.network import (
+    EzvizLanNetworkDiagnostics,
+    decode_network_diagnostics,
+)
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import _advertised_image_codes
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
@@ -5174,6 +5178,10 @@ class HcNetSdkPurePythonClient:
     def net_config_v30(self) -> EzvizLanNetConfigV30:
         """Read and parse traced ``NET_DVR_NETCFG_V30`` output."""
         return ezviz_lan_net_config_v30(self.dvr_config(ezviz_lan_net_config_v30_request(1)))
+
+    def network_diagnostics(self) -> EzvizLanNetworkDiagnostics:
+        """Read DHCP, IPv6 mode, IPv4 DNS servers and HTTP port without exposing PPPoE data."""
+        return decode_network_diagnostics(self.dvr_config(ezviz_lan_net_config_v30_request(1)))
 
     def record_config_v30(self, channel: int = 1) -> EzvizLanRecordConfigV30:
         """Read and parse traced ``NET_DVR_RECORD_V30`` output."""

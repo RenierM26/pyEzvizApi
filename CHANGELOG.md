@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add pure-Python LAN network diagnostics for DHCP, IPv6 mode, IPv4 DNS
+  servers and the configured HTTP port. See the [LAN guide](docs/lc1c-lan-commands.md#read-network-diagnostics-verified-on-air-husky).
+
 - Add port-8000 LAN controls for camera-name position, timestamp date/hour
   format and weekday display. Read and edit motion areas, positive sensitivity
   levels and individual local arming intervals. See the

@@ -11,6 +11,8 @@ upgrade or migrate any of them.
 | `RenierM26/ha-ezviz` / `ezviz_cloud` | Separate custom cloud integration | Pinned-source offline acceptance; channel-99 push migration still required |
 | Repository `ezviz_native` example | Isolated native media validation integration | Development/test example, not a released cloud replacement or upstream HA feature |
 
+For integrations adding optional local motion, see the [LAN alarm consumer API](ha-lan-alarm.md).
+
 ## Custom cloud integration qualification
 
 The [acceptance suite](../examples/ha_ezviz/README.md) pins unmodified `ha-ezviz`

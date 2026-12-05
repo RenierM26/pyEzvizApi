@@ -583,24 +583,25 @@ def _record_config_v30_payload() -> bytes:
 def _net_config_v30_payload() -> bytes:
     payload = bytearray(492)
     payload[0:4] = (492).to_bytes(4, "big")
-    payload[4:20] = b"192.0.2.10\x00".ljust(16, b"\x00")
-    payload[20:36] = b"255.255.255.0\x00".ljust(16, b"\x00")
-    payload[36:40] = (1).to_bytes(4, "big")
-    payload[40:42] = (8000).to_bytes(2, "big")
-    payload[42:44] = (1500).to_bytes(2, "big")
-    payload[44:50] = b"\x00\x11\x22\x33\x44\x55"
-    payload[52:68] = b"198.51.100.20\x00".ljust(16, b"\x00")
-    payload[68:84] = b"255.255.0.0\x00".ljust(16, b"\x00")
-    payload[84:88] = (2).to_bytes(4, "big")
-    payload[88:90] = (9000).to_bytes(2, "big")
-    payload[90:92] = (1400).to_bytes(2, "big")
-    payload[92:98] = b"\xaa\xbb\xcc\xdd\xee\xff"
-    payload[100:116] = b"203.0.113.10\x00".ljust(16, b"\x00")
-    payload[116:118] = (7300).to_bytes(2, "big")
-    payload[120:136] = b"203.0.113.11\x00".ljust(16, b"\x00")
-    payload[136:152] = b"239.0.0.1\x00".ljust(16, b"\x00")
-    payload[152:168] = b"192.0.2.1\x00".ljust(16, b"\x00")
-    payload[168:184] = b"192.0.2.200\x00".ljust(16, b"\x00")
+    # Published fixtures are synthetic; never record the PPPoE tail from a device.
+    payload[4:8] = bytes((10, 2, 0, 192))
+    payload[28:32] = bytes((0, 255, 255, 255))
+    payload[52:56] = (1).to_bytes(4, "big")
+    payload[56:58] = (8000).to_bytes(2, "big")
+    payload[58:60] = (1500).to_bytes(2, "big")
+    payload[60:66] = bytes.fromhex("001122334455")
+    payload[68:72] = bytes((20, 100, 51, 198))
+    payload[92:96] = bytes((0, 0, 255, 255))
+    payload[116:120] = (2).to_bytes(4, "big")
+    payload[120:122] = (9000).to_bytes(2, "big")
+    payload[122:124] = (1400).to_bytes(2, "big")
+    payload[124:130] = bytes.fromhex("aabbccddeeff")
+    payload[180:184] = bytes((10, 113, 0, 203))
+    payload[208:210] = (7300).to_bytes(2, "big")
+    payload[268:280] = b"203.0.113.11"
+    payload[340:344] = bytes((1, 0, 0, 239))
+    payload[364:368] = bytes((1, 2, 0, 192))
+    payload[420:428] = b"EXCLUDED"
     return bytes(payload)
 
 
@@ -6610,29 +6611,53 @@ def test_ezviz_lan_net_config_v30_parser_matches_traced_layout() -> None:
         ip_server_ip="203.0.113.11",
         multicast_ip="239.0.0.1",
         gateway_ip="192.0.2.1",
-        nfs_ip="192.0.2.200",
+        nfs_ip="",
         raw=raw,
     )
+
+    assert "EXCLUDED" not in repr(parsed)
 
     with pytest.raises(PyEzvizError, match="too short"):
         ezviz_lan_net_config_v30(b"\x00")
     with pytest.raises(PyEzvizError, match="truncated"):
         ezviz_lan_net_config_v30((492).to_bytes(4, "big") + b"\x00" * 32)
-    with pytest.raises(PyEzvizError, match="too small"):
+    with pytest.raises(PyEzvizError, match="Unsupported"):
         ezviz_lan_net_config_v30((12).to_bytes(4, "big") + b"\x00" * 180)
 
 
 def test_ezviz_lan_net_config_v30_parser_accepts_binary_ipv4_fields() -> None:
     payload = bytearray(_net_config_v30_payload())
-    payload[4:20] = b"\xfa\x02\x00\xc0" + b"\x00" * 12
-    payload[20:36] = b"\x00\xff\xff\xff" + b"\x00" * 12
-    payload[100:116] = b"\x01\x02\x00\xc0" + b"\x00" * 12
+    # Bytes that happen to be printable are still a binary little-endian DWORD.
+    payload[4:8] = b"ABCD"
+    payload[20:24] = b"JUNK"  # not the mask
+    payload[28:32] = bytes((0, 255, 255, 255))
+    payload[180:184] = bytes((1, 2, 0, 192))
 
     parsed = ezviz_lan_net_config_v30(bytes(payload))
 
-    assert parsed.ethernet[0].ip_address == "192.0.2.250"
+    assert parsed.ethernet[0].ip_address == "68.67.66.65"
     assert parsed.ethernet[0].subnet_mask == "255.255.255.0"
     assert parsed.manage_host_ip == "192.0.2.1"
+
+
+def test_net_config_v30_keeps_empty_slot_and_ignores_reserved_bytes() -> None:
+    payload = bytearray(_net_config_v30_payload())
+    payload[68:132] = bytes(64)
+    payload[168:180] = b"198.51.100.9"  # old parser mislabeled this reserved field NFS
+    payload[268:332] = b"resolver.example".ljust(64, b"\0")
+
+    parsed = ezviz_lan_net_config_v30(payload)
+
+    assert len(parsed.ethernet) == 2
+    assert parsed.ethernet[1] == EzvizLanNetInterfaceConfig("", "", 0, 0, 0, "")
+    assert parsed.ip_server_ip == "resolver.example"
+    assert parsed.nfs_ip == ""
+
+
+@pytest.mark.parametrize("size", [184, 491, 493, 1956])
+def test_net_config_v30_refuses_other_declared_layouts(size: int) -> None:
+    with pytest.raises(PyEzvizError, match="Unsupported"):
+        ezviz_lan_net_config_v30(size.to_bytes(4, "big") + bytes(size - 4))
 
 
 def test_ezviz_lan_size_prefixed_dvr_parsers_accept_shifted_size_words() -> None:

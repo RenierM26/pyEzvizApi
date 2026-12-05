@@ -9,6 +9,8 @@ module must still affect dependent operations. No copied hook snapshots.
 from __future__ import annotations
 
 from collections.abc import Mapping as _StaticMapping
+from ipaddress import IPv4Address
+from struct import Struct
 from types import ModuleType as _ModuleType
 from typing import TYPE_CHECKING
 
@@ -663,6 +665,9 @@ def ezviz_lan_ntp_config(
     )
 
 
+_NET_LINK = Struct(">IHH6s")
+
+
 def ezviz_lan_net_config_v30(
     data: bytes | bytearray | memoryview, *, _owner: _ModuleType
 ) -> _owner_types.EzvizLanNetConfigV30:
@@ -672,90 +677,40 @@ def ezviz_lan_net_config_v30(
         raise _owner.PyEzvizError("EZVIZ LAN net config response is too short")
     _declared_size, effective_size = _owner._hcnetsdk_config_declared_size(raw, "net config")
     raw = raw[:effective_size]
-    if len(raw) < _owner.HCNETSDK_NETCFG_V30_MIN_SIZE:
-        raise _owner.PyEzvizError("EZVIZ LAN net config declared size is too small")
-    ethernet: list[_owner_types.EzvizLanNetInterfaceConfig] = []
-    offset = _owner.HCNETSDK_NETCFG_V30_ETHERNET_OFFSET
-    for _ in range(_owner.HCNETSDK_NETCFG_V30_ETHERNET_COUNT):
-        entry = raw[offset : offset + _owner.HCNETSDK_NETCFG_V30_ETHERNET_SIZE]
+    if effective_size != 492:
+        raise _owner.PyEzvizError("Unsupported EZVIZ LAN net config layout")
+
+    def ipv4(offset: int) -> str:
+        value = int.from_bytes(raw[offset : offset + 4], "little")
+        return str(IPv4Address(value)) if value else ""
+
+    ethernet = []
+    # Two packed 64-byte slots. Each address occupies a 24-byte block;
+    # only its first DWORD is IPv4. Numeric link fields use network byte order.
+    for offset in (4, 68):
+        interface, port, mtu, mac = _NET_LINK.unpack_from(raw, offset + 48)
         ethernet.append(
             _owner.EzvizLanNetInterfaceConfig(
-                ip_address=_owner._fixed_ipv4_text(entry[: _owner.HCNETSDK_NETCFG_V30_IP_SIZE]),
-                subnet_mask=_owner._fixed_ipv4_text(
-                    entry[
-                        _owner.HCNETSDK_NETCFG_V30_IP_SIZE : _owner.HCNETSDK_NETCFG_V30_IP_SIZE * 2
-                    ]
-                ),
-                net_interface=int.from_bytes(
-                    entry[
-                        _owner.HCNETSDK_NETCFG_V30_ETHERNET_NET_INTERFACE_OFFSET : _owner.HCNETSDK_NETCFG_V30_ETHERNET_NET_INTERFACE_OFFSET
-                        + 4
-                    ],
-                    "big",
-                ),
-                port=int.from_bytes(
-                    entry[
-                        _owner.HCNETSDK_NETCFG_V30_ETHERNET_PORT_OFFSET : _owner.HCNETSDK_NETCFG_V30_ETHERNET_PORT_OFFSET
-                        + 2
-                    ],
-                    "big",
-                ),
-                mtu=int.from_bytes(
-                    entry[
-                        _owner.HCNETSDK_NETCFG_V30_ETHERNET_MTU_OFFSET : _owner.HCNETSDK_NETCFG_V30_ETHERNET_MTU_OFFSET
-                        + 2
-                    ],
-                    "big",
-                ),
-                mac_address=_owner._mac_address_text(
-                    entry[
-                        _owner.HCNETSDK_NETCFG_V30_ETHERNET_MAC_OFFSET : _owner.HCNETSDK_NETCFG_V30_ETHERNET_MAC_OFFSET
-                        + 6
-                    ]
-                ),
+                ip_address=ipv4(offset),
+                subnet_mask=ipv4(offset + 24),
+                net_interface=interface,
+                port=port,
+                mtu=mtu,
+                mac_address=_owner._mac_address_text(mac),
             )
         )
-        offset += _owner.HCNETSDK_NETCFG_V30_ETHERNET_SIZE
+
+    # byIpResolver is a 64-byte textual resolver address (IP or domain).
+    resolver = raw[268:332].split(b"\0", 1)[0]
     return _owner.EzvizLanNetConfigV30(
         declared_size=effective_size,
         ethernet=tuple(ethernet),
-        manage_host_ip=_owner._fixed_ipv4_text(
-            raw[
-                _owner.HCNETSDK_NETCFG_V30_MANAGE_HOST_IP_OFFSET : _owner.HCNETSDK_NETCFG_V30_MANAGE_HOST_IP_OFFSET
-                + _owner.HCNETSDK_NETCFG_V30_IP_SIZE
-            ]
-        ),
-        manage_host_port=int.from_bytes(
-            raw[
-                _owner.HCNETSDK_NETCFG_V30_MANAGE_HOST_PORT_OFFSET : _owner.HCNETSDK_NETCFG_V30_MANAGE_HOST_PORT_OFFSET
-                + 2
-            ],
-            "big",
-        ),
-        ip_server_ip=_owner._fixed_ipv4_text(
-            raw[
-                _owner.HCNETSDK_NETCFG_V30_IP_SERVER_OFFSET : _owner.HCNETSDK_NETCFG_V30_IP_SERVER_OFFSET
-                + _owner.HCNETSDK_NETCFG_V30_IP_SIZE
-            ]
-        ),
-        multicast_ip=_owner._fixed_ipv4_text(
-            raw[
-                _owner.HCNETSDK_NETCFG_V30_MULTICAST_IP_OFFSET : _owner.HCNETSDK_NETCFG_V30_MULTICAST_IP_OFFSET
-                + _owner.HCNETSDK_NETCFG_V30_IP_SIZE
-            ]
-        ),
-        gateway_ip=_owner._fixed_ipv4_text(
-            raw[
-                _owner.HCNETSDK_NETCFG_V30_GATEWAY_IP_OFFSET : _owner.HCNETSDK_NETCFG_V30_GATEWAY_IP_OFFSET
-                + _owner.HCNETSDK_NETCFG_V30_IP_SIZE
-            ]
-        ),
-        nfs_ip=_owner._fixed_ipv4_text(
-            raw[
-                _owner.HCNETSDK_NETCFG_V30_NFS_IP_OFFSET : _owner.HCNETSDK_NETCFG_V30_NFS_IP_OFFSET
-                + _owner.HCNETSDK_NETCFG_V30_IP_SIZE
-            ]
-        ),
+        manage_host_ip=ipv4(180),
+        manage_host_port=int.from_bytes(raw[208:210], "big"),
+        ip_server_ip=resolver.decode("ascii") if all(32 < b < 127 for b in resolver) else "",
+        multicast_ip=ipv4(340),
+        gateway_ip=ipv4(364),
+        nfs_ip="",  # No NFS address in this network record.
         raw=raw,
     )
 

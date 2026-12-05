@@ -11,11 +11,17 @@ from __future__ import annotations
 from collections.abc import Mapping as _StaticMapping
 from contextlib import suppress as _suppress
 from datetime import date as _Staticdate, datetime as _Staticdatetime
+import re as _re
 import socket as _socket
 import struct as _struct
 from types import ModuleType as _ModuleType
 from typing import TYPE_CHECKING
 
+from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.local.hcnetsdk.network import (
+    NETWORK_CONFIG_READ_COMMAND,
+    NETWORK_CONFIG_WRITE_COMMAND,
+)
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.playback import (
     HcNetSdkTime as _StaticHcNetSdkTime,
 )
@@ -1736,6 +1742,25 @@ def _set_reset_on_close(sock: _owner_types.Any, *, reset: bool) -> None:
         setsockopt(_socket.SOL_SOCKET, _socket.SO_LINGER, _struct.pack("ii", int(reset), 0))
 
 
+def require_matching_login(
+    session: _owner_types.HcNetSdkCommandPortLoginSession, expected_serial: str, action: str
+) -> None:
+    """Authorize a device-specific operation using the login that supplies its session key."""
+    if session.second_response.header.field_8 != 1:
+        raise PyEzvizError(f"{action} login was not acknowledged")
+    # The generic parser ignores non-ASCII for display. Never authorize on that lossy value.
+    wire_serial = session.second_response.body[4:48].split(b"\x00", 1)[0]
+    if not _re.fullmatch(rb"[ -~]+", wire_serial):
+        raise PyEzvizError(f"{action} refused: malformed login serial")
+    serial = wire_serial.decode("ascii")
+    # Some devices prefix the nine-character EZVIZ serial with model/build information.
+    if not expected_serial.strip() or not (
+        serial == expected_serial
+        or (_re.fullmatch(r"[A-Za-z0-9]{9}", expected_serial) and serial.endswith(expected_serial))
+    ):
+        raise PyEzvizError(f"{action} refused: login serial does not match")
+
+
 def hcnetsdk_command_port_execute_template(  # noqa: PLR0913 -- explicit runtime context plus ack hooks
     endpoint: _owner_types.HcNetSdkLanEndpoint,
     password: str | bytes,
@@ -1767,6 +1792,13 @@ def hcnetsdk_command_port_execute_template(  # noqa: PLR0913 -- explicit runtime
     ``deadline`` (on the ``monotonic`` clock) bounds the whole call: both
     connects, the two login round trips, the write and the read.
     """
+    # These commands return a small login exchange followed by a 492-byte record
+    # or acknowledgment. Bound the socket read before accepting its declared length.
+    frame_limit = (
+        4096
+        if template.command_id in (NETWORK_CONFIG_READ_COMMAND, NETWORK_CONFIG_WRITE_COMMAND)
+        else None
+    )
     if ack_timeout is not None and not ack_timeout > 0:
         raise _owner.PyEzvizError("HCNetSDK command-port ack_timeout must be positive")
     clock = _owner.time.monotonic if monotonic is None else monotonic
@@ -1791,6 +1823,7 @@ def hcnetsdk_command_port_execute_template(  # noqa: PLR0913 -- explicit runtime
                     "HCNetSDK command-port control requires local_ip when the socket does not expose getsockname()"
                 ) from err
         login_session = login_client.login(
+            max_frame_bytes=frame_limit,
             password=password,
             username=username,
             local_ip=actual_local_ip,
@@ -1798,6 +1831,8 @@ def hcnetsdk_command_port_execute_template(  # noqa: PLR0913 -- explicit runtime
             deadline=deadline,
             monotonic=clock,
         )
+    if template.command_id == NETWORK_CONFIG_WRITE_COMMAND:
+        require_matching_login(login_session, endpoint.serial, "Alarm destination change")
     request = template.to_frame(
         session_id=login_session.session_id,
         auth_seed=login_session.auth_seed,
@@ -1816,7 +1851,9 @@ def hcnetsdk_command_port_execute_template(  # noqa: PLR0913 -- explicit runtime
             _set_reset_on_close(control_sock, reset=True)
         if on_sent is not None:
             on_sent()
-        response = control_client.read_tcp_frame(deadline=read_deadline, monotonic=clock)
+        response = control_client.read_tcp_frame(
+            max_frame_bytes=frame_limit, deadline=read_deadline, monotonic=clock
+        )
         if ack_timeout is not None:
             _set_reset_on_close(control_sock, reset=False)
     return _owner.HcNetSdkCommandPortControlResponse(

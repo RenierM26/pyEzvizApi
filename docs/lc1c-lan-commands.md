@@ -47,6 +47,196 @@ print(caps.get("SystemCap", {}).get("ServicesSwitchCap"))
 
 The method performs one capability GET via the existing authenticated transport, with no cloud fallback. It returns the contents of the `Capabilities` object, retaining unknown keys and empty sections. A missing flag is not false. An advertised service is not necessarily enabled. An empty reply, malformed JSON or a status-only document raises `PyEzvizError`, not an empty capability list.
 
+### Read network diagnostics (verified on Air husky)
+
+Using the authenticated port-8000 client above:
+
+```python
+network = client.network_diagnostics()
+print(network.dhcp_enabled, network.http_port)
+print(network.primary_dns_ipv4, network.secondary_dns_ipv4)
+```
+
+This reads **stored configuration**, not reachability. A configured HTTP port
+does not establish that a web service is listening. DHCP is `True` or `False`
+only for known codes; unavailable or unrecognized codes return `None`. A zero
+IPv4 DNS address or zero HTTP port also returns `None`. `ipv6_mode_code` is the
+device's raw code (0 = router advertisement, 1 = manual, 2 = DHCP); unknown
+codes are preserved. It does not indicate that IPv6 is connected.
+
+The client uses the existing device-wide V30 configuration read (SDK 1000)
+and accepts only the verified 492-byte wire layout. It returns these five
+fields, not the raw network record, which can include PPPoE credentials.
+Air husky (CS-CV310 family) reported DHCP enabled, IPv6 mode 0 and HTTP port
+80. Both IPv4 DNS entries and the other three fields matched independent
+native SDK reads. No addresses or captured device records are included here.
+This diagnostics call does not write settings or imply support on all EZVIZ cameras.
+Neither the vendor SDK nor a cloud connection is required by the getter.
+
+For interface details, use the existing `client.net_config_v30().ethernet`
+getter. It returns two configuration slots in device order, not a count of
+active connections. On Air husky, the IPv4 address, subnet mask, link-mode
+code, configured port, MTU and MAC address for **both** slots matched a
+separate native V30 read. The packed slots start at bytes 4 and 68 (64-byte
+stride); a synthetic native-converter check independently distinguished the
+slots, address byte order and numeric fields.
+
+The corrected getter also reads the alarm host and port, resolver (IP or
+domain), multicast address and gateway. The legacy `nfs_ip` attribute now
+returns an empty string: this record has no NFS field. Unknown record sizes
+are rejected rather than decoded at guessed offsets. Unlike
+`network_diagnostics()`, the legacy result retains a sensitive `.raw` for
+compatibility. Do not log or serialize that record; it is excluded from the
+default object representation.
+
+### Read the primary alarm destination (Air husky)
+
+For downstream integrations, see the [LAN alarm listener and callback contract](ha-lan-alarm.md).
+
+```python
+destination = client.alarm_destination()
+print(destination.host_ipv4, destination.port)
+```
+
+This is the device's **stored primary IPv4 alarm receiver and port**, not the
+camera's own listening port. Unset IPv4 and zero port independently return
+`None`; neither field establishes whether alarms are enabled or delivered.
+The getter does not subscribe, listen, contact the receiver, or return the
+network record. Both Python and a native V30 read found the primary IPv4 and
+port unset on Air husky.
+
+**Write investigation:** Against a loopback simulator, the vendor SDK's V30
+network setter (1001) sent a complete 492-byte configuration. Comparing two
+synthetic writes that differed only in their alarm destination confirmed IPv4
+at bytes 180–183 (little-endian) and port at 208–209 (big-endian); every
+other byte matched. This is not a field-only device command. The separate alarm-center configuration read (2715) returned SDK error 23
+(not supported); it is not required for this V30 setting.
+
+**Event decoding:** An outbound upload to a configured host is distinct from
+an authenticated [SDK alarm subscription](https://open.hikvision.com/hardware/definitions/NET_DVR_SetupAlarmChan_V41.html).
+A native subscription on Air husky opened and closed successfully but delivered
+no callbacks during a 30-second observation. A
+[listener callback](https://open.hikvision.com/hardware/definitions/NET_DVR_StartListen_V30.html)
+can identify a vendor-decoded event via `lCommand`; its callback structure
+is not a specification for raw TCP. See the receiver trial below for two independently verified channel-1 motion upload layouts.
+
+To configure a receiver you control, start its listener **before** changing
+the camera. Save the original destination; it need not be empty:
+
+```python
+original = client.alarm_destination()
+client.set_alarm_destination("192.0.2.10", 7200, confirm=True)
+# After the observation:
+client.set_alarm_destination(original.host_ipv4, original.port, confirm=True)
+```
+
+Passing `None, None` clears the primary IPv4 destination. The setter requires
+explicit confirmation, rejects incomplete or non-restorable pairs and refuses
+populated PPPoE or IPv6-host fields. An unchanged setting sends no write.
+For changes it requires two matching 492-byte reads from the expected camera.
+The write login must also report that serial before the client sends the six-byte
+edit inside the full record. A fresh read verifies the complete result, including
+after a lost acknowledgment. If verification fails, re-read the destination
+before considering another write. It never retries a write automatically.
+Avoid concurrent network configuration changes: the device offers no atomic
+field-only write, and a lost connection may prevent verification.
+
+### Receive a test alarm connection (experimental TCP listener)
+
+Run this **on the receiver**, not on the camera. Substitute the receiver’s
+actual LAN IPv4 address for `192.0.2.10`, the camera’s for `192.0.2.20`, and
+choose an unused local port. The command prints the listening address to
+stderr, waits once, then exits. It does not change the camera’s destination.
+
+```console
+$ pyezvizapi-alarm-receiver --bind 192.0.2.10 --port 7200 --peer 192.0.2.20 --timeout 60
+```
+
+The command writes only JSON metadata to stdout: source IP, byte count and
+stop reason. Exit status 0 means a matching TCP connection was observed (even
+an empty one), 1 means no matching connection arrived in time, and 2 means
+invalid arguments or a socket error. With no arguments it listens on loopback
+at an OS-assigned port for 30 seconds. It never prints or saves the payload.
+
+For private protocol analysis, the Python API also provides the stream prefix
+in memory:
+
+```python
+from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver
+
+with LanAlarmReceiver(bind_host="192.0.2.10", port=7200, expected_peer="192.0.2.20") as rx:
+    try:
+        capture = rx.receive(timeout=60)
+    except TimeoutError:
+        print("No connection from the expected peer")
+    else:
+        print(len(capture.payload), capture.end_reason)
+```
+
+Each call observes **one connection**, not one event. It joins TCP reads until
+end-of-stream (`eof`), connection reset (`reset`), the shared accept/read
+deadline (`timeout`), or the byte cap (`limit`, even if the stream was exactly
+that long). The default cap is 64 KiB; the maximum is 1 MiB. Call `receive`
+again inside the same context to accept another connection.
+
+Use a trusted LAN, not a publicly forwarded port. A LAN bind requires an
+explicit peer IP; this is a source filter, **not authentication**. Treat the
+bytes as private and untrusted. This listener sends no application response,
+does not decode messages, and is not an SDK alarm subscription. Silence does
+not rule out alarms.
+
+**Air husky live trial:** the Python client sent the traced network write to
+set a temporary destination on the Nokia T20. The exact 492-byte trial record
+matched. Over 90 seconds the tablet accepted 16 TCP connections from the
+Husky and relayed their bounded prefixes to the Python receiver over ADB.
+No application acknowledgment was sent. Clearing the destination reproduced
+all 492 original bytes. The public setter also passed a live no-write check
+on the restored setting.
+
+The 16 observed prefixes had three layouts: 267 bytes (5), 391 bytes (1)
+and 515 bytes (10). In each, two little-endian section lengths accounted
+for the entire prefix. Use `husky_upload_section_sizes(capture.payload)` from
+`pyezvizapi.streaming.local.alarm_receiver` to recognize just these layouts;
+it returns the two sizes or `None`. This does **not** authenticate a sender,
+identify a motion event, or establish the expected acknowledgment. Repeated
+uploads may be retries. The raw captures contained identifiers and were not
+retained or used as test fixtures.
+
+A second 90-second trial checked the [alarm-server-mqtt parser’s marker-relative
+offset](https://github.com/steelbrain/alarm-server-mqtt/blob/f78e7bccf3c910180d65dc91cfbfcd018ec3a78d/src/parser.ts#L7-L14)
+against the independently known Air husky serial. All ten uploads (four
+267-byte, six 515-byte) contained `EZVIZ` at byte 12 of the second section
+and the exact nine-byte serial at byte 44, counting from the section's length
+field. The 391-byte layout did not recur in this trial.
+
+Use `husky_upload_matches_serial(capture.payload, expected_serial)` from
+the same module to check this field without returning or logging the identifier.
+It returns `False` for unsupported layouts (including 391 bytes) and mismatches.
+A match is a comparison of self-reported data, **not** proof of who sent it or
+why. Tests use synthetic data only.
+
+**Recognizing motion without the cloud:** call
+`husky_channel_one_motion_records(capture.payload)` from the same module.
+It returns `1` or `3` for the two verified channel-1 motion signatures, and
+`None` for unrecognized data (including the unverified 391-byte layout).
+Do not interpret `None` as “no motion” or sum the counts as distinct incidents.
+
+The private reference window contained two channel-1 “Motion Detection Alarm”
+entries in the Husky’s unified message list (subtype 2401, alarm type 10002).
+Using `ext.alarmStartTime` as Unix milliseconds, the first LAN receipt followed
+each event start by 3.52 and 3.01 seconds respectively. Each burst contained
+the same five complete uploads: short, long, long, long, short. All uploads
+of each size were byte-identical, even across the two distinct cloud events.
+
+Replaying each distinct upload separately on loopback to the vendor’s passive
+listener produced one or three `COMM_ALARM_V30` callbacks, respectively:
+`dwAlarmType=3` (motion), `byChannel[0]=1`. The Python recognizer matches the
+paired 24-byte and 100-byte records, starting at offsets 11 of the first section
+and 132 of the second. It requires the entire known record signature rather
+than treating an isolated type byte as motion. It does not require the vendor
+SDK, query the cloud, distinguish retries, or decode an event ID, timestamp,
+or motion-end flag.
+
 ### Reboot the whole camera
 
 With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.

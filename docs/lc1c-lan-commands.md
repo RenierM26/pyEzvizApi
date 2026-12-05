@@ -255,7 +255,7 @@ is covered by offline tests for cameras advertising both, not a live LC1C claim.
 These trials verify **stored settings**. The available RTSP snapshots repeated
 the same timestamp, so they could not verify that either change was rendered.
 
-### Stored motion-detection grid (read-only)
+### Stored motion-detection grid
 
 `client.motion_detection_config()` reads the default channel's packed picture
 record once. `selected_cells` contains zero-based **(row, column)** pairs in
@@ -271,7 +271,7 @@ On the LC1C, independent Python and native SDK reads matched all 6,144 cells:
 396 selected (rows 0–17, columns 0–21), sensitivity 4, handle 1, display 0.
 The ability reply supplied no usable grid granularity. The selected rectangle
 does **not** prove the editable bounds or how it maps onto the image. No detection
-settings were changed and no zone setter is provided.
+settings were changed on the LC1C.
 
 #### How the Android editor differs from the LAN record
 
@@ -309,6 +309,24 @@ missing cell and saving changed the app status from **Partial area** to
 1,968 bytes of the LAN picture record matched the original. This verifies
 the stored mapping for that cell on this Husky, not the physical detection
 response, the LC1C's editable bounds, or a universal grid size.
+
+For a camera independently known to expose this 18-row, 22-column editor:
+
+```python
+client.set_motion_detection_cell(5, 13, False, editor_shape=(18, 22))
+client.set_motion_detection_cell(5, 13, True, editor_shape=(18, 22))
+```
+
+The setter uses authenticated LAN port 8000, not the cloud, and is not gated
+on a model name. Supply the camera's actual editor dimensions, not the bounds
+of currently selected cells. The exact 1,968-byte layout and a nonempty mask
+entirely inside the verified editor are required. A no-op sends no write;
+clearing the last cell is refused. A write changes one bit, reads back the
+full picture configuration, and raises on any mismatch. Avoid simultaneous
+edits: this is a read/modify/write, not a device-side atomic operation.
+Both public setter calls above were separately tested on Air husky: cloud
+and LAN counts went 396 → 395 → 396, and the entire original record was
+restored. No other model's write or physical detection response is implied.
 
 ### Microphone noise filter (read-only)
 

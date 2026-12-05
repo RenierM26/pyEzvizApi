@@ -5646,6 +5646,51 @@ class HcNetSdkPurePythonClient:
         """Read the default channel's stored grid and raw flags in one picture GET."""
         return decode_legacy_motion(self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, 1)))
 
+    def set_motion_detection_cell(
+        self, row: int, column: int, selected: bool, *, editor_shape: tuple[int, int]
+    ) -> None:
+        """Select or clear one cell on channel 1 of a verified 18-row, 22-column editor.
+
+        Supply the editor dimensions reported for this camera; the larger native
+        storage grid does not describe the editable bounds. Never clears the last
+        selected cell, switches detection modes, or changes sensitivity.
+        """
+        if (
+            not isinstance(editor_shape, tuple)
+            or editor_shape != (18, 22)
+            or any(type(n) is not int for n in editor_shape)
+        ):
+            raise PyEzvizError(
+                "Unsupported motion editor shape; verified 18 rows by 22 columns only"
+            )
+        if (
+            type(row) is not int
+            or type(column) is not int
+            or not (0 <= row < 18 and 0 <= column < 22)
+        ):
+            raise PyEzvizError("Motion cell outside the verified editor grid")
+        if type(selected) is not bool:
+            raise PyEzvizError("Motion cell selection must be a boolean")
+        with self._settings_lock:
+            raw = self._legacy_picture_raw()
+            cells = decode_legacy_motion(raw).selected_cells
+            if not cells or any(r >= 18 or c >= 22 for r, c in cells):
+                raise PyEzvizError("Stored motion mask is empty or outside the editor grid")
+            if ((row, column) in cells) == selected:
+                return
+            if not selected and len(cells) == 1:
+                raise PyEzvizError("Refusing to clear the final motion cell")
+            offset = 0x260 + row * 12 + column // 8
+            changed = bytearray(raw)
+            changed[offset] ^= 1 << (column % 8)
+            self._write_verified_config(
+                _LEGACY_PICTURE_WRITE_COMMAND,
+                bytes(changed),
+                self._read_exact_legacy_picture_config,
+                "Motion cell configuration read-back did not match",
+                channel=1,
+            )
+
     def osd_visible(self) -> bool:
         """Read OSD visibility from the default channel's legacy picture configuration."""
         return self._picture_flag(_LEGACY_PICTURE_OSD_OFFSET)

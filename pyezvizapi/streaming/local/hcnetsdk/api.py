@@ -4867,6 +4867,20 @@ def hcnetsdk_stdxml_isapi_command_port(  # noqa: PLR0913
 # Verified write layouts; the legacy OSD field is not the V40 field.
 _CAMERA_PARAM_WRITE_COMMAND = 0x111095
 _CAMERA_PARAM_WIRE_SIZE = 152
+# IPC_FRONT_PARAMETER_V20.xml, Exposure/ExposureSet: fixed LC1C shutter presets.
+_EXPOSURE_PRESET_US = {
+    4: 40000,
+    5: 20000,
+    6: 10000,
+    7: 4000,
+    8: 2000,
+    9: 1333,
+    10: 1000,
+    11: 500,
+    12: 250,
+    13: 100,
+    14: 10,
+}
 _VIDEO_EFFECT_OFFSETS = {"brightness": 4, "contrast": 5, "sharpness": 6, "saturation": 7}
 _AUDIO_INPUT_WRITE_COMMAND = 0x113202
 _AUDIO_INPUT_VOLUME_OFFSET = 1
@@ -4875,7 +4889,23 @@ _AUDIO_OUTPUT_WIRE_SIZE = 68
 _AUDIO_OUTPUT_VOLUME_OFFSET = 4
 _LEGACY_PICTURE_WRITE_COMMAND = 0x110011
 _LEGACY_PICTURE_WIRE_SIZE = 0x7B0
+# g_fConV30PicCfg translates the packed wire record to NET_DVR_PICCFG_V30.
+# Native timestamp coordinates (0x1e00/0x1e02) are not wire offsets.
+_LEGACY_PICTURE_NAME_VISIBLE_OFFSET = 0x68
 _LEGACY_PICTURE_OSD_OFFSET = 0x78C
+_LEGACY_PICTURE_TIMESTAMP_XY_OFFSET = 0x790
+_LEGACY_PICTURE_TIMESTAMP_MAX_X = 704
+_LEGACY_PICTURE_TIMESTAMP_MAX_Y = 576
+
+
+def _advertised_image_codes(advertised: str | None) -> tuple[int, ...]:
+    """Reject the entire list if any capability token is not a native byte."""
+    if not isinstance(advertised, str):
+        return ()
+    tokens = [item.strip() for item in advertised.split(",")]
+    if not all(t.isascii() and t.isdecimal() and len(t) <= 3 and int(t) <= 255 for t in tokens):
+        return ()
+    return tuple(int(t) for t in tokens)
 
 
 class HcNetSdkPurePythonClient:
@@ -5220,14 +5250,7 @@ class HcNetSdkPurePythonClient:
         restrict: tuple[int, ...] = (),
     ) -> EzvizLanCameraParamConfig:
         if isinstance(advertised, str):
-            tokens = [item.strip() for item in advertised.split(",")]
-            options = (
-                tuple(int(t) for t in tokens)
-                if all(
-                    t.isascii() and t.isdecimal() and len(t) <= 3 and int(t) <= 255 for t in tokens
-                )
-                else ()
-            )
+            options = _advertised_image_codes(advertised)
         elif isinstance(advertised, EzvizLanIpcFrontParameterRange) and (
             0 <= advertised.minimum < advertised.maximum <= 255
         ):
@@ -5325,6 +5348,46 @@ class HcNetSdkPurePythonClient:
             required_mode=(HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET, 1),
         )
 
+    def _read_exact_camera_param_config(self) -> EzvizLanCameraParamConfig:
+        # The public decoder intentionally discards bytes beyond the declared size.
+        raw = self.dvr_config(ezviz_lan_video_effect_get_config_request(1, 1))
+        if len(raw) != _CAMERA_PARAM_WIRE_SIZE or int.from_bytes(raw[:4], "big") != len(raw):
+            raise PyEzvizError("Unsupported camera configuration layout for writes")
+        return ezviz_lan_camera_param_config(raw)
+
+    def set_camera_automatic_exposure_ceiling_us(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set a device-advertised fixed ceiling without switching the exposure mode."""
+        if type(value) is not int or value not in _EXPOSURE_PRESET_US.values():
+            raise PyEzvizError("Expected a documented automatic exposure ceiling in microseconds")
+        with self._settings_lock:
+            caps = self.ipc_front_parameter_ability()
+            if not caps.has_camera_para or 1 not in _advertised_image_codes(
+                caps.exposure_mode_range
+            ):
+                raise PyEzvizError("Camera did not advertise automatic exposure mode")
+            codes = _advertised_image_codes(caps.exposure_set_range)
+            allowed = {_EXPOSURE_PRESET_US[code] for code in codes if code in _EXPOSURE_PRESET_US}
+            if value not in allowed:
+                raise PyEzvizError("Camera did not advertise the requested exposure ceiling")
+            before = self._read_exact_camera_param_config()
+            if before.exposure_mode != 1:
+                raise PyEzvizError("Camera is not in automatic exposure mode")
+            original = before.automatic_exposure_ceiling_us
+            if original not in allowed:
+                raise PyEzvizError("Camera did not advertise its starting exposure ceiling")
+            if value == original:
+                return before
+            offset = HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 4
+            payload = bytearray(before.raw)
+            payload[offset : offset + 4] = value.to_bytes(4, "big")
+            return self._write_verified_config(
+                _CAMERA_PARAM_WRITE_COMMAND,
+                bytes(payload),
+                self._read_exact_camera_param_config,
+                "Camera exposure configuration read-back did not match",
+                name="SET_CAMERA_PARAM_CFG",
+            )
+
     def set_camera_gain_level(self, value: int) -> EzvizLanCameraParamConfig:
         """Set the advertised image gain level under automatic exposure."""
         caps = self.ipc_front_parameter_ability()
@@ -5386,6 +5449,16 @@ class HcNetSdkPurePythonClient:
         return ezviz_lan_wifi_connect_status(
             self.dvr_config(ezviz_lan_wifi_connect_status_request(1, channel=channel))
         )
+
+    def audio_input_noise_filter(self) -> bool:
+        """Read the configured microphone filter flag; this does not measure noise."""
+        raw = self.dvr_config(ezviz_lan_audio_input_get_config_request(1, 1))
+        if len(raw) != HCNETSDK_AUDIO_INPUT_PARAM_SIZE:
+            raise PyEzvizError("Unsupported microphone configuration layout")
+        flag = ezviz_lan_audio_input_param(raw).noise_filter_enabled
+        if flag not in (0, 1):
+            raise PyEzvizError("Unrecognized microphone noise filter value")
+        return bool(flag)
 
     def set_audio_input_volume(self, volume: int) -> EzvizLanAudioInputParam:
         """Set local microphone volume; the device may share it across lenses."""
@@ -5514,42 +5587,94 @@ class HcNetSdkPurePythonClient:
 
     def picture_config_v30(self, channel: int = 1) -> EzvizLanPictureConfig:
         """Read and parse traced legacy ``NET_DVR_PICCFG_V30`` output."""
-        return ezviz_lan_picture_config(
-            self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, channel))
-        )
+        raw = self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, channel))
+        picture = ezviz_lan_picture_config(raw)
+        # Do not drop unrecognized trailing fields before a read/modify/write.
+        if len(picture.raw) != len(raw):
+            raise PyEzvizError("Unsupported legacy picture configuration layout")
+        return picture
 
     def osd_visible(self) -> bool:
         """Read OSD visibility from the default channel's legacy picture configuration."""
-        return bool(self._legacy_osd_value(self.picture_config_v30().raw))
+        return self._picture_flag(_LEGACY_PICTURE_OSD_OFFSET)
 
     def set_osd_visible(self, visible: bool) -> None:
         """Set legacy OSD visibility; firmware may share this across lenses."""
-        if type(visible) is not bool:
-            raise PyEzvizError("OSD visibility must be a boolean")
+        self._set_picture_flag(_LEGACY_PICTURE_OSD_OFFSET, visible)
+
+    def camera_name_visible(self) -> bool:
+        """Read the camera-name overlay flag, independently of the timestamp."""
+        return self._picture_flag(_LEGACY_PICTURE_NAME_VISIBLE_OFFSET)
+
+    def set_camera_name_visible(self, visible: bool) -> None:
+        """Show or hide the default channel's stored name without changing its text."""
+        self._set_picture_flag(_LEGACY_PICTURE_NAME_VISIBLE_OFFSET, visible)
+
+    def timestamp_position(self) -> tuple[int, int]:
+        """Read the stored timestamp origin in the legacy 704 by 576 coordinate space."""
+        return self._picture_timestamp_xy(self._legacy_picture_raw())
+
+    def set_timestamp_position(self, x: int, y: int) -> None:
+        """Move the default channel's timestamp without changing overlay visibility."""
+        self._validate_timestamp_xy(x, y)
         with self._settings_lock:
-            before = self.picture_config_v30().raw
-            if self._legacy_osd_value(before) == visible:
+            raw = self._legacy_picture_raw()
+            if self._picture_timestamp_xy(raw) == (x, y):
                 return
-            offset = _LEGACY_PICTURE_OSD_OFFSET
-            payload = before[:offset] + int(visible).to_bytes(4, "big") + before[offset + 4 :]
-            self._write_verified_config(
-                _LEGACY_PICTURE_WRITE_COMMAND,
-                payload,
-                self.picture_config_v30,
-                "OSD configuration read-back did not match",
-                channel=1,
+            self._write_picture_field(
+                raw,
+                _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET,
+                x.to_bytes(2, "big") + y.to_bytes(2, "big"),
             )
 
     @staticmethod
-    def _legacy_osd_value(raw: bytes) -> int:
+    def _validate_timestamp_xy(x: int, y: int) -> None:
+        if type(x) is not int or not 0 <= x <= _LEGACY_PICTURE_TIMESTAMP_MAX_X:
+            raise PyEzvizError("Timestamp x must be an integer from 0 to 704")
+        if type(y) is not int or not 0 <= y <= _LEGACY_PICTURE_TIMESTAMP_MAX_Y:
+            raise PyEzvizError("Timestamp y must be an integer from 0 to 576")
+
+    @classmethod
+    def _picture_timestamp_xy(cls, raw: bytes) -> tuple[int, int]:
+        offset = _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET
+        x = int.from_bytes(raw[offset : offset + 2], "big")
+        y = int.from_bytes(raw[offset + 2 : offset + 4], "big")
+        cls._validate_timestamp_xy(x, y)
+        return x, y
+
+    def _legacy_picture_raw(self) -> bytes:
+        raw = self.picture_config_v30().raw
         wire_size = _LEGACY_PICTURE_WIRE_SIZE
         if len(raw) != wire_size or int.from_bytes(raw[:4], "big") != wire_size:
             raise PyEzvizError("Unsupported legacy picture configuration layout")
-        offset = _LEGACY_PICTURE_OSD_OFFSET
+        return raw
+
+    @staticmethod
+    def _picture_flag_value(raw: bytes, offset: int) -> bool:
         value = int.from_bytes(raw[offset : offset + 4], "big")
         if value not in (0, 1):
             raise PyEzvizError("Device did not report binary OSD visibility")
-        return value
+        return bool(value)
+
+    def _picture_flag(self, offset: int) -> bool:
+        return self._picture_flag_value(self._legacy_picture_raw(), offset)
+
+    def _set_picture_flag(self, offset: int, visible: bool) -> None:
+        if type(visible) is not bool:
+            raise PyEzvizError("OSD visibility must be a boolean")
+        with self._settings_lock:
+            raw = self._legacy_picture_raw()
+            if self._picture_flag_value(raw, offset) != visible:
+                self._write_picture_field(raw, offset, int(visible).to_bytes(4, "big"))
+
+    def _write_picture_field(self, raw: bytes, offset: int, replacement: bytes) -> None:
+        self._write_verified_config(
+            _LEGACY_PICTURE_WRITE_COMMAND,
+            raw[:offset] + replacement + raw[offset + len(replacement) :],
+            self.picture_config_v30,
+            "OSD configuration read-back did not match",
+            channel=1,
+        )
 
     def wifi_config_summary(self) -> EzvizLanDvrConfigSummary:
         """Read a traced ``NET_DVR_WIFI_CFG`` buffer as a non-secret summary."""

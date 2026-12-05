@@ -11,8 +11,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add IPC capability discovery, current imaging-mode reads, grouped picture adjustments,
   scheduled day/night imaging, 50/60 Hz anti-flicker control, white-balance lock,
   normal and expert noise reduction, automatic day/night thresholds and filter time,
-  WDR strength, and configured gain controls to the port-8000 LAN
-  client. See the [LC1C command and evidence guide](docs/lc1c-lan-commands.md).
+  WDR strength, backlight region, configured gain and automatic exposure ceiling
+  controls to the port-8000 LAN client. It can also read the microphone noise
+  filter, toggle the camera-name overlay and move the timestamp. See the [LC1C command and evidence guide](docs/lc1c-lan-commands.md).
 
 - Add opt-in Beans View account and channel-99 push support via
   `EzvizClient(..., brand="beansview")` or CLI `--brand beansview`. Branded

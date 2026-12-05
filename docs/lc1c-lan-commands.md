@@ -76,7 +76,7 @@ storage of the setting, not its visual effect or expert-mode writes.
 
 For a deliberate picture adjustment, use `client.set_camera_video_effects(brightness=50, contrast=50, sharpness=40, saturation=45)` (each an integer from 0 to 100). Unlike four separate setters, this matches the four-field LAN video-effect update modeled by the SDK. It reads a fresh 152-byte default-camera configuration, edits only the four named bytes, issues at most one write, and checks the complete configuration readback. It skips an unchanged record and rejects an unfamiliar starting layout or invalid target value. It does not change hue, night-mode scheduling, or the security floodlight. Prefer the existing single-field method when changing just one level.
 
-Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. Exposure remains read-only (this LC1C advertises only automatic exposure).
+Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. This LC1C advertises only automatic exposure, not manual exposure.
 For white balance, `client.set_camera_white_balance_locked(True)` locks the
 current balance; `False` selects AWB1. The setter requires advertised modes
 1 and 3 and refuses to replace another mode such as manual. It does not set
@@ -140,9 +140,57 @@ transition was tested live. This is an exposure control, not the floodlight.
 
 **Limits on this firmware:** Hue read as 50 but had no advertised
 range; brightness and saturation ranges are not substitutes. WDR contrast
-also had no advertised range. ExposureSet advertised native codes 4–14, not a
-list of microsecond values; the separate custom-shutter range does not qualify
-an automatic exposure-ceiling setter.
+also had no advertised range.
+
+### Automatic exposure ceiling
+
+`client.camera_param_config().automatic_exposure_ceiling_us` reads the stored
+maximum in automatic mode and returns `None` in other or unknown modes.
+`client.set_camera_automatic_exposure_ceiling_us(20_000)` sets that maximum,
+not a fixed shutter speed. The setter requires automatic mode to be active
+and advertised, and both old and new ceilings to correspond to advertised
+fixed presets. It does not change the custom shutter field or use its range.
+
+The LC1C advertised codes 4–14. Hikvision documents the
+[ExposureSet indices](https://open.hikvision.com/hardware/XMLs/IPC_FRONT_PARAMETER.html)
+and the [corresponding microsecond values](https://open.hikvision.com/hardware/XMLs/IPC_FRONT_PARAMETER_V20.html).
+The Python LAN client changed code 6's 10,000 µs ceiling to code 5's 20,000 µs
+and verified the full returned record. Restoring 10,000 µs reproduced all
+152 original bytes. This verifies the stored limit, not per-frame exposure;
+only this pair of presets was tested live.
+
+### Camera name and timestamp overlays
+
+These methods use the default channel's legacy picture record (SDK GET 1002,
+SET 1003). Name visibility and timestamp visibility are independent. To show
+the name already stored on the camera or move the timestamp:
+
+```python
+name_was_visible = client.camera_name_visible()
+original_position = client.timestamp_position()  # (x, y), not video pixels
+client.set_camera_name_visible(True)
+client.set_timestamp_position(32, 448)
+# Restore the two original values.
+client.set_timestamp_position(*original_position)
+client.set_camera_name_visible(name_was_visible)
+```
+
+Coordinates use the SDK's 704 × 576 space regardless of stream resolution.
+On the LC1C, enabling the name and moving the timestamp from (0, 544) to
+(32, 448) were verified **both** by independent configuration reads and by
+comparing snapshots. The setters do not rename the camera, change the date
+format, or change timestamp visibility. Each live trial restored the complete
+1,968-byte wire record. Other coordinates were not exercised on this model.
+
+### Microphone noise filter (read-only)
+
+`client.audio_input_noise_filter()` returns the configured filter flag on
+channel 1, not a measurement of audio quality. On this LC1C it returned
+`False`. Attempting to enable only the filter failed full-record verification
+in Python. Native SDK command 3202 also acknowledged the change, but three
+reads over the next three seconds returned the original eight bytes (filter
+off; microphone volume 75). No audio was recorded. There is no filter setter
+in the public API on this evidence.
 
 ## Port 9010: EZVIZ direct-local SDK
 

@@ -9358,6 +9358,19 @@ def test_configured_exposure_is_complete_big_endian_field(size):
     assert cfg.configured_exposure_time_us == (10000 if size >= 36 else None)
 
 
+@pytest.mark.parametrize(
+    ("mode", "size", "expected"),
+    [(1, 36, 10000), (0, 152, None), (255, 152, None), (1, 35, None), (1, 28, None)],
+)
+def test_automatic_exposure_ceiling_requires_auto_mode_and_complete_time(mode, size, expected):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[28] = mode
+    raw[32:36] = (10000).to_bytes(4, "big")
+    raw[36:40] = (42).to_bytes(4, "big")
+    assert ezviz_lan_camera_param_config(raw).automatic_exposure_ceiling_us == expected
+
+
 @pytest.mark.parametrize("size", [21, 22, 23, 152])
 def test_manual_white_balance_gains_respect_declared_size(size):
     raw = bytearray(152)

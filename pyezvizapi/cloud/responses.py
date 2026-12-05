@@ -9,7 +9,7 @@ from typing import Any
 
 import requests
 
-from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.exceptions import EzvizApiError, PyEzvizError
 
 JsonDict = dict[str, Any]
 
@@ -153,13 +153,21 @@ def diagnostic_code(code: object) -> int | None:
     return code if type(code) is int and -(10**12) < code < 10**12 else None
 
 
-def response_summary(payload: Any) -> str:
-    """Describe a response using numeric codes and shape, never raw values."""
-    if not isinstance(payload, Mapping):
-        return f"response type={type(payload).__name__}"
+def _envelope_code(payload: Mapping[str, Any]) -> int | None:
     meta = payload.get("meta")
     code = meta.get("code") if isinstance(meta, Mapping) else None
     if code is None:
         code = payload.get("resultCode", payload.get("status"))
-    code = diagnostic_code(code)
-    return f"response code={code}, fields={len(payload)}"
+    return diagnostic_code(code)
+
+
+def response_summary(payload: Any) -> str:
+    """Describe a response using numeric codes and shape, never raw values."""
+    if not isinstance(payload, Mapping):
+        return f"response type={type(payload).__name__}"
+    return f"response code={_envelope_code(payload)}, fields={len(payload)}"
+
+
+def rejection(payload: JsonDict, message: str) -> EzvizApiError:
+    """Expose the vendor code without retaining the decoded response."""
+    return EzvizApiError(f"{message}: {response_summary(payload)}", code=_envelope_code(payload))

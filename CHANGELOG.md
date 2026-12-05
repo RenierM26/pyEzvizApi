@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Expose numeric cloud rejection codes as `EzvizApiError.code` on devconfig
+  writes and other operations using the shared response checks. Existing
+  `PyEzvizError` handlers and retry behavior are unchanged.
 - Add an opt-in [LAN alarm listener and decoder](docs/ha-lan-alarm.md) for
   integrations, plus a metadata-only receiver CLI. The two verified Air husky
   upload layouts identify channel-one motion, not unique incidents or motion end.

@@ -1146,13 +1146,9 @@ class EzvizClient:
         Accepts both API styles: new (meta.code == 200) and legacy (resultCode == 0).
         """
         if not self._is_ok(payload):
-            if _LOGGER.isEnabledFor(logging.DEBUG):
-                _LOGGER.debug(
-                    "API error detected (%s): %s",
-                    message,
-                    self._response_summary(payload),
-                )
-            raise PyEzvizError(f"{message}: {self._response_summary(payload)}")
+            error = _api_response.rejection(payload, message)
+            _LOGGER.debug("API error detected: %s", error)
+            raise error
 
     _response_summary = staticmethod(_api_response.response_summary)
 
@@ -1272,7 +1268,7 @@ class EzvizClient:
             allow_redirects=False,
         )
         if not self._meta_ok(result):
-            raise PyEzvizError(f"{message}: {self._response_summary(result)}")
+            raise _api_response.rejection(result, message)
         return result
 
     def _retry_json(

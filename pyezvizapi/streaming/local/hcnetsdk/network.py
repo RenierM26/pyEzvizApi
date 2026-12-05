@@ -7,6 +7,14 @@ from pyezvizapi.exceptions import PyEzvizError
 
 
 @dataclass(frozen=True, slots=True)
+class EzvizLanAlarmDestination:
+    """Primary configured alarm-host IPv4 and port, not a delivery status."""
+
+    host_ipv4: str | None
+    port: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class EzvizLanNetworkDiagnostics:
     """Stored device settings only. Never retains raw network or PPPoE data."""
 

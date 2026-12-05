@@ -64,3 +64,33 @@ def test_network_diagnostics_unknown_and_unset(code: int, enabled: bool | None) 
 def test_network_diagnostics_rejects_unknown_layout(raw: bytes) -> None:
     with pytest.raises(PyEzvizError, match="layout"):
         decode_network_diagnostics(raw)
+
+
+@pytest.mark.parametrize(
+    ("ip_bytes", "port", "expected_host"),
+    [
+        (bytes((17, 2, 0, 192)), 17231, "192.0.2.17"),
+        (bytes(4), 0, None),
+        (bytes(4), 7200, None),
+        (bytes((17, 2, 0, 192)), 0, "192.0.2.17"),
+    ],
+)
+def test_alarm_destination_is_a_single_redacted_read(
+    monkeypatch: pytest.MonkeyPatch, ip_bytes: bytes, port: int, expected_host: str | None
+) -> None:
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("TEST", "192.0.2.1"), "test")
+    raw = record()
+    raw[180:184] = ip_bytes
+    raw[208:210] = port.to_bytes(2, "big")
+    raw[424:432] = b"EXCLUDED"
+    seen: list[tuple[int, int]] = []
+
+    def read(request: HcNetSdkDvrConfigRequest) -> bytes:
+        seen.append((request.command, request.channel))
+        return bytes(raw)
+
+    monkeypatch.setattr(client, "dvr_config", read)
+    result = client.alarm_destination()
+    assert seen == [(1000, -1)]
+    assert asdict(result) == {"host_ipv4": expected_host, "port": port or None}
+    assert "EXCLUDED" not in repr(result)

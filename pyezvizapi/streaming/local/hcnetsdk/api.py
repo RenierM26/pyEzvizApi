@@ -64,6 +64,7 @@ from pyezvizapi.streaming.local.hcnetsdk.motion import (
     decode_legacy_motion_schedule,
 )
 from pyezvizapi.streaming.local.hcnetsdk.network import (
+    EzvizLanAlarmDestination,
     EzvizLanNetworkDiagnostics,
     decode_network_diagnostics,
 )
@@ -5152,6 +5153,13 @@ class HcNetSdkPurePythonClient:
     def net_config_v30(self) -> EzvizLanNetConfigV30:
         """Read and parse traced ``NET_DVR_NETCFG_V30`` output."""
         return ezviz_lan_net_config_v30(self.dvr_config(ezviz_lan_net_config_v30_request(1)))
+
+    def alarm_destination(self) -> EzvizLanAlarmDestination:
+        """Read the primary IPv4 alarm destination in one LAN read (no subscription)."""
+        config = self.net_config_v30()
+        return EzvizLanAlarmDestination(
+            config.manage_host_ip or None, config.manage_host_port or None
+        )
 
     def network_diagnostics(self) -> EzvizLanNetworkDiagnostics:
         """Read DHCP, IPv6 mode, IPv4 DNS servers and HTTP port without exposing PPPoE data."""

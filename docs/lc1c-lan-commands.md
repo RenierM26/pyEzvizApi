@@ -89,6 +89,38 @@ are rejected rather than decoded at guessed offsets. Unlike
 compatibility. Do not log or serialize that record; it is excluded from the
 default object representation.
 
+### Read the primary alarm destination (Air husky)
+
+```python
+destination = client.alarm_destination()
+print(destination.host_ipv4, destination.port)
+```
+
+This is the device's **stored primary IPv4 alarm receiver and port**, not the
+camera's own listening port. Unset IPv4 and zero port independently return
+`None`; neither field establishes whether alarms are enabled or delivered.
+The getter does not subscribe, listen, contact the receiver, or return the
+network record. Both Python and a native V30 read found the primary IPv4 and
+port unset on Air husky.
+
+**Write investigation:** Against a loopback simulator, the vendor SDK's V30
+network setter (1001) sent a complete 492-byte configuration. Comparing two
+synthetic writes that differed only in their alarm destination confirmed IPv4
+at bytes 180–183 (little-endian) and port at 208–209 (big-endian); every
+other byte matched. This is not a field-only device command. No write was
+sent to Air husky, and the separate alarm-center configuration read (2715)
+returned SDK error 23 (not supported). There is no public setter yet.
+
+**Event decoding:** An outbound upload to a configured host is distinct from
+an authenticated [SDK alarm subscription](https://open.hikvision.com/hardware/definitions/NET_DVR_SetupAlarmChan_V41.html).
+A native subscription on Air husky opened and closed successfully but delivered
+no callbacks during a 30-second observation. A
+[listener callback](https://open.hikvision.com/hardware/definitions/NET_DVR_StartListen_V30.html)
+can identify a vendor-decoded event via `lCommand`; its callback structure
+is not a specification for raw TCP. No wire decoder or alarm delivery is
+claimed. Qualification needs a receiver reachable from the camera and a
+known motion event correlated with what that receiver sees.
+
 ### Reboot the whole camera
 
 With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.

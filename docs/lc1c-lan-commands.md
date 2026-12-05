@@ -273,6 +273,33 @@ The ability reply supplied no usable grid granularity. The selected rectangle
 does **not** prove the editable bounds or how it maps onto the image. No detection
 settings were changed and no zone setter is provided.
 
+#### How the Android editor differs from the LAN record
+
+In Android 7.6.9.1104, `AlarmAreaSelectView` takes the editor dimensions from
+the area response, falling back to 22 columns by 18 rows if either is zero.
+It divides the preview into equal rectangles: row zero is at the top, column
+zero at the left. A drag can fill intervening cells on a row, not just the
+cells directly touched. These are preview coordinates, not a calibration of
+the sensor or of a rotated or mirrored stream.
+
+For the ordinary (non-Hikvision-doorbell) branch,
+`AlarmMotionDetectAreaInfo.encodeAreaToData` serializes a partial selection
+as one big-endian 32-bit word per row, column zero in the least significant
+bit, then Base64-encodes the bytes. **A valid empty selection and a full
+selection both encode as all in-bounds cells selected.** A cleared editor
+is not an instruction to disable detection. For example, selecting only
+columns 0 and 8 on the first row yields cloud bytes `00 00 01 01`; the same
+indices in LAN storage begin `01 01 00 00` in a 12-byte row. Do not copy
+a cloud payload into the picture record.
+
+The area presenter's typed save calls the remote form endpoint
+`PUT /v3/devices/{deviceSerial}/{channelNo}/detectAreaInfo`; its untyped
+save calls the legacy cloud endpoint `/api/device/configMotionDetectArea`.
+Neither is a LAN write. The LC1C's full rectangular selection cannot show
+whether an asymmetric region in this editor maps to exactly the same indices
+in the camera. A paired read of an asymmetric zone, or a reversible one-cell
+edit with independent readback, would test that inference.
+
 ### Microphone noise filter (read-only)
 
 `client.audio_input_noise_filter()` returns the configured filter flag on

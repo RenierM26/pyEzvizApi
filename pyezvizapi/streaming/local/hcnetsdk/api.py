@@ -5405,6 +5405,20 @@ class HcNetSdkPurePythonClient:
             rsa_key=self.rsa_key,
         )
 
+    def ipc_capabilities(self) -> dict[str, Any]:
+        """Read advertised IPC capabilities, not current service states.
+
+        Return the contents of Capabilities unchanged, including unknown keys
+        and empty sections. A missing flag means not reported.
+        """
+        response = self.stdxml_isapi_request("GET", "/ISAPI/EZVIZ/IPC/capabilities?format=json")
+        if not response.succeeded:
+            raise PyEzvizError("HCNetSDK IPC capability read failed (no capability document)")
+        capabilities = response.json().get("Capabilities")
+        if not isinstance(capabilities, dict):
+            raise PyEzvizError("HCNetSDK response lacks a Capabilities object")
+        return capabilities
+
     def services_switch_get(
         self,
         *,

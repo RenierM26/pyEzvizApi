@@ -7,6 +7,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add read-only IPC capability discovery to the pure-Python HikSDK LAN client.
+
 - Add opt-in Beans View account and channel-99 push support via
   `EzvizClient(..., brand="beansview")` or CLI `--brand beansview`. Branded
   push registration, saved keys, and MQTT topics stay separate from EZVIZ (#486).

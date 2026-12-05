@@ -3263,6 +3263,82 @@ def test_hcnetsdk_pure_python_client_wraps_device_ability_and_stdxml() -> None:
     assert stdxml_response.json() == {"servicesSwitch": {"web": 1}}
 
 
+@pytest.mark.parametrize(
+    ("output", "expected", "error"),
+    [
+        (
+            b'{"Capabilities":{"SystemCap":{"ServicesSwitchCap":{"isSupportServicesSwitch":1,'
+            b'"isSupportRTSP":1,"isSupportUPNP":0,"isSupportWEB":0,"isSupportHikSDK":1},'
+            b'"HardwareCap":{}},"ImageCap":{}}}',
+            {
+                "SystemCap": {
+                    "ServicesSwitchCap": {
+                        "isSupportServicesSwitch": 1,
+                        "isSupportRTSP": 1,
+                        "isSupportUPNP": 0,
+                        "isSupportWEB": 0,
+                        "isSupportHikSDK": 1,
+                    },
+                    "HardwareCap": {},
+                },
+                "ImageCap": {},
+            },
+            None,
+        ),
+        (b'{"Capabilities":{"NewCap":{"unknownFlag":0}}}', {"NewCap": {"unknownFlag": 0}}, None),
+        (b'{"Capabilities":{}}', {}, None),
+        (b"", None, "capability read failed"),
+        (b"not json", None, "Invalid HCNetSDK STDXML response JSON"),
+        (b'{"statusCode":4}', None, "lacks a Capabilities object"),
+        (b'{"Capabilities":[]}', None, "lacks a Capabilities object"),
+    ],
+)
+def test_ipc_capabilities_uses_json_get_only(
+    output: bytes,
+    expected: dict[str, Any] | None,
+    error: str | None,
+) -> None:
+    rsa_key = RSA.generate(1024)
+    challenge = b"0123456789abcdef0123456789abcdef"
+    login = _FakeSocket(
+        [
+            build_hcnetsdk_tcp_frame(
+                PKCS1_v1_5.new(rsa_key.publickey()).encrypt(challenge) + b"s" * 64
+            ),
+            build_hcnetsdk_tcp_frame(
+                HCNETSDK_COMMAND_PORT_TEST_SESSION_ID + b"CAM123\x00", field_4=0x10A24BF1
+            ),
+        ]
+    )
+    control = _FakeSocket([build_hcnetsdk_tcp_frame(output)])
+    sockets = [login, control]
+
+    def socket_factory(address: tuple[str, int], timeout: float | None) -> _FakeSocket:
+        assert address == ("192.0.2.10", 8000)
+        assert timeout == COMMAND_PORT_DEFAULT_TIMEOUT
+        return sockets.pop(0)
+
+    client = HcNetSdkPurePythonClient(
+        HcNetSdkLanEndpoint(serial="CAM123", host="192.0.2.10"),
+        b"example",
+        local_ip="192.0.2.56",
+        socket_factory=socket_factory,
+        rsa_key=rsa_key,
+    )
+    if error is None:
+        assert client.ipc_capabilities() == expected
+    else:
+        with pytest.raises(PyEzvizError, match=error):
+            client.ipc_capabilities()
+    assert not sockets
+    [request] = control.sent
+    assert parse_hcnetsdk_tcp_frame(request).body[
+        16:
+    ] == hcnetsdk_stdxml_config_command_port_body_tail(
+        "GET /ISAPI/EZVIZ/IPC/capabilities?format=json\r\n"
+    )
+
+
 def test_hcnetsdk_pure_python_client_wraps_ability_convenience_parsers() -> None:
     rsa_key = RSA.generate(1024)
     challenge = b"0123456789abcdef0123456789abcdef"

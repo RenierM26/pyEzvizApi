@@ -76,7 +76,7 @@ storage of the setting, not its visual effect or expert-mode writes.
 
 For a deliberate picture adjustment, use `client.set_camera_video_effects(brightness=50, contrast=50, sharpness=40, saturation=45)` (each an integer from 0 to 100). Unlike four separate setters, this matches the four-field LAN video-effect update modeled by the SDK. It reads a fresh 152-byte default-camera configuration, edits only the four named bytes, issues at most one write, and checks the complete configuration readback. It skips an unchanged record and rejects an unfamiliar starting layout or invalid target value. It does not change hue, night-mode scheduling, or the security floodlight. Prefer the existing single-field method when changing just one level.
 
-Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. This LC1C advertises only automatic exposure, not manual exposure.
+Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. Live Python check on this LC1C: the grouped setter changed brightness and contrast together from 50 to 51. A separate GET matched the expected 152-byte record exactly (sharpness and saturation stayed at 50, and hue was untouched). Restoring both levels to 50 reproduced all 152 original bytes. This LC1C advertises only automatic exposure, not manual exposure.
 For white balance, `client.set_camera_white_balance_locked(True)` locks the
 current balance; `False` selects AWB1. The setter requires advertised modes
 1 and 3 and refuses to replace another mode such as manual. It does not set
@@ -90,7 +90,13 @@ The LC1C advertised both frequencies. A live vendor SDK write from 50 to 60 Hz
 matched the target across all 152 bytes. The first restore timed out; a fresh
 session found 60 Hz still selected, restored 50 Hz and verified the full
 target built from the fresh record. On an ambiguous write, read the current
-setting before retrying. The Python setter was exercised offline.
+setting before retrying. A separate live Python setter trial also changed
+50 → 60 Hz (confirmed in a fresh session). The command port temporarily
+stopped answering during restoration. After a Python restore attempt raised
+an error, a fresh native read found 50 Hz already selected, so no native
+write was sent; a Python read independently confirmed 50 Hz. This verifies
+both stored frequencies, not an uninterrupted round trip or a byte-for-byte
+comparison with the pre-frequency baseline.
 
 For scheduled day/night **imaging**, call
 `client.set_camera_day_night_schedule(begin=(7, 12, 13), end=(19, 24, 25))`.
@@ -105,7 +111,7 @@ use `client.set_camera_day_night_mode(2)` for automatic imaging.
 **Live native SDK check (channel 1):** the LC1C accepted the example interval
 with both thresholds unchanged (0 and 4); all 152 readback bytes matched.
 The original automatic configuration, including both stored 00:00:00 times,
-was restored and matched byte for byte. This confirms storage, not which
+was restored and matched byte for byte. The Python schedule setter was also exercised live with the same interval: a separate GET matched the expected 152 bytes, and restoring the original mode and stored times matched the entire pretrial record. This confirms storage, not which
 physical transition occurs at either endpoint. It is unrelated to the floodlight.
 
 SDK callers can distinguish capability from selection with `client.ipc_front_parameter_ability().timed_day_night_supported` and `client.camera_param_config().timed_day_night_active`. Both can be `None` when the respective data is absent or unrecognized. Neither reports the present optical state.

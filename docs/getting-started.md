@@ -57,7 +57,8 @@ the Python client does not read or write the CLI token file automatically.
   without `--save-token`.
 - CLI token writes are atomic and owner-only where supported. Protect the parent
   directory and use appropriate host permissions/ACLs; exported tokens contain secrets.
-- The default region is `apiieu.ezvizlife.com`. Set `-r/--region` before the command
+- The international default is `apiieu.ezvizlife.com`. For mainland China, use
+  [the explicit mainland profile](channel99.md#mainland-china-accounts) instead. Set `-r/--region` before the command
   for your account's API host when needed. A saved token retains its own API
   routing; a region flag is not an account migration tool.
 - Push migration requires account credentials/MFA, the complete persisted token

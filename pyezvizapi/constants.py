@@ -140,6 +140,30 @@ ANDROID_PROFILE: Final = Channel99Profile(
     app_type="ys7",
 )
 
+# Mainland EZVIZ's official web-distributed Android build (com.videogo).
+MAINLAND_API_HOST: Final = "api.ys7.com"
+MAINLAND_PROFILE: Final = HttpProfile(
+    name="ezviz-cn",
+    headers=_immutable(
+        {
+            **REQUEST_HEADER,
+            "clientNo": "web_site",
+            "clientVersion": "7.9.9.261119",
+            "clientName": "Hassio",
+            "osVersion": "13",
+        }
+    ),
+    registration=_immutable({}),
+)
+MAINLAND_CHANNEL99_PROFILE: Final = Channel99Profile(
+    name="ezviz-cn-channel99",
+    headers=MAINLAND_PROFILE.headers,
+    registration=_immutable({"pushRegisterJson": '[{"channel":"99"}]'}),
+    registration_path="/v3/push/token",
+    app_type="ys7",
+    register_on_change=True,
+)
+
 # Ordinary account logins opt into push only through enable_channel99().
 BEANSVIEW_PROFILE: Final = HttpProfile(
     name="beansview",

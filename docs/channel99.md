@@ -12,6 +12,72 @@ old registration endpoint. Existing polling/API operations remain available.
 The pinned `ha-ezviz` consumer has not implemented these prerequisites; see
 [HA consumer status](home-assistant.md). CLI migration does not migrate HA storage.
 
+## Mainland China accounts
+
+For accounts on `api.ys7.com`, select **`ezviz-cn`** on the first login.
+Specifying a region alone does not select this profile. For example, run the
+standalone listener from a **private directory**; it prompts for the password
+and writes received messages to `mqtt_messages.jsonl`:
+
+```bash
+python -m pyezvizapi.cli.mqtt_listener --brand ezviz-cn --token-file mainland-push.json
+```
+
+Stop with Ctrl+C. To test a restart without supplying account credentials:
+
+```bash
+pyezvizapi --token-file mainland-push.json mqtt
+```
+
+For Python consumers, use the same [durable token callback and shutdown
+procedure](#migrating-a-login) as other accounts:
+
+```python
+client = EzvizClient(account, password, brand="ezviz-cn", on_token_updated=save_token)
+client.enable_channel99()
+listener = client.get_mqtt_client(on_message_callback=on_event)
+listener.connect()
+```
+
+Here `save_token` must synchronously persist the **entire** snapshot in private
+storage and `on_event` is your callback. On shutdown, call `listener.stop()`
+before `client.close_session()`. Use a separate token store, not a token or
+push keys copied from the phone or an international account. A saved mainland
+token restores its own profile. Regular HTTP login does **not** opt into push.
+
+**Login versions.** The profile uses HTTPS and v4 password login by default;
+it uses the app’s encrypted-account variant, wrapping the account and the
+timestamped password digest separately with the fetched public key. For an account
+known to use the older v3 route (as reported in [#507](https://github.com/RenierM26/pyEzvizApi/issues/507)),
+pass `login_api="v3"` or `--login-api v3` explicitly. V3 sends the password
+digest over HTTPS without v4's additional RSA wrapping. No HTTP error selects
+a weaker login or a different host. If a terminal challenge is returned,
+it is **not** a successful login. The SDK does not automatically send
+mainland verification codes or implement the app's trusted-terminal approval
+workflow. Regional redirects and other policy-specific workflows may need
+further work; do not bypass a challenge by changing the login version.
+
+**What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
+(`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.
+Password login returns `rfSessionId`; refresh returns `refreshSessionId`.
+When push is enabled, the SDK sends the fallback string-valued channel
+`[{"channel":"99"}]` in the form body. A separate registration update
+uses `PUT /v3/push/token` with that same form field, not query parameters.
+Mainland and international apps both use the native `ys7` namespace:
+the SDK isolates saved credentials, not the MQTT topic format.
+
+**What still needs a live test.** These request and response contracts are
+tested offline. A successful login, discovery, or worker start does not prove
+that a lock delivers events. On your own mainland account, check registration
+and an accepted subscription, then trigger one doorbell press and one package
+event. Note whether the SDK and the official phone app each receive them,
+with the app foregrounded and backgrounded. Restart from the token file and
+repeat once. Report the stage, status and event kind only; do not share
+account details, tokens, topics, identifiers or payloads. Concurrent phone
+delivery is unverified. The native protocol checks keyed handshake messages
+and decrypts notifications; the SDK does not verify a separate per-event
+authentication tag.
+
 ## Beans View
 
 Channel 99 is opt-in for a Beans View account. Start with

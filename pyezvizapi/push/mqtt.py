@@ -35,6 +35,7 @@ from pyezvizapi.constants import (
     ANDROID_PROFILE,
     DEFAULT_TIMEOUT,
     FEATURE_CODE,
+    MAINLAND_CHANNEL99_PROFILE,
     PROFILE as PUSH_PROFILE,
     REGISTER as PUSH_REGISTER,
 )
@@ -229,6 +230,13 @@ class MQTTClient:
         if self._push_worker is not None:
             self._push_worker.stop()
 
+    def _scoped_push_state(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Isolate mainland keys on disk without changing the shared ys7 wire namespace."""
+        state = deepcopy(snapshot)
+        if self._brand == "ezviz-cn":
+            state["account_brand"] = self._brand
+        return state
+
     def _connect_channel99(self) -> None:
         """Start push in the background; persistence runs on the worker thread."""
         if self._on_token_updated is None:
@@ -254,7 +262,7 @@ class MQTTClient:
                 serial = validated_push_serial(
                     token, self._profile, feature_code=self._feature_code
                 )
-                user_id = token["user_id"]
+                api_url, user_id = token["api_url"], token["user_id"]
                 session_id = cast(str, token["session_id"])
                 state = deepcopy(token.get("push_state", {}))
                 if not isinstance(state, dict):
@@ -262,7 +270,8 @@ class MQTTClient:
 
                 def same_identity() -> bool:
                     return (
-                        token.get("brand", "ezviz") == self._brand
+                        token.get("api_url") == api_url
+                        and token.get("brand", "ezviz") == self._brand
                         and token.get("push_profile") == self._profile.name
                         and token.get("user_id") == user_id
                         and token.get("feature_code") == self._feature_code
@@ -294,7 +303,7 @@ class MQTTClient:
                         # must not poison the shared token with creation_pending.
                         # After allocation, the previously committed pending guard
                         # remains in place if saving the returned device keys fails.
-                        committed_state = deepcopy(snapshot)
+                        committed_state = self._scoped_push_state(snapshot)
                         candidate = deepcopy(dict(token))
                         candidate["push_state"] = deepcopy(committed_state)
                         save_token(candidate)
@@ -337,6 +346,9 @@ class MQTTClient:
                 scope="profile",
                 feature_code=self._feature_code,
             )
+        # Mainland EzPushUtils sends a FormBody; the two existing apps send query
+        # parameters, even on the same /v3/push/token route.
+        as_form = self._profile is MAINLAND_CHANNEL99_PROFILE
         for attempt in range(2):
             with self._token_lock:
                 if is_current is not None and not is_current():
@@ -348,7 +360,8 @@ class MQTTClient:
                 url = f"https://{token['api_url']}{self._profile.registration_path}"
             response = session.put(
                 url,
-                params=self._profile.registration,
+                data=self._profile.registration if as_form else None,
+                params=None if as_form else self._profile.registration,
                 timeout=self._timeout,
                 allow_redirects=False,
             )

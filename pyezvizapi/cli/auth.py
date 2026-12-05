@@ -16,6 +16,23 @@ from pyezvizapi.cloud.login import verification_code
 from pyezvizapi.exceptions import EzvizAuthVerificationCode, EzvizLoginError, PyEzvizError
 
 
+def add_account_arguments(parser: argparse.ArgumentParser) -> None:
+    """Let the SDK choose the host and login version for the selected or saved brand."""
+    parser.add_argument(
+        "--brand",
+        choices=("ezviz", "beansview", "ezviz-cn"),
+        help="Account brand (default: saved token brand or ezviz; ezviz-cn is mainland China)",
+    )
+    parser.add_argument("-u", "--username", help="EZVIZ username")
+    parser.add_argument("-p", "--password", help="EZVIZ password")
+    parser.add_argument("-r", "--region", help="API hostname (default: account brand's host)")
+    parser.add_argument(
+        "--login-api",
+        choices=("v3", "v4", "v5", "v6"),
+        help="Password login version (ezviz-cn: v4 or explicit legacy v3; others: v6 or v5)",
+    )
+
+
 def add_mfa_arguments(parser: argparse.ArgumentParser) -> None:
     """Offer the same verification options on both CLI entry points."""
     parser.add_argument(

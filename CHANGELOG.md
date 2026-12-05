@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
+  for password login, refresh and Channel-99 registration. Lock-event delivery
+  and coexistence with the official phone app still need live validation (#507).
+
 - Add an opt-in [LAN alarm listener and decoder](docs/ha-lan-alarm.md) for
   integrations, plus a metadata-only receiver CLI. The two verified Air husky
   upload layouts identify channel-one motion, not unique incidents or motion end.

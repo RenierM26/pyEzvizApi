@@ -16,7 +16,7 @@ import sys
 import time
 from typing import Any, cast
 
-from pyezvizapi.cli.auth import add_mfa_arguments
+from pyezvizapi.cli.auth import add_account_arguments, add_mfa_arguments
 from pyezvizapi.cli.commands.push import login_for_push
 from pyezvizapi.client import EzvizClient
 from pyezvizapi.cloud.identity import has_channel99_login, resolve_brand
@@ -58,18 +58,7 @@ def _save_token_file(path: str | None, token: dict[str, Any]) -> None:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     """Parse standalone listener arguments."""
     parser = argparse.ArgumentParser(prog="test_mqtt")
-    parser.add_argument(
-        "--brand", choices=("ezviz", "beansview"), help="Account brand for a fresh login"
-    )
-    parser.add_argument("-u", "--username", required=False, help="Ezviz username")
-    parser.add_argument("-p", "--password", required=False, help="Ezviz password")
-    parser.add_argument(
-        "-r",
-        "--region",
-        required=False,
-        default="apiieu.ezvizlife.com",
-        help="Ezviz API region",
-    )
+    add_account_arguments(parser)
     parser.add_argument(
         "--token-file",
         type=str,
@@ -116,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             args.region,
             token=token,
             brand=args.brand,
+            **({"login_api": args.login_api} if args.login_api is not None else {}),
             on_token_updated=lambda snapshot: _save_token_file(args.token_file, snapshot),
         )
         login_for_push(args, client)

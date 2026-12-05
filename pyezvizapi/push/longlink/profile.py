@@ -9,6 +9,8 @@ from pyezvizapi.cloud.identity import channel99_profile
 from pyezvizapi.constants import (
     BEANSVIEW_CHANNEL99_PROFILE,
     BEANSVIEW_PROFILE,
+    MAINLAND_CHANNEL99_PROFILE,
+    MAINLAND_PROFILE,
     WEB_PROFILE,
     Channel99Profile,
     HttpProfile,
@@ -21,6 +23,8 @@ def profile_for_token(token: Mapping[str, Any]) -> HttpProfile:
     push = channel99_profile(token)
     if token.get("push_profile") == push.name:
         return push
+    if push is MAINLAND_CHANNEL99_PROFILE:
+        return MAINLAND_PROFILE
     return BEANSVIEW_PROFILE if push is BEANSVIEW_CHANNEL99_PROFILE else WEB_PROFILE
 
 
@@ -82,9 +86,16 @@ def synchronize_http_headers(
         "identity": HttpProfile.IDENTITY_HEADER_NAMES,
         "session": ("sessionId",),
     }[scope]
-    if scope == "identity" and profile in (BEANSVIEW_PROFILE, BEANSVIEW_CHANNEL99_PROFILE):
+    if scope == "identity" and profile in (
+        BEANSVIEW_PROFILE,
+        BEANSVIEW_CHANNEL99_PROFILE,
+        MAINLAND_PROFILE,
+        MAINLAND_CHANNEL99_PROFILE,
+    ):
         # Prepared requests may not have gone through Session.prepare_request.
         managed = (*managed, "appId", "customno", "clientType")
+    if scope != "session" and profile in (MAINLAND_PROFILE, MAINLAND_CHANNEL99_PROFILE):
+        managed = (*managed, "clientName")
     for name in managed:
         if name in profile.headers:
             headers[name] = profile.headers[name]

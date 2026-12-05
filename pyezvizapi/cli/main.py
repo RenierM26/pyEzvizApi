@@ -1566,12 +1566,14 @@ def main(argv: list[str] | None = None) -> int:
             _LOGGER.error("%s", exp)
             return 1
 
-    brand_options = {"brand": args.brand} if args.brand is not None else {}
+    identity_options = {"brand": args.brand} if args.brand is not None else {}
+    if args.login_api is not None:
+        identity_options["login_api"] = args.login_api
     client: EzvizClient | None = None
     if _save_clip_can_run_without_cloud_credentials(args):
         try:
             client = EzvizClient(
-                args.username, args.password, args.region, token=token, **brand_options
+                args.username, args.password, args.region, token=token, **identity_options
             )
             return _handle_save(args, client)
         except PyEzvizError as exp:
@@ -1596,7 +1598,7 @@ def main(argv: list[str] | None = None) -> int:
             args.region,
             token=token,
             on_token_updated=save if persist else None,
-            **brand_options,
+            **identity_options,
         )
         if args.action == "mqtt":
             return _handle_mqtt(args, client)

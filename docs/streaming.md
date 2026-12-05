@@ -403,6 +403,23 @@ an existing destination on a failed attempt. Transport startup and fallback
 share the capture duration budget; account discovery happens before that budget.
 Legacy explicit sources and their defaults are unchanged.
 
+### When CAS returns no LAN session
+
+A local video connection and permission to establish its session are separate.
+The [HPD7 firmware 5.4.0 report](https://github.com/Bobsilvio/ezviz_hp7/pull/82)
+describes successful LAN playback in the downstream integration, but its retry
+is selected by key length, not by the CAS result. A [CP2 on firmware 5.4.0](https://github.com/RenierM26/pyEzvizApi/issues/269)
+reported the same `Result=1052173` with no `Session`. The number alone does
+not establish a cause or a recovery procedure.
+
+When CAS returns no session, `CasDeviceSession.from_response()` and the explicit
+LAN credential helper raise `EzvizApiError` (a `PyEzvizError`). Inspect
+`error.code` for the numeric CAS `Result`, or `None` if absent or invalid.
+Incomplete session fields are rejected without including credentials in the
+error. The helper stops before requesting a media key; it does not switch
+credential routes. The low-level `EzvizCAS.cas_get_encryption()` still returns
+the raw parsed reply. Treat it as sensitive; do not log it.
+
 ### Offline means no cloud calls
 
 Use `AutoClipSource(mode="offline", credentials=...)` with explicit LAN

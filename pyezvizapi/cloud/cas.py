@@ -23,7 +23,7 @@ from pyezvizapi.cloud.identity import resolve_feature_code
 from pyezvizapi.cloud.responses import diagnostic_code
 from pyezvizapi.cloud.token import validate_feature_code
 from pyezvizapi.constants import FEATURE_CODE, XOR_KEY
-from pyezvizapi.exceptions import InvalidHost, PyEzvizError
+from pyezvizapi.exceptions import EzvizApiError, InvalidHost, PyEzvizError
 
 _LOGGER = logging.getLogger("pyezvizapi.cas")
 
@@ -252,6 +252,19 @@ def xor_enc_dec(msg: bytes, xor_key: bytes = XOR_KEY) -> bytes:
         return bytes(a ^ b for a, b in zip(stream.read(), cycle(xor_key)))
 
 
+def _session_error(body: dict[str, Any], reason: str) -> EzvizApiError:
+    """Keep the vendor result accessible without retaining any session fields."""
+    result = diagnostic_code(body.get("Result"))
+    limit = diagnostic_code(body.get("Limit"))
+    details = []
+    if result is not None:
+        details.append(f"Result={result}")
+    if limit is not None:
+        details.append(f"Limit={limit}")
+    suffix = f" ({', '.join(details)})" if details else ""
+    return EzvizApiError(f"CAS get-encryption response {reason}{suffix}", code=result)
+
+
 @dataclass(frozen=True)
 class CasDeviceSession:
     """Per-device CAS credentials returned by getDevOperationCodeEx."""
@@ -262,33 +275,33 @@ class CasDeviceSession:
 
     @classmethod
     def from_response(cls, response: dict[str, Any]) -> CasDeviceSession:
-        """Build a session from the XML response dict returned by CAS."""
+        """Parse a CAS Response; an unusable Session raises a redacted EzvizApiError."""
         response_body = response.get("Response")
         if not isinstance(response_body, dict):
             raise PyEzvizError("CAS get-encryption response is missing Response")
         session = response_body.get("Session")
         if not isinstance(session, dict):
-            result = diagnostic_code(response_body.get("Result"))
-            limit = diagnostic_code(response_body.get("Limit"))
-            details = []
-            if result is not None:
-                details.append(f"Result={result}")
-            if limit is not None:
-                details.append(f"Limit={limit}")
-            suffix = f" ({', '.join(details)})" if details else ""
-            raise PyEzvizError("CAS get-encryption response is missing Session" + suffix)
-        encrypt_type_raw = session.get("@EncryptType") or session.get("@encryptType")
+            raise _session_error(response_body, "is missing Session")
+        key, operation_code = session.get("@Key"), session.get("@OperationCode")
+        if (
+            not isinstance(key, str)
+            or not key.strip()
+            or not isinstance(operation_code, str)
+            or not operation_code.strip()
+        ):
+            raise _session_error(response_body, "has incomplete Session credentials")
+        encrypt_type_raw = session.get("@EncryptType", session.get("@encryptType"))
         if encrypt_type_raw is not None:
-            encrypt_type = int(encrypt_type_raw)
+            encrypt_type = diagnostic_code(
+                encrypt_type_raw.strip() if isinstance(encrypt_type_raw, str) else encrypt_type_raw
+            )
+            if encrypt_type is None:
+                raise _session_error(response_body, "has an invalid Session encryption type")
         elif session.get("@Algorithm") == "AES128":
             encrypt_type = 1
         else:
             encrypt_type = None
-        return cls(
-            key=cast(str, session["@Key"]),
-            operation_code=cast(str, session["@OperationCode"]),
-            encrypt_type=encrypt_type,
-        )
+        return cls(key=key, operation_code=operation_code, encrypt_type=encrypt_type)
 
 
 @dataclass(frozen=True)

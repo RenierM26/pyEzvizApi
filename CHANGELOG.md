@@ -87,8 +87,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Read HP7 Do Not Disturb from the alarm suppression flag when the main flag
   is absent. Keep string `"0"` distinct from `"1"` in push-notification status.
 - Omit CAS response bodies, keys and operation codes from debug logs and
-  result representations. Missing-session errors retain only numeric result
-  and limit codes.
+  result representations. Missing or incomplete CAS sessions now raise
+  `EzvizApiError` with the numeric CAS result in `code`, when provided.
+  No credential retry or change to the raw response API.
 - Correct the V30 network interface stride and address fields on the qualified
   492-byte layout. The legacy `nfs_ip` is empty (no such field in this layout);
   the retained, potentially sensitive raw configuration is omitted from repr.

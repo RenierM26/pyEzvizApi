@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import ipaddress
 import ssl
+from types import SimpleNamespace
 from typing import Any
 
 from Crypto.Cipher import AES
@@ -29,7 +30,9 @@ from pyezvizapi.cloud.cas import (
     xor_enc_dec,
 )
 from pyezvizapi.constants import FEATURE_CODE
-from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.exceptions import EzvizApiError, PyEzvizError
+from pyezvizapi.streaming.local.hcnetsdk.api import HcNetSdkLanEndpoint
+from pyezvizapi.streaming.local.session import get_local_sdk_stream_credentials_from_client
 
 DEV_SERIAL_XML = b"<DevSerial>CAM123</DevSerial>"
 CLIENT_SESSION_XML = b'ClientSession="session-id"'
@@ -579,22 +582,93 @@ def test_cas_device_session_infers_aes128_encrypt_type() -> None:
     assert device_session.encrypt_type == 1
 
 
+def test_cas_device_session_preserves_numeric_type_and_opaque_codes() -> None:
+    session = CasDeviceSession.from_response(
+        {
+            "Response": {
+                "Session": {
+                    "@Key": "synthetic-key-12",
+                    "@OperationCode": "0012",
+                    "@encryptType": " 0 ",
+                }
+            }
+        }
+    )
+    assert session.operation_code == "0012"
+    assert session.encrypt_type == 0
+
+
 def test_cas_device_session_rejects_non_session_response() -> None:
     response = {"Response": {"Result": "1052173", "Limit": "-9999"}}
 
     with pytest.raises(
-        PyEzvizError,
+        EzvizApiError,
         match=r"missing Session \(Result=1052173, Limit=-9999\)",
-    ):
+    ) as caught:
         CasDeviceSession.from_response(response)
+    assert caught.value.code == 1052173
 
 
 @pytest.mark.parametrize("value", ["PRIVATE_CANARY", {"@Key": "PRIVATE_CANARY"}, "9" * 512])
 def test_missing_cas_session_does_not_echo_server_data(value: Any) -> None:
-    with pytest.raises(PyEzvizError) as caught:
+    with pytest.raises(EzvizApiError) as caught:
         CasDeviceSession.from_response({"Response": {"Result": value, "Limit": value}})
 
+    assert caught.value.code is None
     assert str(caught.value) == "CAS get-encryption response is missing Session"
+
+
+@pytest.mark.parametrize(
+    "session",
+    [
+        {},
+        {"@OperationCode": "PRIVATE_CANARY"},
+        {"@Key": "PRIVATE_CANARY", "@OperationCode": None},
+        {"@Key": {"#text": "PRIVATE_CANARY"}, "@OperationCode": "123"},
+        {"@Key": "  ", "@OperationCode": "PRIVATE_CANARY"},
+        {"@Key": "PRIVATE_CANARY", "@OperationCode": "01", "@EncryptType": "PRIVATE_CANARY"},
+    ],
+)
+def test_malformed_cas_session_is_rejected_without_echoing_fields(session):
+    with pytest.raises(EzvizApiError) as caught:
+        CasDeviceSession.from_response({"Response": {"Session": session}})
+    assert caught.value.code is None
+    assert "PRIVATE_CANARY" not in repr(caught.value)
+    assert caught.value.__context__ is None
+
+
+def test_hpd7_no_session_stops_explicit_lan_preparation(monkeypatch, caplog):
+    caplog.set_level("DEBUG", logger="pyezvizapi.cas")
+    sock = FakeSocket(
+        _cas_response(
+            b"<Response><Result>1052173</Result><Limit>-9999</Limit>"
+            b"<Message>PRIVATE_CANARY</Message></Response>"
+        )
+    )
+    connections: list[tuple[str, int]] = []
+
+    def connect(address: tuple[str, int]) -> FakeSocket:
+        assert not connections, "An unusable CAS reply must not initiate a second request"
+        connections.append(address)
+        return sock
+
+    monkeypatch.setattr("pyezvizapi.cloud.cas.socket.create_connection", connect)
+    monkeypatch.setattr("pyezvizapi.cloud.cas.ssl.create_default_context", FakeSSLContext)
+    client = SimpleNamespace(
+        export_token=_token,
+        get_cam_key=lambda *_args, **_kwargs: pytest.fail("Media key requested after CAS refusal"),
+    )
+    endpoint = HcNetSdkLanEndpoint(serial="SYNTHETIC", host="192.0.2.1")
+    with pytest.raises(EzvizApiError) as caught:
+        get_local_sdk_stream_credentials_from_client(
+            client, endpoint.serial, endpoint=endpoint, register_p2p_session=False
+        )
+    assert isinstance(caught.value, PyEzvizError)
+    assert caught.value.code == 1052173
+    assert connections == [("cas.example.test", 443)]
+    assert len(sock.sent) == 1
+    assert sock.closed
+    assert "PRIVATE_CANARY" not in caplog.text + repr(caught.value)
 
 
 def test_cas_get_encryption_rejects_empty_xml_body(monkeypatch) -> None:

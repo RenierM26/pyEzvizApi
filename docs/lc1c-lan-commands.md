@@ -199,6 +199,20 @@ identify a motion event, or establish the expected acknowledgment. Repeated
 uploads may be retries. The raw captures contained identifiers and were not
 retained or used as test fixtures.
 
+A second 90-second trial checked the [alarm-server-mqtt parser’s marker-relative
+offset](https://github.com/steelbrain/alarm-server-mqtt/blob/f78e7bccf3c910180d65dc91cfbfcd018ec3a78d/src/parser.ts#L7-L14)
+against the independently known Air husky serial. All ten uploads (four
+267-byte, six 515-byte) contained `EZVIZ` at byte 12 of the second section
+and the exact nine-byte serial at byte 44, counting from the section's length
+field. The 391-byte layout did not recur in this trial.
+
+Use `husky_upload_matches_serial(capture.payload, expected_serial)` from
+the same module to check this field without returning or logging the identifier.
+It returns `False` for unsupported layouts (including 391 bytes) and mismatches.
+A match is a comparison of self-reported data, **not** proof of who sent it or
+why. No motion type or start/end flag was established. Tests use synthetic
+data only.
+
 ### Reboot the whole camera
 
 With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.

@@ -9,7 +9,11 @@ import socket
 
 import pytest
 
-from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver, husky_upload_section_sizes
+from pyezvizapi.streaming.local.alarm_receiver import (
+    LanAlarmReceiver,
+    husky_upload_matches_serial,
+    husky_upload_section_sizes,
+)
 
 
 @contextmanager
@@ -132,3 +136,28 @@ def test_observed_section_shapes(first: int, second: int) -> None:
         assert husky_upload_section_sizes(bytes(bad)) is None
     raw[first] ^= 1
     assert husky_upload_section_sizes(bytes(raw)) is None
+
+
+@pytest.mark.parametrize("first,second", [(35, 232), (59, 332), (83, 432)])
+def test_matches_serial_at_verified_section_offset(first: int, second: int) -> None:
+    raw = bytearray(first + second)
+    raw[:8] = first.to_bytes(4, "little") + b"\xff\0\x02\x3f"
+    raw[first : first + 4] = second.to_bytes(4, "little")
+    raw[first + 12 : first + 17] = b"EZVIZ"
+    raw[first + 44 : first + 53] = b"A12345678"
+    if (first, second) == (59, 332):
+        # Framing is known, but the serial location was not verified live.
+        assert not husky_upload_matches_serial(bytes(raw), "A12345678")
+        return
+    assert husky_upload_matches_serial(bytes(raw), "A12345678")
+    assert not husky_upload_matches_serial(bytes(raw), "a12345678")
+    assert not husky_upload_matches_serial(bytes(raw[:-1]), "A12345678")
+    # A marker/serial pair elsewhere is not the verified field.
+    raw[first + 13 : first + 54] = raw[first + 12 : first + 53]
+    assert not husky_upload_matches_serial(bytes(raw), "A12345678")
+
+
+@pytest.mark.parametrize("serial", ["", "12345678", "1234567890", "A1234567!", "A1234567é"])
+def test_serial_match_requires_full_ascii_serial(serial: str) -> None:
+    with pytest.raises(ValueError, match="nine ASCII"):
+        husky_upload_matches_serial(b"", serial)

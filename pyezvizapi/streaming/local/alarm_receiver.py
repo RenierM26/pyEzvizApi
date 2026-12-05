@@ -121,6 +121,7 @@ class LanAlarmReceiver:
 
 
 _HUSKY_SECTION_MARKER = b"\xff\x00\x02\x3f"
+_HUSKY_MANUFACTURER = b"EZVIZ"
 
 
 def husky_upload_section_sizes(payload: bytes) -> tuple[int, int] | None:
@@ -134,3 +135,17 @@ def husky_upload_section_sizes(payload: bytes) -> tuple[int, int] | None:
     if (first, second) not in ((35, 232), (59, 332), (83, 432)) or first + second != len(payload):
         return None
     return first, second
+
+
+def husky_upload_matches_serial(payload: bytes, expected_serial: str) -> bool:
+    """Compare the observed serial field; a match does not authenticate the peer."""
+    if not (len(expected_serial) == 9 and expected_serial.isascii() and expected_serial.isalnum()):
+        raise ValueError("expected_serial must be nine ASCII letters or digits")
+    sizes = husky_upload_section_sizes(payload)
+    if sizes is None or sizes not in ((35, 232), (83, 432)):
+        return False
+    # Offsets are relative to the second section, including its length field.
+    second = sizes[0]
+    return payload[second + 12 : second + 17] == _HUSKY_MANUFACTURER and payload[
+        second + 44 : second + 53
+    ] == expected_serial.encode("ascii")

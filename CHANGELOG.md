@@ -7,10 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
-- Add a read-only direct-local basic-information query for camera identity and firmware.
-
-- Add a capability-checked LAN day/night imaging schedule setter that preserves both thresholds.
-- Add read-only IPC capability discovery, current imaging-mode reads and a verified-readback grouped picture adjustment to the pure-Python HikSDK LAN client.
+- Add a direct-local basic-info query for camera identity and firmware on port 9010.
+- Add IPC capability discovery, current imaging-mode reads, grouped picture adjustments,
+  scheduled day/night imaging, and 50/60 Hz anti-flicker control to the port-8000 LAN
+  client. See the [LC1C command and evidence guide](docs/lc1c-lan-commands.md).
 
 - Add opt-in Beans View account and channel-99 push support via
   `EzvizClient(..., brand="beansview")` or CLI `--brand beansview`. Branded

@@ -478,6 +478,7 @@ from pyezvizapi.streaming.local.hcnetsdk.api import (
     parse_ezviz_local_sdk_frame,
     parse_ezviz_local_sdk_frame_header,
     parse_ezviz_local_sdk_xml_fields,
+    parse_hcnetsdk_command_port_login_session,
     parse_hcnetsdk_semantic_log_line,
     parse_hcnetsdk_tcp_frame,
     parse_hcnetsdk_tcp_frame_header,
@@ -709,6 +710,14 @@ def _picture_config_v40_payload(channel_name: bytes = b"EZVIZ") -> bytes:
     payload[152:154] = (16).to_bytes(2, "big")
     payload[154:156] = (24).to_bytes(2, "big")
     payload[156:164] = bytes([2, 1, 3, 1, 4, 5, 6, 1])
+    return bytes(payload)
+
+
+def _packed_picture_payload(channel_name: bytes) -> bytes:
+    payload = bytearray(1968)
+    payload[:4] = len(payload).to_bytes(4, "big")
+    payload[4:36] = channel_name.ljust(32, b"\x00")
+    payload[0x78C:0x790] = (1).to_bytes(4, "big")
     return bytes(payload)
 
 
@@ -3263,6 +3272,85 @@ def test_hcnetsdk_pure_python_client_wraps_device_ability_and_stdxml() -> None:
     assert stdxml_response.json() == {"servicesSwitch": {"web": 1}}
 
 
+@pytest.mark.parametrize(
+    ("output", "expected", "error"),
+    [
+        (
+            b'{"Capabilities":{"SystemCap":{"ServicesSwitchCap":{"isSupportServicesSwitch":1,'
+            b'"isSupportRTSP":1,"isSupportUPNP":0,"isSupportWEB":0,"isSupportHikSDK":1},'
+            b'"HardwareCap":{}},"ImageCap":{}}}',
+            {
+                "SystemCap": {
+                    "ServicesSwitchCap": {
+                        "isSupportServicesSwitch": 1,
+                        "isSupportRTSP": 1,
+                        "isSupportUPNP": 0,
+                        "isSupportWEB": 0,
+                        "isSupportHikSDK": 1,
+                    },
+                    "HardwareCap": {},
+                },
+                "ImageCap": {},
+            },
+            None,
+        ),
+        (b'{"Capabilities":{"NewCap":{"unknownFlag":0}}}', {"NewCap": {"unknownFlag": 0}}, None),
+        (b'{"Capabilities":{}}', {}, None),
+        (b"", None, "capability read failed"),
+        (b"not json", None, "Invalid HCNetSDK STDXML response JSON"),
+        (b'{"statusCode":4}', None, "lacks a Capabilities object"),
+        (b'{"Capabilities":[]}', None, "lacks a Capabilities object"),
+        (b'{"statusCode":4,"Capabilities":{}}', None, "capability read failed"),
+        (b'{"statusCode":true,"Capabilities":{}}', None, "capability read failed"),
+        (b'{"statusCode":1,"Capabilities":{}}', {}, None),
+    ],
+)
+def test_ipc_capabilities_uses_json_get_only(
+    output: bytes,
+    expected: dict[str, Any] | None,
+    error: str | None,
+) -> None:
+    rsa_key = RSA.generate(1024)
+    challenge = b"0123456789abcdef0123456789abcdef"
+    login = _FakeSocket(
+        [
+            build_hcnetsdk_tcp_frame(
+                PKCS1_v1_5.new(rsa_key.publickey()).encrypt(challenge) + b"s" * 64
+            ),
+            build_hcnetsdk_tcp_frame(
+                HCNETSDK_COMMAND_PORT_TEST_SESSION_ID + b"CAM123\x00", field_4=0x10A24BF1
+            ),
+        ]
+    )
+    control = _FakeSocket([build_hcnetsdk_tcp_frame(output)])
+    sockets = [login, control]
+
+    def socket_factory(address: tuple[str, int], timeout: float | None) -> _FakeSocket:
+        assert address == ("192.0.2.10", 8000)
+        assert timeout == COMMAND_PORT_DEFAULT_TIMEOUT
+        return sockets.pop(0)
+
+    client = HcNetSdkPurePythonClient(
+        HcNetSdkLanEndpoint(serial="CAM123", host="192.0.2.10"),
+        b"example",
+        local_ip="192.0.2.56",
+        socket_factory=socket_factory,
+        rsa_key=rsa_key,
+    )
+    if error is None:
+        assert client.ipc_capabilities() == expected
+    else:
+        with pytest.raises(PyEzvizError, match=error):
+            client.ipc_capabilities()
+    assert not sockets
+    [request] = control.sent
+    assert parse_hcnetsdk_tcp_frame(request).body[
+        16:
+    ] == hcnetsdk_stdxml_config_command_port_body_tail(
+        "GET /ISAPI/EZVIZ/IPC/capabilities?format=json\r\n"
+    )
+
+
 def test_hcnetsdk_pure_python_client_wraps_ability_convenience_parsers() -> None:
     rsa_key = RSA.generate(1024)
     challenge = b"0123456789abcdef0123456789abcdef"
@@ -3575,8 +3663,8 @@ def test_hcnetsdk_pure_python_client_dvr_config_convenience_parsers() -> None:  
             (8).to_bytes(4, "big") + b"\x50\x00\x00\x00"
         ),
         HcNetSdkDvrCommand.GET_COMPRESSION_CFG_V30: compression,
-        HcNetSdkDvrCommand.GET_PIC_CFG_V30: _picture_config_v40_payload(b"Legacy"),
-        HcNetSdkDvrCommand.GET_PIC_CFG_V40: _picture_config_v40_payload(b"Front"),
+        HcNetSdkDvrCommand.GET_PIC_CFG_V30: _packed_picture_payload(b"Legacy"),
+        HcNetSdkDvrCommand.GET_PIC_CFG_V40: _packed_picture_payload(b"Front"),
         HcNetSdkDvrCommand.GET_WIFI_CFG: wifi_config,
         HcNetSdkDvrCommand.GET_EZVIZ_ACCESS_CFG: access_config,
         HcNetSdkDvrCommand.GET_USER_CFG_V30: user_config,
@@ -6356,6 +6444,10 @@ def test_ezviz_lan_camera_param_config_parses_traced_native_buffer() -> None:
         gray_level=3,
         raw=payload,
     )
+    assert parsed.white_balance_mode == 1
+    assert parsed.exposure_mode == 1
+    assert parsed.power_line_frequency_hz == 50
+    assert parsed.mirror_mode == 0
     assert parsed.wdr_enabled == 0
     assert parsed.wdr_level_1 == 50
     assert parsed.wdr_level_2 == 0
@@ -8819,7 +8911,7 @@ def test_set_camera_wdr_preserves_configuration(monkeypatch, result):
     after = ezviz_lan_camera_param_config(raw)
     reads = iter([before, before if result == "mismatch" else after])
     writes: list[HcNetSdkCommandPortControlTemplate] = []
-    monkeypatch.setattr(client, "camera_param_config", lambda: next(reads))
+    monkeypatch.setattr(client, "dvr_config", lambda _: next(reads).raw)
     monkeypatch.setattr(client, "execute_template", writes.append)
     if result in ("unsupported", "mismatch"):
         with pytest.raises(PyEzvizError, match=r"Unsupported|read-back"):
@@ -8832,6 +8924,108 @@ def test_set_camera_wdr_preserves_configuration(monkeypatch, result):
         assert len(writes) == 1
         assert writes[0].command_id == 0x111095
         assert writes[0].body_tail == bytes(raw)
+
+
+@pytest.mark.parametrize("size", [12, 20, 21, 28, 29, 116, 117, 118, 119, 152])
+def test_camera_reported_fields_respect_declared_size(size):
+    # Nonzero values beyond the declared prefix must not appear in the parsed result.
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[20], raw[28], raw[116], raw[118] = 13, 0, 1, 3
+    image = ezviz_lan_camera_param_config(raw)
+    assert image.white_balance_mode == (13 if size > 20 else None)
+    assert image.exposure_mode == (0 if size > 28 else None)
+    assert image.power_line_frequency_hz == (60 if size > 116 else None)
+    assert image.mirror_mode == (3 if size > 118 else None)
+
+
+@pytest.mark.parametrize(
+    ("value", "supported"),
+    [
+        ("0,1,2,3", True),
+        ("0, 1, 03", True),
+        ("0,1,2", False),
+        ("13", False),
+        (None, None),
+        ("", None),
+        ("0-3", None),
+        ("x,3", None),
+        ("3,", None),
+    ],
+)
+def test_timed_day_night_advertised_modes(value, supported):
+    ability = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, day_night_filter_type_range=value
+    )
+    assert ability.timed_day_night_supported is supported
+
+
+@pytest.mark.parametrize(
+    "mode,reserved,active",
+    [(2, 0, False), (2, 1, False), (3, 0, True), (3, 1, True), (255, 1, None)],
+)
+def test_timed_day_night_mode_not_reserved_byte(mode, reserved, active):
+    raw = bytearray(152)
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[72:74] = bytes((mode, reserved))
+    assert ezviz_lan_camera_param_config(raw).timed_day_night_active is active
+    assert ezviz_lan_camera_param_config(bytes(12)).timed_day_night_active is None
+
+
+def test_camera_reported_fields_unknown_frequency():
+    raw = bytearray([255] * 152)
+    raw[:4] = len(raw).to_bytes(4, "big")
+    image = ezviz_lan_camera_param_config(raw)
+    assert image.power_line_frequency_hz is None
+    assert image.white_balance_mode == image.exposure_mode == image.mirror_mode == 255
+
+
+@pytest.mark.parametrize("case", ["changed", "same", "layout", "unknown", "sibling", "rejected"])
+def test_grouped_video_effects_one_preserving_write(monkeypatch, case):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    size = 128 if case == "layout" else 152
+    original = bytearray(range(size))
+    original[:4] = size.to_bytes(4, "big")
+    target = bytes([0, 100, 79, 23])
+    if case == "same":
+        original[4:8] = target
+    if case == "unknown":
+        original[7] = 255
+    expected = original[:]
+    expected[4:8] = target
+    reply = expected[:]
+    if case == "sibling":
+        reply[-1] ^= 1
+    if case == "rejected":
+        reply = original
+    reads = [ezviz_lan_camera_param_config(original)]
+    if case in ("changed", "sibling", "rejected"):
+        reads.append(ezviz_lan_camera_param_config(reply))
+    writes: list[HcNetSdkCommandPortControlTemplate] = []
+    monkeypatch.setattr(client, "dvr_config", lambda _: reads.pop(0).raw)
+    monkeypatch.setattr(client, "execute_template", writes.append)
+    levels = dict(brightness=0, contrast=100, sharpness=79, saturation=23)
+    if case in ("same", "changed"):
+        result = client.set_camera_video_effects(**levels)
+        assert result.raw == expected
+    else:
+        with pytest.raises(PyEzvizError, match=r"Unsupported|recognized|read-back"):
+            client.set_camera_video_effects(**levels)
+    assert not reads
+    if case in ("changed", "sibling", "rejected"):
+        [write] = writes
+        assert write.command_id == 0x111095
+        assert write.body_tail == expected
+    else:
+        assert not writes
+
+
+@pytest.mark.parametrize("bad", [True, -1, 101, 12.5, "50", None])
+def test_grouped_video_effects_reject_invalid_before_io(monkeypatch, bad):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    monkeypatch.setattr(client, "dvr_config", lambda _: pytest.fail("unexpected read"))
+    with pytest.raises(PyEzvizError, match="integer from 0 to 100"):
+        client.set_camera_video_effects(brightness=50, contrast=50, sharpness=50, saturation=bad)
 
 
 @pytest.mark.parametrize(
@@ -8854,7 +9048,7 @@ def test_set_camera_imaging_field(monkeypatch, method, args, offset):
     after = ezviz_lan_camera_param_config(raw)
     reads = iter([before, after])
     writes: list[HcNetSdkCommandPortControlTemplate] = []
-    monkeypatch.setattr(client, "camera_param_config", lambda: next(reads))
+    monkeypatch.setattr(client, "dvr_config", lambda _: next(reads).raw)
     monkeypatch.setattr(client, "execute_template", writes.append)
     assert getattr(client, method)(*args) == after
     assert len(writes) == 1
@@ -8900,7 +9094,7 @@ def test_legacy_osd_visibility_round_trip(monkeypatch):
     after = ezviz_lan_picture_config(payload)
     reads = iter([before, before, after, after])
     writes: list[HcNetSdkCommandPortControlTemplate] = []
-    monkeypatch.setattr(client, "picture_config_v30", lambda: next(reads))
+    monkeypatch.setattr(client, "dvr_config", lambda _: next(reads).raw)
     monkeypatch.setattr(client, "execute_template", writes.append)
     assert not client.osd_visible()
     client.set_osd_visible(True)
@@ -8918,9 +9112,9 @@ def test_camera_parameter_writes_cannot_interleave(monkeypatch):
     release_first = Event()
     reads: list[bytes] = []
 
-    def read():
+    def read(_):
         reads.append(raw)
-        return ezviz_lan_camera_param_config(raw)
+        return raw
 
     def write(template):
         nonlocal raw
@@ -8944,7 +9138,7 @@ def test_camera_parameter_writes_cannot_interleave(monkeypatch):
             self.lock.release()
 
     monkeypatch.setattr(client, "_settings_lock", ObservedLock())
-    monkeypatch.setattr(client, "camera_param_config", read)
+    monkeypatch.setattr(client, "dvr_config", read)
     monkeypatch.setattr(client, "execute_template", write)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(client.set_camera_wdr, True)
@@ -8958,3 +9152,388 @@ def test_camera_parameter_writes_cannot_interleave(monkeypatch):
         assert first.result(timeout=5).wdr_enabled == 1
         assert second.result(timeout=5).wdr_enabled == 1
     assert raw[118] == 3
+
+
+@pytest.mark.parametrize("case", ["save", "same", "sibling", "bad_start", "missing", "unsupported"])
+def test_day_night_schedule_verified_write(monkeypatch, case):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    ability = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True,
+        day_night_filter_type_range={"missing": None, "unsupported": "0,1,2"}.get(case, "0,1,2,3"),
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: ability)
+    raw = bytearray(range(152))
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[72:83] = bytes([2, 1, 0, 0, 0, 4, 10, 0, 0, 0, 0])
+    expected = raw[:]
+    expected[72:83] = bytes([3, 1, 7, 19, 0, 4, 10, 12, 13, 24, 25])
+    if case == "bad_start":
+        raw[81] = 255
+    reply = expected[:]
+    if case == "sibling":
+        reply[77] ^= 1
+    reads = [] if case in ("missing", "unsupported") else [expected if case == "same" else raw]
+    if case in ("save", "sibling"):
+        reads.append(reply)
+    writes: list[HcNetSdkCommandPortControlTemplate] = []
+    monkeypatch.setattr(
+        client, "dvr_config", lambda _: bytes(reads.pop(0))
+    )
+    monkeypatch.setattr(client, "execute_template", writes.append)
+    if case in ("same", "save"):
+        result = client.set_camera_day_night_schedule(begin=(7, 12, 13), end=(19, 24, 25))
+        assert result.raw == expected
+    else:
+        with pytest.raises(PyEzvizError, match=r"advertise|read-back|recognized"):
+            client.set_camera_day_night_schedule(begin=(7, 12, 13), end=(19, 24, 25))
+    assert not reads
+    assert [(w.command_id, w.body_tail) for w in writes] == (
+        [(0x111095, expected)] if case in ("save", "sibling") else []
+    )
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [(0, 0), (24, 0, 0), (-1, 0, 0), (0, 60, 0), (0, 0, 60), (True, 0, 0), (0, 1.5, 0), (0, 0, 0)],
+)
+def test_day_night_schedule_invalid_before_io(monkeypatch, clock):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
+    with pytest.raises(PyEzvizError, match=r"endpoints|24-hour"):
+        client.set_camera_day_night_schedule(begin=(0, 0, 0), end=clock)
+
+
+@pytest.mark.parametrize("hz", [50, 60])
+@pytest.mark.parametrize("case", ["save", "noop", "bad_current", "sibling", "not_saved"])
+def test_camera_frequency_verified_write(monkeypatch, hz, case):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    mode = int(hz == 60)
+    caps = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, power_line_frequency_mode_range=str(mode)
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    before = bytearray(range(152))
+    before[:4] = len(before).to_bytes(4, "big")
+    before[116] = {"noop": mode, "bad_current": 255}.get(case, 1 - mode)
+    expected = before[:]
+    expected[116] = mode
+    reads = [before]
+    if case in ("save", "sibling", "not_saved"):
+        after = before[:] if case == "not_saved" else expected[:]
+        if case == "sibling":
+            after[118] ^= 1
+        reads.append(after)
+    writes: list[HcNetSdkCommandPortControlTemplate] = []
+    monkeypatch.setattr(
+        client, "dvr_config", lambda _: bytes(reads.pop(0))
+    )
+    monkeypatch.setattr(client, "execute_template", writes.append)
+    if case in ("save", "noop"):
+        assert client.set_camera_power_line_frequency(hz).power_line_frequency_hz == hz
+    else:
+        with pytest.raises(PyEzvizError, match=r"recognized|read-back"):
+            client.set_camera_power_line_frequency(hz)
+    assert not reads
+    assert [(w.command_id, w.body_tail) for w in writes] == (
+        [] if case in ("noop", "bad_current") else [(0x111095, expected)]
+    )
+
+
+@pytest.mark.parametrize("cap", [None, "", "0", "10", "garbage,1", "0,,1"])
+def test_camera_frequency_requires_advertised_target(monkeypatch, cap):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    caps = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, power_line_frequency_mode_range=cap
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    monkeypatch.setattr(client, "dvr_config", lambda _: pytest.fail("unexpected read"))
+    with pytest.raises(PyEzvizError, match="advertise"):
+        client.set_camera_power_line_frequency(60)
+
+
+@pytest.mark.parametrize("hz", [0, 1, 55, True, "50", 60.0])
+def test_camera_frequency_invalid_before_io(monkeypatch, hz):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
+    with pytest.raises(PyEzvizError, match="50 or 60"):
+        client.set_camera_power_line_frequency(hz)
+
+
+@pytest.mark.parametrize(
+    ("initial", "locked", "options", "should_work"),
+    [
+        (1, True, "1,3", True),
+        (3, False, "1,3", True),
+        (3, True, "1,3", True),
+        (0, True, "0,1,3", False),
+        (2, False, "1,2,3", False),
+        (1, True, "1", False),
+        (1, True, "1,13", False),
+        (1, True, "1,3,bad", False),
+        (1, True, None, False),
+    ],
+)
+def test_camera_white_balance_lock(monkeypatch, initial, locked, options, should_work):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    caps = EzvizLanIpcFrontParameterAbility(has_camera_para=True, white_balance_mode_range=options)
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    raw = bytearray(range(152))
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[20] = initial
+    expected = raw[:]
+    expected[20] = 3 if locked else 1
+    writes = []
+
+    def write(template):
+        writes.append(template)
+        raw[:] = template.body_tail
+
+    monkeypatch.setattr(client, "dvr_config", lambda _: bytes(raw))
+    monkeypatch.setattr(client, "execute_template", write)
+    if should_work:
+        assert client.set_camera_white_balance_locked(locked).raw == expected
+    else:
+        with pytest.raises(PyEzvizError, match=r"advertise|starting value"):
+            client.set_camera_white_balance_locked(locked)
+    assert len(writes) == int(should_work and initial != expected[20])
+
+
+def test_camera_white_balance_rejects_non_boolean_before_io(monkeypatch):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
+    with pytest.raises(PyEzvizError, match="boolean"):
+        client.set_camera_white_balance_locked(1)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("size", [108, 109, 110, 111, 112, 152])
+def test_camera_dnr_fields_respect_reported_size(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[108:112] = bytes([2, 50, 41, 73])
+    cfg = ezviz_lan_camera_param_config(raw)
+    assert cfg.digital_noise_reduction_mode == (2 if size > 108 else None)
+    assert cfg.digital_noise_reduction_level == (50 if size > 109 else None)
+    assert cfg.digital_noise_spatial_level == (41 if size > 110 else None)
+    assert cfg.digital_noise_temporal_level == (73 if size > 111 else None)
+
+
+@pytest.mark.parametrize(
+    ("mode", "current", "target", "ok"),
+    [(1, 50, 51, True), (1, 51, 50, True), (1, 50, 50, True), (0, 50, 51, False),
+     (2, 50, 51, False), (1, 49, 51, False), (1, 50, 52, False)],
+)
+def test_normal_dnr_guarded_update(monkeypatch, mode, current, target, ok):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    caps = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, digital_noise_reduction_enable_range="0,1,2",
+        digital_noise_reduction_level=EzvizLanIpcFrontParameterRange(minimum=50, maximum=51),
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    raw = bytearray(range(152))
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[108:110] = bytes([mode, current])
+    expected = raw[:]
+    expected[109] = target
+    writes = []
+
+    def write(template):
+        writes.append(template)
+        raw[:] = template.body_tail
+
+    monkeypatch.setattr(client, "dvr_config", lambda _: bytes(raw))
+    monkeypatch.setattr(client, "execute_template", write)
+    if ok:
+        assert client.set_camera_normal_dnr_level(target).raw == expected
+    else:
+        with pytest.raises(PyEzvizError, match=r"mode|starting value|advertise"):
+            client.set_camera_normal_dnr_level(target)
+    assert len(writes) == int(ok and current != target)
+
+
+@pytest.mark.parametrize("size", [12, 13, 14, 152])
+def test_camera_gain_fields_respect_declared_size(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[12:14] = bytes([100, 0])
+    image = ezviz_lan_camera_param_config(raw)
+    assert image.gain_level == (100 if size > 12 else None)
+    assert image.user_gain_level == (0 if size > 13 else None)
+
+
+@pytest.mark.parametrize("size", [32, 33, 34, 35, 36, 152])
+def test_configured_exposure_is_complete_big_endian_field(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[32:36] = (10000).to_bytes(4, "big")
+    raw[36:40] = (42).to_bytes(4, "big")
+    cfg = ezviz_lan_camera_param_config(raw)
+    assert cfg.configured_exposure_time_us == (10000 if size >= 36 else None)
+
+
+@pytest.mark.parametrize(
+    ("mode", "size", "expected"),
+    [(1, 36, 10000), (0, 152, None), (255, 152, None), (1, 35, None), (1, 28, None)],
+)
+def test_automatic_exposure_ceiling_requires_auto_mode_and_complete_time(mode, size, expected):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[28] = mode
+    raw[32:36] = (10000).to_bytes(4, "big")
+    raw[36:40] = (42).to_bytes(4, "big")
+    assert ezviz_lan_camera_param_config(raw).automatic_exposure_ceiling_us == expected
+
+
+@pytest.mark.parametrize("size", [21, 22, 23, 152])
+def test_manual_white_balance_gains_respect_declared_size(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[20:23] = bytes([1, 0, 47])
+    cfg = ezviz_lan_camera_param_config(raw)
+    assert cfg.manual_white_balance_red_gain == (0 if size >= 22 else None)
+    assert cfg.manual_white_balance_blue_gain == (47 if size >= 23 else None)
+
+
+def test_local_reboot_requires_confirmation_before_connecting() -> None:
+    def unexpected(*args: object) -> None:
+        pytest.fail("No socket should be opened")
+
+    client = HcNetSdkPurePythonClient(
+        HcNetSdkLanEndpoint(serial="C00000001", host="192.0.2.10"),
+        "synthetic",
+        socket_factory=unexpected,
+    )
+    with pytest.raises(PyEzvizError, match="confirm=True"):
+        client.reboot_camera()
+
+
+def _reboot_test_client(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    expected_serial: str,
+    serial_field: bytes,
+    login_status: int,
+    control: _FakeSocket,
+) -> tuple[HcNetSdkPurePythonClient, _FakeSocket, list[_FakeSocket]]:
+    login = _FakeSocket(
+        [
+            build_hcnetsdk_tcp_frame(
+                HCNETSDK_COMMAND_PORT_TEST_SESSION_ID + serial_field,
+                field_4=0x10A24BF1,
+                field_8=login_status,
+            ),
+        ]
+    )
+    # Login cryptography is tested separately. Feed the real session parser
+    # device-shaped status and identity bytes; do not generate a key for a mock.
+    def scripted_login(
+        transport: HcNetSdkCommandPortClient, **_kwargs: object
+    ) -> HcNetSdkCommandPortLoginSession:
+        transport.connect()
+        return parse_hcnetsdk_command_port_login_session(
+            parse_hcnetsdk_tcp_frame(build_hcnetsdk_tcp_frame()),
+            transport.read_tcp_frame(max_frame_bytes=4096),
+            challenge=b"0123456789abcdef0123456789abcdef",
+        )
+
+    monkeypatch.setattr(HcNetSdkCommandPortClient, "login", scripted_login)
+    sockets = [login, control]
+
+    def connect(address: tuple[str, int], timeout: float | None) -> _FakeSocket:
+        assert address == ("192.0.2.10", 8000)
+        return sockets.pop(0)
+
+    client = HcNetSdkPurePythonClient(
+        HcNetSdkLanEndpoint(serial=expected_serial, host="192.0.2.10"),
+        "synthetic",
+        local_ip="192.0.2.56",
+        socket_factory=connect,
+    )
+    return client, login, sockets
+
+
+@pytest.mark.parametrize(
+    ("expected_serial", "login_status", "reply", "error"),
+    [
+        ("C00000001", 1, build_hcnetsdk_tcp_frame(field_8=1), None),
+        ("LC1C-C00000001", 1, build_hcnetsdk_tcp_frame(field_8=1), None),
+        ("C00000002", 1, b"", "serial"),
+        ("001", 1, b"", "serial"),
+        ("", 1, b"", "serial"),
+        ("C00000001", 23, b"", "login"),
+        ("C00000001", 1, build_hcnetsdk_tcp_frame(field_8=23), "status 23"),
+        ("C00000001", 1, b"", "outcome unknown"),
+        ("C00000001", 1, bytes(8), "outcome unknown"),
+        ("C00000001", 1, bytes(8) + bytes.fromhex("0000000100000000"), "outcome unknown"),
+        ("C00000001", 1, build_hcnetsdk_tcp_frame(b"extra", field_8=1), "outcome unknown"),
+    ],
+)
+def test_local_reboot_checks_identity_and_never_replays(
+    monkeypatch: pytest.MonkeyPatch,
+    expected_serial: str,
+    login_status: int,
+    reply: bytes,
+    error: str | None,
+) -> None:
+    control = _FakeSocket([reply])
+    client, login, sockets = _reboot_test_client(
+        monkeypatch,
+        expected_serial=expected_serial,
+        serial_field=b"LC1C-C00000001\x00",
+        login_status=login_status,
+        control=control,
+    )
+    if error is None:
+        assert client.reboot_camera(confirm=True) is True
+    else:
+        with pytest.raises(PyEzvizError, match=error):
+            client.reboot_camera(confirm=True)
+    if error in ("serial", "login"):
+        assert not control.sent
+        assert login.closed == bool(expected_serial)
+        assert sockets == ([control] if expected_serial else [login, control])
+        return
+    assert login.closed and control.closed and not sockets
+    (sent,) = control.sent
+    frame = parse_hcnetsdk_tcp_frame(sent)
+    assert frame.header.field_12 == 0x30900
+    assert frame.header.total_length == 32
+    assert frame.body[4:] == HCNETSDK_COMMAND_PORT_TEST_SESSION_ID + bytes(8)
+
+
+@pytest.mark.parametrize("serial_field", [b"LC1C-C000\xff00001", b"LC1C-\nC00000001"])
+def test_local_reboot_requires_intact_printable_login_serial(
+    monkeypatch: pytest.MonkeyPatch, serial_field: bytes
+) -> None:
+    control = _FakeSocket([])
+    client, login, sockets = _reboot_test_client(
+        monkeypatch,
+        expected_serial="C00000001", serial_field=serial_field, login_status=1, control=control
+    )
+    with pytest.raises(PyEzvizError, match="serial"):
+        client.reboot_camera(confirm=True)
+    assert login.closed and sockets == [control] and not control.sent
+
+
+@pytest.mark.parametrize("failure", ["write", "read"])
+def test_local_reboot_transport_failure_is_ambiguous_and_not_retried(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    class FailingSocket(_FakeSocket):
+        def sendall(self, data: bytes) -> None:
+            super().sendall(data)
+            if failure == "write":
+                raise BrokenPipeError("write interrupted")
+
+        def recv(self, length: int) -> bytes:
+            raise ConnectionResetError("read interrupted")
+
+    control = FailingSocket([])
+    client, login, sockets = _reboot_test_client(
+        monkeypatch,
+        expected_serial="C00000001", serial_field=b"C00000001", login_status=1, control=control
+    )
+    with pytest.raises(PyEzvizError, match="outcome unknown") as caught:
+        client.reboot_camera(confirm=True)
+    assert isinstance(caught.value.__cause__, OSError)
+    assert login.closed and control.closed and not sockets
+    assert len(control.sent) == 1

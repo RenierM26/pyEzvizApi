@@ -5,10 +5,9 @@ The EZVIZ Android app uses two different device-control families:
 * CAS cloud commands for app-style operations such as defence/PTZ/switch.
 * Hikvision HCNetSDK LAN operations for local device management.
 
-This module intentionally starts with the parts that are known from APK
-inspection and safe to exercise: endpoint metadata, read-oriented SDK command
-IDs, light port classification, and SADP XML response parsing. It does not
-attempt to brute-force credentials or send state-changing device commands.
+Discovery and configuration reads do not change device settings. Explicit setters
+and management actions use authenticated device commands; a reboot interrupts
+streams and requires confirmation.
 """
 
 from __future__ import annotations
@@ -50,6 +49,15 @@ from pyezvizapi.exceptions import (
     EzvizLocalSdkStreamClosed,
     PyEzvizError,
 )
+from pyezvizapi.streaming.local.hcnetsdk.constants import (
+    HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
+)
+from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import _advertised_image_codes
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
     IterableMediaPacketSource,
@@ -4859,7 +4867,20 @@ def hcnetsdk_stdxml_isapi_command_port(  # noqa: PLR0913
 # Verified write layouts; the legacy OSD field is not the V40 field.
 _CAMERA_PARAM_WRITE_COMMAND = 0x111095
 _CAMERA_PARAM_WIRE_SIZE = 152
-_CAMERA_MIRROR_OFFSET = 0x76
+# IPC_FRONT_PARAMETER_V20.xml, Exposure/ExposureSet: fixed LC1C shutter presets.
+_EXPOSURE_PRESET_US = {
+    4: 40000,
+    5: 20000,
+    6: 10000,
+    7: 4000,
+    8: 2000,
+    9: 1333,
+    10: 1000,
+    11: 500,
+    12: 250,
+    13: 100,
+    14: 10,
+}
 _VIDEO_EFFECT_OFFSETS = {"brightness": 4, "contrast": 5, "sharpness": 6, "saturation": 7}
 _AUDIO_INPUT_WRITE_COMMAND = 0x113202
 _AUDIO_INPUT_VOLUME_OFFSET = 1
@@ -4868,7 +4889,13 @@ _AUDIO_OUTPUT_WIRE_SIZE = 68
 _AUDIO_OUTPUT_VOLUME_OFFSET = 4
 _LEGACY_PICTURE_WRITE_COMMAND = 0x110011
 _LEGACY_PICTURE_WIRE_SIZE = 0x7B0
+# g_fConV30PicCfg translates the packed wire record to NET_DVR_PICCFG_V30.
+# Native timestamp coordinates (0x1e00/0x1e02) are not wire offsets.
+_LEGACY_PICTURE_NAME_VISIBLE_OFFSET = 0x68
 _LEGACY_PICTURE_OSD_OFFSET = 0x78C
+_LEGACY_PICTURE_TIMESTAMP_XY_OFFSET = 0x790
+_LEGACY_PICTURE_TIMESTAMP_MAX_X = 704
+_LEGACY_PICTURE_TIMESTAMP_MAX_Y = 576
 
 
 class HcNetSdkPurePythonClient:
@@ -4922,6 +4949,67 @@ class HcNetSdkPurePythonClient:
             monotonic=monotonic,
             deadline=deadline,
         )
+
+    def reboot_camera(self, *, confirm: bool = False) -> bool:
+        """Request a whole-device LAN reboot once; True means acknowledged, not recovered.
+
+        Requires an explicit confirmation and a matching serial from this login.
+        A lost acknowledgment is ambiguous: check the camera, do not replay.
+        """
+        if confirm is not True:
+            raise PyEzvizError("Camera reboot requires confirm=True")
+        serial = self.endpoint.serial
+        if not serial or not serial.strip():
+            raise PyEzvizError("Camera reboot requires an expected device serial")
+        with (
+            self._settings_lock,
+            closing(
+                HcNetSdkCommandPortClient(
+                    self.endpoint, timeout=self.timeout, socket_factory=self.socket_factory
+                )
+            ) as login,
+        ):
+            session = login.login(
+                password=self.password,
+                username=self.username,
+                local_ip=self.local_ip,
+                rsa_key=self.rsa_key,
+                max_frame_bytes=4096,
+            )
+            if session.second_response.header.field_8 != 1:
+                raise PyEzvizError("Camera reboot login was not acknowledged")
+            # The shared login parser tolerates non-ASCII bytes for display. Do not
+            # let a lossy or control-character-bearing identifier authorize a reboot.
+            wire_serial = session.second_response.body[4:48].split(b"\x00", 1)[0]
+            if not re.fullmatch(rb"[ -~]+", wire_serial):
+                raise PyEzvizError("Camera reboot refused: malformed login serial")
+            # HikSDK may prefix the nine-character EZVIZ serial with model/build data.
+            if session.serial != serial and not (
+                re.fullmatch(r"[A-Za-z0-9]{9}", serial) and session.serial.endswith(serial)
+            ):
+                raise PyEzvizError("Camera reboot refused: login serial does not match")
+            request = HcNetSdkCommandPortControlTemplate(0x30900).to_frame(
+                session_id=session.session_id,
+                auth_seed=session.auth_seed,
+                key=session.challenge,
+                local_ip=self.local_ip or str(login.sock.getsockname()[0]),
+            )
+            with closing(
+                HcNetSdkCommandPortClient(
+                    self.endpoint, timeout=self.timeout, socket_factory=self.socket_factory
+                )
+            ) as control:
+                control.connect()
+                try:
+                    control.send_command_frame(request)
+                    ack = control.read_tcp_frame(max_frame_bytes=16, allow_short_ack=False)
+                except (OSError, PyEzvizError) as err:
+                    raise PyEzvizError(
+                        "Camera reboot outcome unknown; check the device before retrying"
+                    ) from err
+            if ack.header.field_8 != 1:
+                raise PyEzvizError(f"Camera rejected reboot (status {ack.header.field_8})")
+            return True
 
     def device_ability(self, request: HcNetSdkDeviceAbilityRequest) -> bytes:
         """Read ``NET_DVR_GetDeviceAbility`` through pure Python command-port IO."""
@@ -5095,35 +5183,300 @@ class HcNetSdkPurePythonClient:
             raise PyEzvizError("Unknown camera video effect")
         return self._set_camera_param_byte(offsets[effect], level, 100)
 
+    def set_camera_video_effects(
+        self, *, brightness: int, contrast: int, sharpness: int, saturation: int
+    ) -> EzvizLanCameraParamConfig:
+        """Apply four picture levels in one configuration write and verify the full readback."""
+        levels = {
+            "brightness": brightness,
+            "contrast": contrast,
+            "sharpness": sharpness,
+            "saturation": saturation,
+        }
+        return self._set_camera_param_bytes(
+            tuple((_VIDEO_EFFECT_OFFSETS[name], value, 100) for name, value in levels.items())
+        )
+
     def set_camera_day_night_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the native day/night mode (0-3), preserving the existing schedule."""
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, mode, 3)
 
+    def set_camera_day_night_schedule(
+        self, *, begin: tuple[int, int, int], end: tuple[int, int, int]
+    ) -> EzvizLanCameraParamConfig:
+        """Select timed imaging with native (hour, minute, second) endpoints.
+
+        Preserve thresholds and unrelated settings. This is not a lamp timer.
+        """
+        for clock in (begin, end):
+            if (
+                not isinstance(clock, tuple)
+                or len(clock) != 3
+                or any(
+                    type(part) is not int or not 0 <= part <= limit
+                    for part, limit in zip(clock, (23, 59, 59), strict=True)
+                )
+            ):
+                raise PyEzvizError("Expected an (hour, minute, second) tuple in 24-hour time")
+        if begin == end:
+            raise PyEzvizError("Day/night schedule endpoints must differ")
+        if self.ipc_front_parameter_ability().timed_day_night_supported is not True:
+            raise PyEzvizError("Camera does not advertise timed day/night imaging")
+        base = HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET
+        return self._set_camera_param_bytes(
+            (
+                (base, 3, 3),
+                (base + 2, begin[0], 23),
+                (base + 3, end[0], 23),
+                (base + 7, begin[1], 59),
+                (base + 8, begin[2], 59),
+                (base + 9, end[1], 59),
+                (base + 10, end[2], 59),
+            )
+        )
+
+    def set_camera_power_line_frequency(self, hz: int) -> EzvizLanCameraParamConfig:
+        """Set advertised 50/60 Hz anti-flicker mode and verify the whole CCD record."""
+        if type(hz) is not int or hz not in (50, 60):
+            raise PyEzvizError("Expected power-line frequency in Hz: 50 or 60")
+        mode = int(hz == 60)
+        caps = self.ipc_front_parameter_ability()
+        options = _advertised_image_codes(caps.power_line_frequency_mode_range)
+        if not caps.has_camera_para or mode not in options:
+            raise PyEzvizError("Camera did not advertise the requested power-line frequency")
+        return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET, mode, 1)
+
+    def set_camera_white_balance_locked(self, locked: bool) -> EzvizLanCameraParamConfig:
+        """Switch between AWB1 and locked white balance; leave manual gains alone."""
+        if type(locked) is not bool:
+            raise PyEzvizError("Expected a boolean white-balance lock")
+        mode = 3 if locked else 1
+        caps = self.ipc_front_parameter_ability()
+        options = _advertised_image_codes(caps.white_balance_mode_range)
+        if not caps.has_camera_para or not {1, 3}.issubset(options):
+            raise PyEzvizError("Camera did not advertise both automatic and locked white balance")
+        return self._set_camera_param_bytes(
+            ((HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET, mode, 3),),
+            allowed_start=(1, 3),
+        )
+
+    def set_camera_normal_dnr_level(self, level: int) -> EzvizLanCameraParamConfig:
+        """Adjust image noise reduction only when normal mode is already selected."""
+        if type(level) is not int or not 0 <= level <= 255:
+            raise PyEzvizError("Expected an integer DNR level from 0 to 255")
+        caps = self.ipc_front_parameter_ability()
+        modes = _advertised_image_codes(caps.digital_noise_reduction_enable_range)
+        bounds = caps.digital_noise_reduction_level
+        low, high = bounds.minimum, bounds.maximum
+        if (
+            not caps.has_camera_para
+            or 1 not in modes
+            or not bounds.supported
+            or not 0 <= low <= level <= high <= 255
+        ):
+            raise PyEzvizError("Camera did not advertise the requested normal DNR level")
+        return self._set_camera_param_bytes(
+            ((HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 1, level, high),),
+            allowed_start=tuple(range(low, high + 1)),
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET, 1),
+        )
+
+    def _set_advertised_image_byte(
+        self,
+        value: int,
+        offset: int,
+        advertised: str | EzvizLanIpcFrontParameterRange | None,
+        *,
+        required_mode: tuple[int, int] | None = None,
+        restrict: tuple[int, ...] = (),
+    ) -> EzvizLanCameraParamConfig:
+        if isinstance(advertised, str):
+            options = _advertised_image_codes(advertised)
+        elif isinstance(advertised, EzvizLanIpcFrontParameterRange) and (
+            0 <= advertised.minimum < advertised.maximum <= 255
+        ):
+            options = tuple(range(advertised.minimum, advertised.maximum + 1))
+        else:
+            options = ()
+        if restrict:
+            options = tuple(n for n in options if n in restrict)
+        if type(value) is not int or value not in options:
+            raise PyEzvizError("Camera did not advertise the requested imaging value")
+        return self._set_camera_param_bytes(
+            ((offset, value, max(options)),),
+            allowed_start=options,
+            required_mode=required_mode,
+        )
+
+    def set_camera_dnr_mode(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set advertised image noise-reduction mode without changing stored strengths."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
+            caps.digital_noise_reduction_enable_range if caps.has_camera_para else None,
+            restrict=(0, 1, 2),
+        )
+
+    def set_camera_dnr_spatial_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set spatial noise reduction only in active expert mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 2,
+            caps.digital_noise_spectral_level if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET, 2),
+        )
+
+    def set_camera_dnr_temporal_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set temporal noise reduction only in active expert mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 3,
+            caps.digital_noise_temporal_level if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET, 2),
+        )
+
+    def set_camera_day_to_night_threshold(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the advertised day-to-night threshold in automatic imaging mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 4,
+            caps.day_to_night_filter_level_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, 2),
+        )
+
+    def set_camera_night_to_day_threshold(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the advertised night-to-day threshold in automatic imaging mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 5,
+            caps.night_to_day_filter_level_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, 2),
+        )
+
+    def set_camera_day_night_filter_time(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the native auto day/night filter-time value."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 6,
+            caps.day_night_filter_time if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, 2),
+        )
+
+    def set_camera_backlight_mode(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set an advertised standard BLC region only when WDR is already off."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_BACKLIGHT_OFFSET,
+            caps.backlight_mode_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET, 0),
+            restrict=(0, 1, 2, 3, 4, 5),
+        )
+
+    def set_camera_wdr_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set level one only when WDR is enabled."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET + 1,
+            caps.wdr_level_1_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET, 1),
+        )
+
+    def _read_exact_camera_param_config(self) -> EzvizLanCameraParamConfig:
+        # The public decoder intentionally discards bytes beyond the declared size.
+        raw = self.dvr_config(ezviz_lan_video_effect_get_config_request(1, 1))
+        if len(raw) != _CAMERA_PARAM_WIRE_SIZE or int.from_bytes(raw[:4], "big") != len(raw):
+            raise PyEzvizError("Unsupported camera configuration layout for writes")
+        return ezviz_lan_camera_param_config(raw)
+
+    def set_camera_automatic_exposure_ceiling_us(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set a device-advertised fixed ceiling without switching the exposure mode."""
+        if type(value) is not int or value not in _EXPOSURE_PRESET_US.values():
+            raise PyEzvizError("Expected a documented automatic exposure ceiling in microseconds")
+        with self._settings_lock:
+            caps = self.ipc_front_parameter_ability()
+            if not caps.has_camera_para or 1 not in _advertised_image_codes(
+                caps.exposure_mode_range
+            ):
+                raise PyEzvizError("Camera did not advertise automatic exposure mode")
+            codes = _advertised_image_codes(caps.exposure_set_range)
+            allowed = {_EXPOSURE_PRESET_US[code] for code in codes if code in _EXPOSURE_PRESET_US}
+            if value not in allowed:
+                raise PyEzvizError("Camera did not advertise the requested exposure ceiling")
+            before = self._read_exact_camera_param_config()
+            if before.exposure_mode != 1:
+                raise PyEzvizError("Camera is not in automatic exposure mode")
+            original = before.automatic_exposure_ceiling_us
+            if original not in allowed:
+                raise PyEzvizError("Camera did not advertise its starting exposure ceiling")
+            if value == original:
+                return before
+            offset = HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 4
+            payload = bytearray(before.raw)
+            payload[offset : offset + 4] = value.to_bytes(4, "big")
+            return self._write_verified_config(
+                _CAMERA_PARAM_WRITE_COMMAND,
+                bytes(payload),
+                self._read_exact_camera_param_config,
+                "Camera exposure configuration read-back did not match",
+                name="SET_CAMERA_PARAM_CFG",
+            )
+
+    def set_camera_gain_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the advertised image gain level under automatic exposure."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET,
+            caps.gain_level if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET, 1),
+        )
+
     def set_camera_mirror_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the default camera's native mirror mode (0-3) and read it back."""
-        return self._set_camera_param_byte(_CAMERA_MIRROR_OFFSET, mode, 3)
+        return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET, mode, 3)
 
     def _set_camera_param_byte(
         self, offset: int, value: int, maximum: int
     ) -> EzvizLanCameraParamConfig:
-        if type(value) is not int or not 0 <= value <= maximum:
-            raise PyEzvizError(f"Camera configuration value must be an integer from 0 to {maximum}")
+        return self._set_camera_param_bytes(((offset, value, maximum),))
+
+    def _set_camera_param_bytes(
+        self,
+        changes: tuple[tuple[int, int, int], ...],
+        *,
+        allowed_start: tuple[int, ...] = (),
+        required_mode: tuple[int, int] | None = None,
+    ) -> EzvizLanCameraParamConfig:
+        for _, value, maximum in changes:
+            if type(value) is not int or not 0 <= value <= maximum:
+                raise PyEzvizError(
+                    f"Camera configuration value must be an integer from 0 to {maximum}"
+                )
         with self._settings_lock:
-            before = self.camera_param_config()
-            # The native 1068 dispatcher uses the complete 152-byte wire structure.
-            wire_size = _CAMERA_PARAM_WIRE_SIZE
-            if len(before.raw) != wire_size or int.from_bytes(before.raw[:4], "big") != wire_size:
-                raise PyEzvizError("Unsupported camera configuration layout for writes")
-            if before.raw[offset] > maximum:
-                raise PyEzvizError("Device did not report a recognized starting value")
-            if before.raw[offset] == value:
-                return before
+            before = self._read_exact_camera_param_config()
+            if required_mode is not None and before.raw[required_mode[0]] != required_mode[1]:
+                raise PyEzvizError("Camera is not in the required imaging mode")
             payload = bytearray(before.raw)
-            payload[offset] = value
+            for offset, value, maximum in changes:
+                if before.raw[offset] > maximum or (
+                    allowed_start and before.raw[offset] not in allowed_start
+                ):
+                    raise PyEzvizError("Device did not report a recognized starting value")
+                payload[offset] = value
+            if payload == before.raw:
+                return before
             return self._write_verified_config(
                 _CAMERA_PARAM_WRITE_COMMAND,
                 bytes(payload),
-                self.camera_param_config,
+                self._read_exact_camera_param_config,
                 "Camera configuration read-back did not match",
                 name="SET_CAMERA_PARAM_CFG",
             )
@@ -5133,6 +5486,16 @@ class HcNetSdkPurePythonClient:
         return ezviz_lan_wifi_connect_status(
             self.dvr_config(ezviz_lan_wifi_connect_status_request(1, channel=channel))
         )
+
+    def audio_input_noise_filter(self) -> bool:
+        """Read the configured microphone filter flag; this does not measure noise."""
+        raw = self.dvr_config(ezviz_lan_audio_input_get_config_request(1, 1))
+        if len(raw) != HCNETSDK_AUDIO_INPUT_PARAM_SIZE:
+            raise PyEzvizError("Unsupported microphone configuration layout")
+        flag = ezviz_lan_audio_input_param(raw).noise_filter_enabled
+        if flag not in (0, 1):
+            raise PyEzvizError("Unrecognized microphone noise filter value")
+        return bool(flag)
 
     def set_audio_input_volume(self, volume: int) -> EzvizLanAudioInputParam:
         """Set local microphone volume; the device may share it across lenses."""
@@ -5255,48 +5618,110 @@ class HcNetSdkPurePythonClient:
 
     def picture_config(self, channel: int = 1) -> EzvizLanPictureConfig:
         """Read and parse traced ``NET_DVR_PICCFG_V40`` output."""
-        return ezviz_lan_picture_config(
+        return self._decode_picture_reply(
             self.dvr_config(ezviz_lan_pic_config_get_request(1, channel))
         )
 
     def picture_config_v30(self, channel: int = 1) -> EzvizLanPictureConfig:
         """Read and parse traced legacy ``NET_DVR_PICCFG_V30`` output."""
-        return ezviz_lan_picture_config(
+        return self._decode_picture_reply(
             self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, channel))
         )
 
+    @staticmethod
+    def _decode_picture_reply(raw: bytes) -> EzvizLanPictureConfig:
+        picture = ezviz_lan_picture_config(raw)
+        # Both SDK request variants use 0x110010. g_fConV30PicCfg relocates
+        # the contiguous hide/OSD tail from the 0x7b0-byte wire layout.
+        if picture.declared_size == _LEGACY_PICTURE_WIRE_SIZE:
+            shift = _LEGACY_PICTURE_OSD_OFFSET - HCNETSDK_PIC_CFG_SHOW_OSD_OFFSET
+            return replace(picture, _tail_shift=shift)
+        return picture
+
     def osd_visible(self) -> bool:
         """Read OSD visibility from the default channel's legacy picture configuration."""
-        return bool(self._legacy_osd_value(self.picture_config_v30().raw))
+        return self._picture_flag(_LEGACY_PICTURE_OSD_OFFSET)
 
     def set_osd_visible(self, visible: bool) -> None:
         """Set legacy OSD visibility; firmware may share this across lenses."""
-        if type(visible) is not bool:
-            raise PyEzvizError("OSD visibility must be a boolean")
+        self._set_picture_flag(_LEGACY_PICTURE_OSD_OFFSET, visible)
+
+    def camera_name_visible(self) -> bool:
+        """Read the camera-name overlay flag, independently of the timestamp."""
+        return self._picture_flag(_LEGACY_PICTURE_NAME_VISIBLE_OFFSET)
+
+    def set_camera_name_visible(self, visible: bool) -> None:
+        """Show or hide the default channel's stored name without changing its text."""
+        self._set_picture_flag(_LEGACY_PICTURE_NAME_VISIBLE_OFFSET, visible)
+
+    def timestamp_position(self) -> tuple[int, int]:
+        """Read the stored timestamp origin in the legacy 704 by 576 coordinate space."""
+        return self._picture_timestamp_xy(self._legacy_picture_raw())
+
+    def set_timestamp_position(self, x: int, y: int) -> None:
+        """Move the default channel's timestamp without changing overlay visibility."""
+        self._validate_timestamp_xy(x, y)
         with self._settings_lock:
-            before = self.picture_config_v30().raw
-            if self._legacy_osd_value(before) == visible:
+            raw = self._legacy_picture_raw()
+            if self._picture_timestamp_xy(raw) == (x, y):
                 return
-            offset = _LEGACY_PICTURE_OSD_OFFSET
-            payload = before[:offset] + int(visible).to_bytes(4, "big") + before[offset + 4 :]
-            self._write_verified_config(
-                _LEGACY_PICTURE_WRITE_COMMAND,
-                payload,
-                self.picture_config_v30,
-                "OSD configuration read-back did not match",
-                channel=1,
+            self._write_picture_field(
+                raw,
+                _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET,
+                x.to_bytes(2, "big") + y.to_bytes(2, "big"),
             )
 
     @staticmethod
-    def _legacy_osd_value(raw: bytes) -> int:
+    def _validate_timestamp_xy(x: int, y: int) -> None:
+        if type(x) is not int or not 0 <= x <= _LEGACY_PICTURE_TIMESTAMP_MAX_X:
+            raise PyEzvizError("Timestamp x must be an integer from 0 to 704")
+        if type(y) is not int or not 0 <= y <= _LEGACY_PICTURE_TIMESTAMP_MAX_Y:
+            raise PyEzvizError("Timestamp y must be an integer from 0 to 576")
+
+    @classmethod
+    def _picture_timestamp_xy(cls, raw: bytes) -> tuple[int, int]:
+        offset = _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET
+        x = int.from_bytes(raw[offset : offset + 2], "big")
+        y = int.from_bytes(raw[offset + 2 : offset + 4], "big")
+        cls._validate_timestamp_xy(x, y)
+        return x, y
+
+    def _legacy_picture_raw(self) -> bytes:
+        return self._read_exact_legacy_picture_config().raw
+
+    def _read_exact_legacy_picture_config(self) -> EzvizLanPictureConfig:
+        raw = self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, 1))
         wire_size = _LEGACY_PICTURE_WIRE_SIZE
         if len(raw) != wire_size or int.from_bytes(raw[:4], "big") != wire_size:
             raise PyEzvizError("Unsupported legacy picture configuration layout")
-        offset = _LEGACY_PICTURE_OSD_OFFSET
+        return self._decode_picture_reply(raw)
+
+    @staticmethod
+    def _picture_flag_value(raw: bytes, offset: int) -> bool:
         value = int.from_bytes(raw[offset : offset + 4], "big")
         if value not in (0, 1):
             raise PyEzvizError("Device did not report binary OSD visibility")
-        return value
+        return bool(value)
+
+    def _picture_flag(self, offset: int) -> bool:
+        return self._picture_flag_value(self._legacy_picture_raw(), offset)
+
+    def _set_picture_flag(self, offset: int, visible: bool) -> None:
+        if type(visible) is not bool:
+            raise PyEzvizError("OSD visibility must be a boolean")
+        with self._settings_lock:
+            raw = self._legacy_picture_raw()
+            if self._picture_flag_value(raw, offset) != visible:
+                self._write_picture_field(raw, offset, int(visible).to_bytes(4, "big"))
+
+    def _write_picture_field(self, raw: bytes, offset: int, replacement: bytes) -> None:
+        self._write_verified_config(
+            _LEGACY_PICTURE_WRITE_COMMAND,
+            raw[:offset] + replacement + raw[offset + len(replacement) :],
+            self._read_exact_legacy_picture_config,
+            "OSD configuration read-back did not match",
+            channel=1,
+        )
 
     def wifi_config_summary(self) -> EzvizLanDvrConfigSummary:
         """Read a traced ``NET_DVR_WIFI_CFG`` buffer as a non-secret summary."""
@@ -5404,6 +5829,25 @@ class HcNetSdkPurePythonClient:
             socket_factory=self.socket_factory,
             rsa_key=self.rsa_key,
         )
+
+    def ipc_capabilities(self) -> dict[str, Any]:
+        """Read advertised IPC capabilities, not current service states.
+
+        Return the contents of Capabilities unchanged, including unknown keys
+        and empty sections. A missing flag means not reported.
+        """
+        response = self.stdxml_isapi_request("GET", "/ISAPI/EZVIZ/IPC/capabilities?format=json")
+        if not response.succeeded:
+            raise PyEzvizError("HCNetSDK IPC capability read failed (no capability document)")
+        document = response.json()
+        capabilities = document.get("Capabilities")
+        if not isinstance(capabilities, dict):
+            raise PyEzvizError("HCNetSDK response lacks a Capabilities object")
+        # STDXML transport success means nonempty output, not device acceptance.
+        status = document.get("statusCode", 1)
+        if type(status) is not int or status != 1:
+            raise PyEzvizError("HCNetSDK IPC capability read failed (device status)")
+        return capabilities
 
     def services_switch_get(
         self,

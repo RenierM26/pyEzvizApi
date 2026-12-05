@@ -2136,9 +2136,13 @@ def _xml_child_optional_int(
 def _xml_child_int_range(
     root: _owner_types.ET.Element, path: tuple[str, ...], *, _owner: _ModuleType
 ) -> _owner_types.EzvizLanIpcFrontParameterRange:
+    low = _owner._xml_child_optional_int(root, (*path, "Min"))
+    high = _owner._xml_child_optional_int(root, (*path, "Max"))
+    if low is None or high is None or low > high:
+        return _owner.EzvizLanIpcFrontParameterRange()
     return _owner.EzvizLanIpcFrontParameterRange(
-        minimum=_owner._xml_child_int(root, (*path, "Min")),
-        maximum=_owner._xml_child_int(root, (*path, "Max")),
+        minimum=low,
+        maximum=high,
         default=_owner._xml_child_optional_int(root, (*path, "Default")),
     )
 

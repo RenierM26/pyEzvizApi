@@ -7,6 +7,16 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add a direct-local basic-info query for camera identity and firmware on port 9010.
+- Add IPC capability discovery, current imaging-mode reads, grouped picture adjustments,
+  scheduled day/night imaging, 50/60 Hz anti-flicker control, white-balance lock,
+  normal and expert noise reduction, automatic day/night thresholds and filter time,
+  WDR strength, backlight region, configured gain and automatic exposure ceiling
+  controls to the port-8000 LAN client. It can also read the microphone noise
+  filter, toggle the camera-name overlay and move the timestamp.
+- Add an explicitly confirmed LAN camera reboot that checks device identity and
+  never retries a lost acknowledgment. See the [LC1C command and evidence guide](docs/lc1c-lan-commands.md).
+
 - Add opt-in Beans View account and channel-99 push support via
   `EzvizClient(..., brand="beansview")` or CLI `--brand beansview`. Branded
   push registration, saved keys, and MQTT topics stay separate from EZVIZ (#486).
@@ -49,6 +59,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and consolidate current hardware observations in the Talk route guide.
 
 ### Fixed
+
+- Report camera alarm notifications as off for global defence status 32, matching Android.
 
 - Keep HP5 and other camera status readable when the device reports an
   unknown alarm sound mode; retain the raw status value (#497).

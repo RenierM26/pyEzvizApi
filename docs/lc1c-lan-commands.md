@@ -1,0 +1,367 @@
+# LC1C LAN commands: requests, replies and evidence
+
+[Documentation index](README.md) · [Device switches](device-switches.md) · [Issue #6](https://github.com/RenierM26/pyEzvizApi/issues/6)
+
+Scope: LC1C, model CS-LC1C-A0-1F2WPFRL, firmware V5.3.4 build 240524. **Live** means an authenticated operation on that camera. **Traced** means the matching-model firmware or vendor client, not a captured successful transaction. This is not a complete list of every command on either port. A parser, a socket accepting a connection or a command listed in a multi-model SDK is not evidence that a particular camera implements it.
+
+## Choosing the right operation
+
+| If you need to… | Use | What success tells you |
+| --- | --- | --- |
+| Identify a camera without opening a stream | [Port-9010 basic info](#read-identity-without-opening-a-preview) | The reply contained the expected serial. First-time CAS credential provisioning is separate. |
+| Check imaging options or change a setting | [Port-8000 picture controls](#current-imaging-settings-and-picture-adjustments) | A capability is advertised, or a write was read back. Neither proves a visible change. |
+| Interrupt and restart the device | [Port-8000 reboot](#reboot-the-whole-camera) | The camera acknowledged the request. Confirm recovery with a fresh authenticated read. |
+
+Configuration setters read and write whole device records. Avoid concurrent edits
+from the app or a second client: readback verifies the stored result, not that
+the camera applied the update atomically. After an interrupted write, read the
+current state before deciding whether another write is needed.
+
+## Port 8000: HikSDK device management
+
+Use the authenticated HikSDK client. The paths below are request text for `NET_DVR_STDXMLConfig`, **not** URLs to open on port 8000. The numbers for configuration reads are SDK command constants, not raw network opcodes.
+
+| Request (SDK level) | LC1C response | Evidence |
+| --- | --- | --- |
+| `GET /ISAPI/EZVIZ/IPC/capabilities?format=json` | 186 bytes JSON. `Capabilities.SystemCap.ServicesSwitchCap` advertises service switching, RTSP and HikSDK (1); UPnP and WEB (0). `SystemCap.HardwareCap` and `Capabilities.ImageCap` are empty objects. | Live, native and pure Python |
+| Same GET without the query string | Native error 11; zero output and status bytes with the same 64 KiB output buffer. | Live |
+| `NET_DVR_GetDVRConfig`, device config V40 (1100) | 180-byte binary device configuration; zero alarm outputs. | Live |
+| `NET_DVR_GetDVRConfig`, channel 1, basic CCD (1067) / extended CCD (3368) | 152 / 492 bytes of imaging parameters, not a manual white-light switch. | Live |
+| `NET_DVR_GetDeviceAbility(IPC_FRONT_PARAMETER)` | 1,990 bytes of XML rooted at `CAMERAPARA`; backlight entries describe exposure. | Live |
+| `GET /ISAPI/EZVIZ/IPC/Hardware/securityLight?format=json` | Native error 23 (not supported); no output or status bytes. Same session succeeded on the root JSON GET. | Live |
+| `GET /ISAPI/EZVIZ/IPC/{System,OEM}`, bare or followed by `/capabilities` | Native error 23; no output or status bytes for all four GETs. | Live |
+| External-device (3723), supplement-light capability/config (3727/3728), switch-lamp config (412) | Native reads not supported (23); no usable settings. | Live |
+| EZVIZ-specific `SendAlarm` branch | Traced to a timed white LED request (60 seconds in this image). No captured reply or live timing test. The adjacent GetQos/SetQos operations concern network quality, not lighting. | Firmware only |
+
+### Read advertised capabilities in Python
+
+```python
+from getpass import getpass
+from pyezvizapi import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
+
+endpoint = HcNetSdkLanEndpoint(serial="YOUR_DEVICE_SERIAL", host="192.0.2.10")
+client = HcNetSdkPurePythonClient(endpoint, getpass("Device LAN password: "))
+caps = client.ipc_capabilities()
+print(caps.get("SystemCap", {}).get("ServicesSwitchCap"))
+```
+
+The method performs one capability GET via the existing authenticated transport, with no cloud fallback. It returns the contents of the `Capabilities` object, retaining unknown keys and empty sections. A missing flag is not false. An advertised service is not necessarily enabled. An empty reply, malformed JSON or a status-only document raises `PyEzvizError`, not an empty capability list.
+
+### Reboot the whole camera
+
+With the LAN client above, call `client.reboot_camera(confirm=True)` deliberately.
+This is the authenticated HikSDK management action, not a factory reset or a
+per-channel action. Expect streams and recording to be interrupted. The client
+checks the serial in the login reply and sends at most one reboot request.
+`True` means **acknowledged**, not that the camera has finished restarting.
+If the connection drops before the reply, the outcome is unknown: check
+reachability or the camera's uptime before considering another reboot.
+
+Evidence: the vendor's `NET_DVR_RebootDVR` emitted a body-less simple command
+(no operation-specific payload) on an authenticated loopback simulator.
+The native SDK accepted status 1 and failed on rejection. In a live LC1C test
+(build 240524), the Python method sent one request and received an acknowledgment.
+Relative to that request, ping and TCP port 8000 were both unreachable at 2.2 s.
+Port 8000 briefly answered at 42.3 s, but a later probe failed; an open port alone
+was not a reliable readiness check. Both ping and port 8000 answered at 108.5 s,
+and an authenticated device-config read matched the original serial at 109.3 s.
+These timings describe one restart, not a required wait. There is no automatic
+cloud fallback. The existing, separate cloud API is `EzvizClient.reboot_camera(serial)`.
+
+### Current imaging settings and picture adjustments
+
+On the default camera configuration, `client.camera_param_config()` reads the basic CCD structure (SDK command 1067). In addition to the four picture levels and day/night values, the result exposes `exposure_mode`, `white_balance_mode`, `mirror_mode` (native integers), and `power_line_frequency_hz` (50 or 60). These are current settings, not the allowed options from `ipc_front_parameter_ability()`. Shorter structures return `None` for fields they do not contain. Unknown raw modes are preserved; an unknown frequency code has no Hz mapping.
+
+```python
+image = client.camera_param_config()
+print(image.exposure_mode, image.white_balance_mode, image.power_line_frequency_hz, image.mirror_mode)
+```
+
+Read `configured_exposure_time_us` together with `exposure_mode`. In manual
+mode it is the configured exposure time; in automatic mode it is the maximum,
+not the exposure of the last frame. The retained LC1C configuration reported
+automatic mode and 10,000 µs (10 ms). Missing or partial fields return `None`.
+
+The imaging record also exposes `manual_white_balance_red_gain` and
+`manual_white_balance_blue_gain`. These are stored manual color settings, not
+the gains applied by automatic white balance. Both were zero in the retained
+LC1C record; the camera advertised automatic and locked modes, not manual.
+
+For image gain, read `gain_level` and `user_gain_level` from
+`client.camera_param_config()`. The retained LC1C record reported 100 and 0,
+respectively, under automatic exposure. These are stored native settings, not
+instantaneous sensor gain or measurements in dB. Missing fields return `None`.
+
+For image noise reduction, read `digital_noise_reduction_mode` and
+`digital_noise_reduction_level` on the same configuration. The retained LC1C
+record reported normal mode (1) and level 50. The separate
+`digital_noise_spatial_level` and `digital_noise_temporal_level` fields are
+stored expert settings, not active strengths in normal mode. Missing fields
+return `None`. Levels are native values, not percentages or writable bounds;
+the generic SDK header's normal-mode range of 0–15 does not fit this device.
+A separate authenticated port-8000 capability read on this LC1C advertised
+modes 0 (off), 1 (normal), and 2 (expert), with 0–100 for each of the normal,
+spatial and temporal levels. No defaults were reported. A configuration read
+in the same check returned normal mode at 50. Use `client.set_camera_normal_dnr_level(level)` to adjust the strength only
+while normal mode is already active. It checks the advertised range, leaves
+both expert settings untouched and verifies the complete record. A live Python
+round trip changed 50 to 51 and restored all 152 original bytes. This verified
+storage of the setting, not its visual effect or expert-mode writes.
+
+For a deliberate picture adjustment, use `client.set_camera_video_effects(brightness=50, contrast=50, sharpness=40, saturation=45)` (each an integer from 0 to 100). Unlike four separate setters, this matches the four-field LAN video-effect update modeled by the SDK. It reads a fresh 152-byte default-camera configuration, edits only the four named bytes, issues at most one write, and checks the complete configuration readback. It skips an unchanged record and rejects an unfamiliar starting layout or invalid target value. It does not change hue, night-mode scheduling, or the security floodlight. Prefer the existing single-field method when changing just one level.
+
+Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. Live Python check on this LC1C: the grouped setter changed brightness and contrast together from 50 to 51. A separate GET matched the expected 152-byte record exactly (sharpness and saturation stayed at 50, and hue was untouched). Restoring both levels to 50 reproduced all 152 original bytes. This LC1C advertises only automatic exposure, not manual exposure.
+For white balance, `client.set_camera_white_balance_locked(True)` locks the
+current balance; `False` selects AWB1. The setter requires advertised modes
+1 and 3 and refuses to replace another mode such as manual. It does not set
+red/blue gain. A live Python-client round trip on the LC1C changed only the
+white-balance mode byte and restored all 152 original configuration bytes. For anti-flicker, use
+`client.set_camera_power_line_frequency(50)` or `(60)`. It requires the device
+to advertise the requested mode and verifies the full CCD record; the value
+returned by `power_line_frequency_hz` is a setting, not a measurement.
+
+The LC1C advertised both frequencies. A live vendor SDK write from 50 to 60 Hz
+matched the target across all 152 bytes. The first restore timed out; a fresh
+session found 60 Hz still selected, restored 50 Hz and verified the full
+target built from the fresh record. On an ambiguous write, read the current
+setting before retrying. A separate live Python setter trial also changed
+50 → 60 Hz (confirmed in a fresh session). The command port temporarily
+stopped answering during restoration. After a Python restore attempt raised
+an error, a fresh native read found 50 Hz already selected, so no native
+write was sent; a Python read independently confirmed 50 Hz. This verifies
+both stored frequencies, not an uninterrupted round trip or a byte-for-byte
+comparison with the pre-frequency baseline.
+
+For scheduled day/night **imaging**, call
+`client.set_camera_day_night_schedule(begin=(7, 12, 13), end=(19, 24, 25))`.
+This selects timed mode (3). The endpoints are camera-local 24-hour times;
+equal endpoints are ambiguous and rejected. The method requires the camera
+to advertise timed mode. It preserves both thresholds, the reserved schedule
+byte, and the rest of the CCD record. Like the Android
+`apiSetDayNightConfigWithHandle` editor it sends the full record, not a separate
+request for each time. To leave timed mode while retaining the saved times,
+use `client.set_camera_day_night_mode(2)` for automatic imaging.
+
+**Live native SDK check (channel 1):** the LC1C accepted the example interval
+with both thresholds unchanged (0 and 4); all 152 readback bytes matched.
+The original automatic configuration, including both stored 00:00:00 times,
+was restored and matched byte for byte. The Python schedule setter was also exercised live with the same interval: a separate GET matched the expected 152 bytes, and restoring the original mode and stored times matched the entire pretrial record. This confirms storage, not which
+physical transition occurs at either endpoint. It is unrelated to the floodlight.
+
+SDK callers can distinguish capability from selection with `client.ipc_front_parameter_ability().timed_day_night_supported` and `client.camera_param_config().timed_day_night_active`. Both can be `None` when the respective data is absent or unrecognized. Neither reports the present optical state.
+
+### Additional verified port-8000 imaging writes
+
+Each setter below checks the camera's advertised options or range, reads the
+full CCD record, changes one field, and verifies the entire readback. Where an
+active mode is required, the setter refuses to switch modes implicitly.
+
+| Control | Python method | Live LC1C trial (then restored) |
+| --- | --- | --- |
+| DNR mode | `set_camera_dnr_mode(value)` | Normal (1) → expert (2); both strengths preserved. Off (0) was advertised but not exercised. |
+| Expert spatial and temporal strength | `set_camera_dnr_spatial_level(value)`, `set_camera_dnr_temporal_level(value)` | Each 50 → 51 independently, only in expert mode. |
+| Auto day/night switch thresholds | `set_camera_day_to_night_threshold(value)`, `set_camera_night_to_day_threshold(value)` | 0 → 1 and 4 → 5, respectively, in auto mode. |
+| Auto day/night filter time | `set_camera_day_night_filter_time(value)` | 3 → 4 native units (advertised 0–120). |
+| WDR strength | `set_camera_wdr_level(value)` | Level 1 changed 50 → 51 with WDR already enabled. Not a WDR mode or contrast change. |
+| Image gain | `set_camera_gain_level(value)` | 100 → 99 under auto exposure. This is configured gain, not a sensor measurement. |
+
+The pure-Python client verified every successful trial against the expected
+152 bytes. After the batch all 152 original bytes matched. This tests storage,
+not the optical effect. The config also exposes `max_gain_db`,
+`auto_aperture_level`, and `custom_shutter_setting` as read-only fields.
+
+**Backlight compensation:** With WDR on, even native HCNetSDK acknowledged
+region 1 but left mode 0 unchanged. With WDR verified off, the Python LAN
+write from 0 to 1 (upper region) matched all 152 expected bytes. Restoring
+mode 0 and switching WDR back on restored the entire original record.
+`set_camera_backlight_mode(value)` requires WDR already off and an advertised
+standard region (0–5); it never disables WDR for the caller. Only the 0 ↔ 1
+transition was tested live. This is an exposure control, not the floodlight.
+
+**Limits on this firmware:** Hue read as 50 but had no advertised
+range; brightness and saturation ranges are not substitutes. WDR contrast
+also had no advertised range.
+
+### Automatic exposure ceiling
+
+`client.camera_param_config().automatic_exposure_ceiling_us` reads the stored
+maximum in automatic mode and returns `None` in other or unknown modes.
+`client.set_camera_automatic_exposure_ceiling_us(20_000)` sets that maximum,
+not a fixed shutter speed. The setter requires automatic mode to be active
+and advertised, and both old and new ceilings to correspond to advertised
+fixed presets. It does not change the custom shutter field or use its range.
+
+The LC1C advertised codes 4–14. Hikvision documents the
+[ExposureSet indices](https://open.hikvision.com/hardware/XMLs/IPC_FRONT_PARAMETER.html)
+and the [corresponding microsecond values](https://open.hikvision.com/hardware/XMLs/IPC_FRONT_PARAMETER_V20.html).
+The Python LAN client changed code 6's 10,000 µs ceiling to code 5's 20,000 µs
+and verified the full returned record. Restoring 10,000 µs reproduced all
+152 original bytes. This verifies the stored limit, not per-frame exposure;
+only this pair of presets was tested live.
+
+### Camera name and timestamp overlays
+
+These methods use the default channel's legacy picture record (SDK GET 1002,
+SET 1003). Name visibility and timestamp visibility are independent. To show
+the name already stored on the camera or move the timestamp:
+
+```python
+name_was_visible = client.camera_name_visible()
+original_position = client.timestamp_position()  # (x, y), not video pixels
+client.set_camera_name_visible(True)
+client.set_timestamp_position(32, 448)
+# Restore the two original values.
+client.set_timestamp_position(*original_position)
+client.set_camera_name_visible(name_was_visible)
+```
+
+Coordinates use the SDK's 704 × 576 space regardless of stream resolution.
+On the LC1C, enabling the name and moving the timestamp from (0, 544) to
+(32, 448) were verified **both** by independent configuration reads and by
+comparing snapshots. The setters do not rename the camera, change the date
+format, or change timestamp visibility. Each live trial restored the complete
+1,968-byte wire record. Other coordinates were not exercised on this model.
+
+### Microphone noise filter (read-only)
+
+`client.audio_input_noise_filter()` returns the configured filter flag on
+channel 1, not a measurement of audio quality. On this LC1C it returned
+`False`. Attempting to enable only the filter failed full-record verification
+in Python. Native SDK command 3202 also acknowledged the change, but three
+reads over the next three seconds returned the original eight bytes (filter
+off; microphone volume 75). No audio was recorded. There is no filter setter
+in the public API on this evidence.
+
+## Port 9010: EZVIZ direct-local SDK
+
+These are SDK frame operations, not HTTP endpoints or plaintext XML sent to the port. The frame command selects the handler; an XML `OperationCode` is a device credential, **not** that selector. Never publish it with a capture.
+
+| Request | Reply / limits | Evidence |
+| --- | --- | --- |
+| Basic information, `0x3003`: XML `Request` containing `OperationCode` | Android looks for `Response` and `Result`. Model, firmware and channel count (`DevType`, `FirmwareVersion`, `ChanSum`) match the firmware response fields. Live: using CAS-provisioned device credentials, direct request 0x3003 received reply 0x3004 with header status 0. The 416-byte frame had a 352-byte body and a matching trailer digest. The body contained plaintext Response XML with Result 0, matching serial, LC1C model and firmware build 240524. No cloud relay carried the basic-info query. | Client, firmware and live |
+| Preview, `0x2011`: channel, operation code and receiver information | `0x2012`; the SDK reads the returned `Session` for stream setup. | SDK and matching preview registration |
+| Stream setup, `0x3105`: `Session`, `Rate`, `Mode` on the stream socket | `0x3106` setup reply; media is separate from the command reply. | SDK and matching stream registration |
+| Session control, `0x2013`: the existing stop helper supplies the operation code and its own accepted preview session | `0x2014`; the stop helper checks `Result=0`. The SDK also recognizes this command pair in a pre-start flow; the ID alone does not mean stop. | SDK and firmware; no new stop test on LC1C |
+| Playback family | Playback registrations are present. No LC1C footage or successful playback reply was established; the tested unit has no SD card. | Firmware only for this model |
+| Generic direct switch | Android's builder has a `Switch` element with `Channel`, `Enable`, `Type` attributes, but this operation was **not** found in the three recovered LC1C registration lists. No LC1C success reply. | Client syntax only; not an SDK feature for this model |
+
+The 9010 tables recovered for basic info, preview and playback contained 1, 3 and 9 rows, respectively. That is not a count of distinct, tested commands. The 8000 service is a different dispatcher; these tables cannot exclude a feature there. On neither port is there a verified route to the persistent manual floodlight state. Cloud switch 303 and the timed alarm should not be presented as interchangeable LAN controls.
+
+### Read identity without opening a preview
+
+With an existing device-matched CAS credential and trusted LAN endpoint, the
+getter opens one command connection. It needs neither a media key nor a stream
+port and does not send a cloud request:
+
+```python
+from pyezvizapi.streaming.local.basic_info import query_basic_info
+
+info = query_basic_info(credentials.endpoint, credentials.device_info)
+print(info.model, info.firmware_version)
+```
+
+If starting from a signed-in cloud client instead, obtain `credentials` with
+`get_local_sdk_stream_credentials_from_client(client, serial, fetch_media_key=False,
+register_p2p_session=False)` from `pyezvizapi.streaming.local.session`.
+That provisioning step uses the cloud; the query itself does not. The getter
+checks the response opcode, sequence, result, checksum and expected serial.
+The trailer is a framing checksum, not proof of sender authenticity. Use a
+trusted endpoint. `channel_summary` preserves the reported `ChanSum` text;
+the LC1C returned `"0"` despite having a working camera.
+
+The same reply can supply `device_name` (the name on the device, not necessarily
+the cloud alias), `alarm_io_summary`, and `audio_channel_summary`. Missing or
+blank tags yield `None`. The matching-model firmware's basic-info serializer
+writes literal zeroes for `ChanSum`, `AlarmIOSum`, and `AudioChannel`: these
+are raw reports, not a capability test, an armed-state read, or a microphone
+status. No additional command or permission is required to parse them.
+
+### Defence: a CAS write is not a port-9010 getter/setter
+
+In Android 7.6.9.1104, `CASClient_DevDefence` calls
+`CreateChangeDefenceStatusReq`, sends operation **0x300f** via
+`SendTransferDataToCAS`, then calls `ParseChangeDefenceStatusRsp`. Unlike
+`CASClient_QueryBasicInfo`, this routine has no direct-to-device send branch.
+The inner operation agrees with [the Python CAS client](../pyezvizapi/cloud/cas.py);
+the outer CAS verification envelope goes to the cloud service over TLS.
+
+The matching-model firmware contains a `ChangeDefenceStatusReq` diagnostic.
+Its resource mapping includes `Video/EventSubscription/DefenceStatus` for
+0x300f, but also maps that number to an outlet power operation in a different
+context. This is a resource translation table, not a list of handlers exposed
+by the port-9010 listener. Device-side support for a relayed write therefore
+does not establish direct LAN dispatch.
+
+The change-response parser reads `Response/Result`, not the persisted armed
+state. The basic-info reply's `AlarmIOSum` describes alarm I/O counts, not
+whether defence is armed; cloud `STATUS.globalStatus` is an aggregate, not
+a local readback. No authenticated local defence read or direct write has
+been verified on this LC1C. Do not report a cloud fallback as a LAN operation.
+
+**Where the Android display gets its value:** In 7.4.1.0421, the IPC branch of
+`DetectionAlertActivity.isDefenceEnable()` reads the device status model's
+`isDefenceOn()`. The player accessor `PlayDataInfo.getDeviceGlobalStatus()`
+also reads that model and returns zero if the model is absent. Neither accessor
+sends a camera request. In both the 7.4.1 bytecode and the 7.6.9.1104 status
+model, integer values 0 and 32 mean off for this display. A cached off value
+(or the player's zero default) is not proof of a successful local read.
+
+The 7.4.1.0421 player's explicit refresh is remote too:
+`PlayDataInfo.refreshDeviceStatus` calls `DeviceRepository.getDeviceInfo`
+by serial via `asyncRemote`. The remote source executes the Retrofit GET
+`v3/userdevices/v1/resources/{deviceSerial}` with the `filter` query.
+The callback replaces the player's device model with the result. The
+corresponding method on `DeviceLocalDataSource` queries the app database
+by serial; “local” here is not a socket to the camera.
+
+In the inspected 7.6.9.1104 Android CAS interface, `queryBindBossMAC` queries
+an auto-defence *binding*, not the armed state. `ST_DEV_BASIC_INFO` contains
+alarm input/output counts but no armed-state field. Neither supplies the
+missing independent port-9010 readback.
+
+Two further vendor-client checks distinguish client support from firmware
+reachability:
+
+- The Windows EZVIZ Studio plugin `hplugin/netstream/libCASClient.dll`
+  (SHA-256 `8976e1e7886134825b5be4e84bbfe38c16ff57b20b134bab88daaa9df221555e`)
+  contains the diagnostic “ChangeDefenceStatus not supported by Send to device
+  directly” and a separate CAS-transfer failure diagnostic for the same request.
+  This corroborates the Android relay path; it is not a rejection captured
+  from the LC1C.
+- The Android CAS export `CASClient_GetDevStatusInfo` looks like a possible
+  getter by name, but in the inspected library its entire implementation
+  logs a failure and returns `-1`. It performs no device query and does not
+  populate an armed-state result. This observation is specific to that build.
+
+**Firmware-side cross-check:** Following the references to the actual
+`ChangeDefenceStatusReq` parser (not just searching its name) leads to
+an alarm request dispatcher. The same dispatcher references the distinct
+`GetDefenceScheduleReq` parser. The initialization code installs the
+dispatcher as a callback in an extension named `alarm`, version `V2.0.0`.
+This identifies a device-side consumer, not its network ingress. It is not
+one of the three direct-local basic-info/preview/playback registration lists
+described above. No link from the authenticated 9010 listener to this
+extension has been established.
+
+Do not substitute the schedule reader for a current-state getter. The
+schedule diagnostics describe enablement and per-day begin/end times.
+The firmware separately names platform-facing alarm-defence status reporting
+and set parsing; those names do not identify a direct-LAN request/reply.
+
+**Listener-side check:** The ordinary client registrar (identified by the
+`ezdev_sdk_client_extend_register` and `client_extend_register malloc err`
+diagnostics) stores command rows and a callback for each registered group.
+The three direct call sites in this image correspond to basic info, preview
+and playback; the latter two supply distinct client-route callbacks. The
+underlying registration routine has a single direct branch from that wrapper.
+The readers of this registry compare the incoming ID to individual command
+rows. With no matching ID they return a negative result; they do not themselves
+forward the message to the platform's `alarm` extension. These are internal
+return values, not observed wire responses. This accounts for the ordinary
+registration path without excluding other entry points or proving a live
+rejection. The cloud-facing change handler and an authenticated LAN setter
+remain separate claims.
+
+## Provenance
+
+[Matching-model vendor firmware](https://usdownload.ezvizlife.com/device/CS-LC1C-A0-1F2WPFRL/2.0/CS-LC1C-A0-1F2WPFRL.dav): extracted `ezapp` SHA-256 `38c32670da9b30f5adb129ec9a1da870aeed5df86a24143fc1b3634017d8c8c2`. Build date matches; the installed camera binary was not hashed. The Android `libezstreamclient.so` used for the 9010 request/response cross-check had SHA-256 `9e05e2929a585e7165a0b0e3dabd2b43dcf2afa3b95b07a10dc0a1ebe585e0a5`.

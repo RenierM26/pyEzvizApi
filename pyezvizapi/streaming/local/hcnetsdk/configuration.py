@@ -1793,6 +1793,9 @@ def ezviz_lan_ipc_front_parameter_ability(
     field_root = _owner._ipc_front_parameter_field_root(root)
     return _owner.EzvizLanIpcFrontParameterAbility(
         has_camera_para=_owner._xml_local_name(root).lower() == "camerapara",
+        wdr_mode_range=_owner._xml_child_text(field_root, ("WDR", "WDREnabled", "Range")),
+        wdr_level_1_range=_owner._xml_child_int_range(field_root, ("WDR", "WDRLevel1")),
+        hue_level_range=_owner._xml_child_int_range(field_root, ("HueLevel",)),
         power_line_frequency_mode_range=_owner._xml_child_text(
             field_root, ("PowerLineFrequencyMode", "Range")
         ),

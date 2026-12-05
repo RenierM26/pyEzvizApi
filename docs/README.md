@@ -27,6 +27,7 @@ These guides track `main`. For an installed PyPI version, use the docs at its
   [AI detection](ai-detection.md), [image controls](image-controls.md), and
   [recording, patrol, and privacy](camera-app-controls.md), and
   [audio controls and alarm sound modes](audio-controls.md), and [battery controls](battery-controls.md).
+- **Check LAN controls:** [LC1C command and response inventory](lc1c-lan-commands.md).
 - **Use an intercom:** [Intercom inventory, settings, and events](intercom.md)
 - **Develop cloud Talk:** [Explicit experimental Talk routes](talk-routes.md),
   [cloud Talk foundation](cloud-talk.md)

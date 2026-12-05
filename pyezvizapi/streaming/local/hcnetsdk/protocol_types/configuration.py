@@ -5,7 +5,13 @@ from __future__ import annotations
 from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_BACKLIGHT_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
     HCNETSDK_CLOSE_FORMAT_HANDLE,
     HCNETSDK_COMPRESSION_CFG_EVENT_OFFSET,
     HCNETSDK_COMPRESSION_CFG_NETWORK_OFFSET,
@@ -51,6 +57,7 @@ from pyezvizapi.streaming.local.hcnetsdk.protocol_types.sdk_requests import (
 )
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import (
     _ability_option_tuple,
+    _advertised_image_codes,
     _device_ability_bytes,
     _optional_raw_byte,
     _optional_raw_byte_triplet,
@@ -489,6 +496,94 @@ class EzvizLanCameraParamConfig:
     raw: bytes
 
     @property
+    def digital_noise_reduction_mode(self) -> int | None:
+        """Native image DNR mode: 0 off, 1 normal, 2 expert."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET)
+
+    @property
+    def digital_noise_reduction_level(self) -> int | None:
+        """Configured normal-mode strength in native units."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 1)
+
+    @property
+    def digital_noise_spatial_level(self) -> int | None:
+        """Stored expert-mode spatial strength, not necessarily active."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 2)
+
+    @property
+    def digital_noise_temporal_level(self) -> int | None:
+        """Stored expert-mode temporal strength, not necessarily active."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 3)
+
+    @property
+    def max_gain_db(self) -> int | None:
+        """Configured gain ceiling in dB, not instantaneous gain."""
+        return _optional_raw_u32_be(self.raw, HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET + 4)
+
+    @property
+    def auto_aperture_level(self) -> int | None:
+        """Stored auto-aperture level, not measured iris position."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 1)
+
+    @property
+    def custom_shutter_setting(self) -> int | None:
+        """Stored custom shutter field in native units, not the auto ceiling."""
+        return _optional_raw_u32_be(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 8)
+
+    @property
+    def gain_level(self) -> int | None:
+        """Configured image gain level, not instantaneous sensor gain or dB."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET)
+
+    @property
+    def user_gain_level(self) -> int | None:
+        """Stored custom gain level; it need not be active under auto exposure."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET + 1)
+
+    @property
+    def exposure_mode(self) -> int | None:
+        """Reported exposure mode (0 manual, 1 auto); not an exposure measurement."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET)
+
+    @property
+    def configured_exposure_time_us(self) -> int | None:
+        """Manual exposure time, or the maximum under auto exposure; not a live reading."""
+        return _optional_raw_u32_be(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 4)
+
+    @property
+    def automatic_exposure_ceiling_us(self) -> int | None:
+        """Configured maximum exposure in microseconds, only in automatic mode."""
+        return self.configured_exposure_time_us if self.exposure_mode == 1 else None
+
+    @property
+    def white_balance_mode(self) -> int | None:
+        """Reported native white-balance mode; preserve unknown firmware values."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET)
+
+    @property
+    def manual_white_balance_red_gain(self) -> int | None:
+        """Stored red gain for manual white balance, not an automatic gain reading."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET + 1)
+
+    @property
+    def manual_white_balance_blue_gain(self) -> int | None:
+        """Stored blue gain for manual white balance, not an automatic gain reading."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET + 2)
+
+    @property
+    def mirror_mode(self) -> int | None:
+        """Reported mirror mode: 0 off, 1 horizontal, 2 vertical, 3 both."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET)
+
+    @property
+    def power_line_frequency_hz(self) -> int | None:
+        """Configured anti-flicker frequency; absent or unknown modes have no Hz mapping."""
+        mode = _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET)
+        if mode == 0:
+            return 50
+        return 60 if mode == 1 else None
+
+    @property
     def wdr_enabled(self) -> int | None:
         """Return ``struWdr.byWDREnabled`` when the native buffer includes it."""
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET)
@@ -514,8 +609,16 @@ class EzvizLanCameraParamConfig:
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET)
 
     @property
+    def timed_day_night_active(self) -> bool | None:
+        """Whether native filter mode 3 is selected, not whether the lamp is lit."""
+        mode = self.day_night_filter_type
+        if mode is None or mode not in range(9):
+            return None
+        return mode == 3
+
+    @property
     def day_night_schedule_enabled(self) -> int | None:
-        """Return ``struDayNight.bySwitchScheduleEnabled`` when present."""
+        """Return raw ``bySwitchScheduleEnabled`` (reserved, not a timed-mode indicator)."""
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 1)
 
     @property
@@ -698,11 +801,13 @@ class EzvizLanCompressionConfig:
 
 @dataclass(frozen=True)
 class EzvizLanPictureConfig:
-    """Known fields from a ``NET_DVR_PICCFG_V40`` response."""
+    """Known fields from a native V40 picture record or packed command-port reply."""
 
     declared_size: int
     channel_name: str
     raw: bytes
+    # Wire and native records share the prefix but place the hide/OSD block differently.
+    _tail_shift: int = field(default=0, repr=False, kw_only=True)
 
     @property
     def video_format(self) -> int | None:
@@ -746,61 +851,63 @@ class EzvizLanPictureConfig:
     @property
     def hide_enabled(self) -> int | None:
         """Return ``dwEnableHide`` when present."""
-        return _optional_raw_u32_be(self.raw, HCNETSDK_PIC_CFG_ENABLE_HIDE_OFFSET)
+        return _optional_raw_u32_be(
+            self.raw, self._tail_shift + HCNETSDK_PIC_CFG_ENABLE_HIDE_OFFSET
+        )
 
     @property
     def show_osd(self) -> int | None:
         """Return ``dwShowOsd`` when present."""
-        return _optional_raw_u32_be(self.raw, HCNETSDK_PIC_CFG_SHOW_OSD_OFFSET)
+        return _optional_raw_u32_be(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_SHOW_OSD_OFFSET)
 
     @property
     def osd_position(self) -> tuple[int, int] | None:
         """Return ``wOSDTopLeftX`` and ``wOSDTopLeftY`` when present."""
         return _optional_raw_u16_be_pair(
             self.raw,
-            HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET,
-            HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET + 2,
+            self._tail_shift + HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET,
+            self._tail_shift + HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET + 2,
         )
 
     @property
     def osd_type(self) -> int | None:
         """Return ``byOSDType`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET)
 
     @property
     def display_week(self) -> int | None:
         """Return ``byDispWeek`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 1)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 1)
 
     @property
     def osd_attribute(self) -> int | None:
         """Return ``byOSDAttrib`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 2)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 2)
 
     @property
     def hour_osd_type(self) -> int | None:
         """Return ``byHourOSDType`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 3)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 3)
 
     @property
     def font_size(self) -> int | None:
         """Return ``byFontSize`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 4)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 4)
 
     @property
     def osd_color_type(self) -> int | None:
         """Return ``byOSDColorType`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 5)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 5)
 
     @property
     def alignment(self) -> int | None:
         """Return ``byAlignment`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 6)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 6)
 
     @property
     def osd_millisecond_enabled(self) -> int | None:
         """Return ``byOSDMilliSecondEnable`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 7)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 7)
 
 
 @dataclass(frozen=True)
@@ -1107,6 +1214,14 @@ class EzvizLanIpcFrontParameterAbility:
         default_factory=EzvizLanIpcFrontParameterRange
     )
 
+    wdr_mode_range: str | None = None
+    wdr_level_1_range: EzvizLanIpcFrontParameterRange = field(
+        default_factory=EzvizLanIpcFrontParameterRange
+    )
+    hue_level_range: EzvizLanIpcFrontParameterRange = field(
+        default_factory=EzvizLanIpcFrontParameterRange
+    )
+
     @property
     def success(self) -> bool:
         """Return whether a camera-parameter ability root was parsed."""
@@ -1126,6 +1241,12 @@ class EzvizLanIpcFrontParameterAbility:
     def day_night_filter_type_options(self) -> tuple[str, ...]:
         """Return comma-separated day/night filter type options as a tuple."""
         return _ability_option_tuple(self.day_night_filter_type_range)
+
+    @property
+    def timed_day_night_supported(self) -> bool | None:
+        """Whether the advertised filter-mode list includes timed mode; None if unknown."""
+        options = _advertised_image_codes(self.day_night_filter_type_range)
+        return 3 in options if self.has_camera_para and options else None
 
 
 @dataclass(frozen=True)

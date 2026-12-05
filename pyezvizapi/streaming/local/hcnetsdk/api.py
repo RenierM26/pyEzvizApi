@@ -57,6 +57,7 @@ from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
 )
+from pyezvizapi.streaming.local.hcnetsdk.motion import EzvizLanMotionConfig, decode_legacy_motion
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import _advertised_image_codes
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
@@ -5640,6 +5641,10 @@ class HcNetSdkPurePythonClient:
             shift = _LEGACY_PICTURE_OSD_OFFSET - HCNETSDK_PIC_CFG_SHOW_OSD_OFFSET
             return replace(picture, _tail_shift=shift)
         return picture
+
+    def motion_detection_config(self) -> EzvizLanMotionConfig:
+        """Read the default channel's stored grid and raw flags in one picture GET."""
+        return decode_legacy_motion(self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, 1)))
 
     def osd_visible(self) -> bool:
         """Read OSD visibility from the default channel's legacy picture configuration."""

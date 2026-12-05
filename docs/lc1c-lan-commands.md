@@ -255,11 +255,23 @@ is covered by offline tests for cameras advertising both, not a live LC1C claim.
 These trials verify **stored settings**. The available RTSP snapshots repeated
 the same timestamp, so they could not verify that either change was rendered.
 
-Motion-zone configuration is separate. The native SDK's picture read reported
-396 selected cells and sensitivity 4, while `video_pic_ability()` reported
-no region type and zero grid granularity. Neither the native cell count nor
-the capability reply identifies the orientation or packing of the active mask
-in the Python client's wire record. No motion-zone setter was tested.
+### Stored motion-detection grid (read-only)
+
+`client.motion_detection_config()` reads the default channel's packed picture
+record once. `selected_cells` contains zero-based **(row, column)** pairs in
+the SDK's 64-row, 96-column storage grid, not pixel or percentage coordinates.
+The result also preserves the raw `sensitivity_code`, `handle_motion_code` and
+`display_motion_code`. These fields do not indicate a current motion event or
+the camera-wide Defence state.
+
+The native V30 converter reads 12 bytes per row from offset `0x260`, least
+significant bit first, followed by the three codes at `0x560–0x562`.
+Sixteen asymmetric synthetic records matched the vendor decoder cell for cell.
+On the LC1C, independent Python and native SDK reads matched all 6,144 cells:
+396 selected (rows 0–17, columns 0–21), sensitivity 4, handle 1, display 0.
+The ability reply supplied no usable grid granularity. The selected rectangle
+does **not** prove the editable bounds or how it maps onto the image. No detection
+settings were changed and no zone setter is provided.
 
 ### Microphone noise filter (read-only)
 

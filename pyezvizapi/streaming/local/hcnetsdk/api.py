@@ -50,7 +50,10 @@ from pyezvizapi.exceptions import (
     EzvizLocalSdkStreamClosed,
     PyEzvizError,
 )
-from pyezvizapi.streaming.local.hcnetsdk.constants import HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET
+from pyezvizapi.streaming.local.hcnetsdk.constants import (
+    HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
+)
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
     IterableMediaPacketSource,
@@ -5146,6 +5149,21 @@ class HcNetSdkPurePythonClient:
                 (base + 10, end[2], 59),
             )
         )
+
+    def set_camera_power_line_frequency(self, hz: int) -> EzvizLanCameraParamConfig:
+        """Set advertised 50/60 Hz anti-flicker mode and verify the whole CCD record."""
+        if type(hz) is not int or hz not in (50, 60):
+            raise PyEzvizError("Expected power-line frequency in Hz: 50 or 60")
+        mode = int(hz == 60)
+        caps = self.ipc_front_parameter_ability()
+        options = [item.strip() for item in (caps.power_line_frequency_mode_range or "").split(",")]
+        if (
+            not caps.has_camera_para
+            or not all(item.isascii() and item.isdecimal() for item in options)
+            or str(mode) not in options
+        ):
+            raise PyEzvizError("Camera did not advertise the requested power-line frequency")
+        return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET, mode, 1)
 
     def set_camera_mirror_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the default camera's native mirror mode (0-3) and read it back."""

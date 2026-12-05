@@ -9189,3 +9189,59 @@ def test_day_night_schedule_invalid_before_io(monkeypatch, clock):
     monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
     with pytest.raises(PyEzvizError, match=r"endpoints|24-hour"):
         client.set_camera_day_night_schedule(begin=(0, 0, 0), end=clock)
+
+
+@pytest.mark.parametrize("hz", [50, 60])
+@pytest.mark.parametrize("case", ["save", "noop", "bad_current", "sibling", "not_saved"])
+def test_camera_frequency_verified_write(monkeypatch, hz, case):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    mode = int(hz == 60)
+    caps = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, power_line_frequency_mode_range=str(mode)
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    before = bytearray(range(152))
+    before[:4] = len(before).to_bytes(4, "big")
+    before[116] = {"noop": mode, "bad_current": 255}.get(case, 1 - mode)
+    expected = before[:]
+    expected[116] = mode
+    reads = [before]
+    if case in ("save", "sibling", "not_saved"):
+        after = before[:] if case == "not_saved" else expected[:]
+        if case == "sibling":
+            after[118] ^= 1
+        reads.append(after)
+    writes: list[HcNetSdkCommandPortControlTemplate] = []
+    monkeypatch.setattr(
+        client, "camera_param_config", lambda: ezviz_lan_camera_param_config(reads.pop(0))
+    )
+    monkeypatch.setattr(client, "execute_template", writes.append)
+    if case in ("save", "noop"):
+        assert client.set_camera_power_line_frequency(hz).power_line_frequency_hz == hz
+    else:
+        with pytest.raises(PyEzvizError, match=r"recognized|read-back"):
+            client.set_camera_power_line_frequency(hz)
+    assert not reads
+    assert [(w.command_id, w.body_tail) for w in writes] == (
+        [] if case in ("noop", "bad_current") else [(0x111095, expected)]
+    )
+
+
+@pytest.mark.parametrize("cap", [None, "", "0", "10", "garbage,1", "0,,1"])
+def test_camera_frequency_requires_advertised_target(monkeypatch, cap):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    caps = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, power_line_frequency_mode_range=cap
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    monkeypatch.setattr(client, "camera_param_config", lambda: pytest.fail("unexpected read"))
+    with pytest.raises(PyEzvizError, match="advertise"):
+        client.set_camera_power_line_frequency(60)
+
+
+@pytest.mark.parametrize("hz", [0, 1, 55, True, "50", 60.0])
+def test_camera_frequency_invalid_before_io(monkeypatch, hz):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
+    with pytest.raises(PyEzvizError, match="50 or 60"):
+        client.set_camera_power_line_frequency(hz)

@@ -5,10 +5,9 @@ The EZVIZ Android app uses two different device-control families:
 * CAS cloud commands for app-style operations such as defence/PTZ/switch.
 * Hikvision HCNetSDK LAN operations for local device management.
 
-This module intentionally starts with the parts that are known from APK
-inspection and safe to exercise: endpoint metadata, read-oriented SDK command
-IDs, light port classification, and SADP XML response parsing. It does not
-attempt to brute-force credentials or send state-changing device commands.
+Discovery and configuration reads do not change device settings. Explicit setters
+and management actions use authenticated device commands; a reboot interrupts
+streams and requires confirmation.
 """
 
 from __future__ import annotations
@@ -52,12 +51,13 @@ from pyezvizapi.exceptions import (
 )
 from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
-    HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
 )
+from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import _advertised_image_codes
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
     IterableMediaPacketSource,
@@ -4898,16 +4898,6 @@ _LEGACY_PICTURE_TIMESTAMP_MAX_X = 704
 _LEGACY_PICTURE_TIMESTAMP_MAX_Y = 576
 
 
-def _advertised_image_codes(advertised: str | None) -> tuple[int, ...]:
-    """Reject the entire list if any capability token is not a native byte."""
-    if not isinstance(advertised, str):
-        return ()
-    tokens = [item.strip() for item in advertised.split(",")]
-    if not all(t.isascii() and t.isdecimal() and len(t) <= 3 and int(t) <= 255 for t in tokens):
-        return ()
-    return tuple(int(t) for t in tokens)
-
-
 class HcNetSdkPurePythonClient:
     """Pure command-port HCNetSDK-compatible client with no native SDK library."""
 
@@ -4988,6 +4978,11 @@ class HcNetSdkPurePythonClient:
             )
             if session.second_response.header.field_8 != 1:
                 raise PyEzvizError("Camera reboot login was not acknowledged")
+            # The shared login parser tolerates non-ASCII bytes for display. Do not
+            # let a lossy or control-character-bearing identifier authorize a reboot.
+            wire_serial = session.second_response.body[4:48].split(b"\x00", 1)[0]
+            if not re.fullmatch(rb"[ -~]+", wire_serial):
+                raise PyEzvizError("Camera reboot refused: malformed login serial")
             # HikSDK may prefix the nine-character EZVIZ serial with model/build data.
             if session.serial != serial and not (
                 re.fullmatch(r"[A-Za-z0-9]{9}", serial) and session.serial.endswith(serial)
@@ -5246,12 +5241,8 @@ class HcNetSdkPurePythonClient:
             raise PyEzvizError("Expected power-line frequency in Hz: 50 or 60")
         mode = int(hz == 60)
         caps = self.ipc_front_parameter_ability()
-        options = [item.strip() for item in (caps.power_line_frequency_mode_range or "").split(",")]
-        if (
-            not caps.has_camera_para
-            or not all(item.isascii() and item.isdecimal() for item in options)
-            or str(mode) not in options
-        ):
+        options = _advertised_image_codes(caps.power_line_frequency_mode_range)
+        if not caps.has_camera_para or mode not in options:
             raise PyEzvizError("Camera did not advertise the requested power-line frequency")
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET, mode, 1)
 
@@ -5261,12 +5252,8 @@ class HcNetSdkPurePythonClient:
             raise PyEzvizError("Expected a boolean white-balance lock")
         mode = 3 if locked else 1
         caps = self.ipc_front_parameter_ability()
-        options = [item.strip() for item in (caps.white_balance_mode_range or "").split(",")]
-        if (
-            not caps.has_camera_para
-            or not {"1", "3"}.issubset(options)
-            or not all(item.isascii() and item.isdecimal() for item in options)
-        ):
+        options = _advertised_image_codes(caps.white_balance_mode_range)
+        if not caps.has_camera_para or not {1, 3}.issubset(options):
             raise PyEzvizError("Camera did not advertise both automatic and locked white balance")
         return self._set_camera_param_bytes(
             ((HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET, mode, 3),),
@@ -5278,15 +5265,13 @@ class HcNetSdkPurePythonClient:
         if type(level) is not int or not 0 <= level <= 255:
             raise PyEzvizError("Expected an integer DNR level from 0 to 255")
         caps = self.ipc_front_parameter_ability()
-        modes = [s.strip() for s in (caps.digital_noise_reduction_enable_range or "").split(",")]
+        modes = _advertised_image_codes(caps.digital_noise_reduction_enable_range)
         bounds = caps.digital_noise_reduction_level
         low, high = bounds.minimum, bounds.maximum
         if (
             not caps.has_camera_para
-            or "1" not in modes
-            or not all(s.isascii() and s.isdecimal() for s in modes)
-            or low is None
-            or high is None
+            or 1 not in modes
+            or not bounds.supported
             or not 0 <= low <= level <= high <= 255
         ):
             raise PyEzvizError("Camera did not advertise the requested normal DNR level")
@@ -5476,11 +5461,7 @@ class HcNetSdkPurePythonClient:
                     f"Camera configuration value must be an integer from 0 to {maximum}"
                 )
         with self._settings_lock:
-            before = self.camera_param_config()
-            # The native 1068 dispatcher uses the complete 152-byte wire structure.
-            wire_size = _CAMERA_PARAM_WIRE_SIZE
-            if len(before.raw) != wire_size or int.from_bytes(before.raw[:4], "big") != wire_size:
-                raise PyEzvizError("Unsupported camera configuration layout for writes")
+            before = self._read_exact_camera_param_config()
             if required_mode is not None and before.raw[required_mode[0]] != required_mode[1]:
                 raise PyEzvizError("Camera is not in the required imaging mode")
             payload = bytearray(before.raw)
@@ -5495,7 +5476,7 @@ class HcNetSdkPurePythonClient:
             return self._write_verified_config(
                 _CAMERA_PARAM_WRITE_COMMAND,
                 bytes(payload),
-                self.camera_param_config,
+                self._read_exact_camera_param_config,
                 "Camera configuration read-back did not match",
                 name="SET_CAMERA_PARAM_CFG",
             )
@@ -5637,17 +5618,24 @@ class HcNetSdkPurePythonClient:
 
     def picture_config(self, channel: int = 1) -> EzvizLanPictureConfig:
         """Read and parse traced ``NET_DVR_PICCFG_V40`` output."""
-        return ezviz_lan_picture_config(
+        return self._decode_picture_reply(
             self.dvr_config(ezviz_lan_pic_config_get_request(1, channel))
         )
 
     def picture_config_v30(self, channel: int = 1) -> EzvizLanPictureConfig:
         """Read and parse traced legacy ``NET_DVR_PICCFG_V30`` output."""
-        raw = self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, channel))
+        return self._decode_picture_reply(
+            self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, channel))
+        )
+
+    @staticmethod
+    def _decode_picture_reply(raw: bytes) -> EzvizLanPictureConfig:
         picture = ezviz_lan_picture_config(raw)
-        # Do not drop unrecognized trailing fields before a read/modify/write.
-        if len(picture.raw) != len(raw):
-            raise PyEzvizError("Unsupported legacy picture configuration layout")
+        # Both SDK request variants use 0x110010. g_fConV30PicCfg relocates
+        # the contiguous hide/OSD tail from the 0x7b0-byte wire layout.
+        if picture.declared_size == _LEGACY_PICTURE_WIRE_SIZE:
+            shift = _LEGACY_PICTURE_OSD_OFFSET - HCNETSDK_PIC_CFG_SHOW_OSD_OFFSET
+            return replace(picture, _tail_shift=shift)
         return picture
 
     def osd_visible(self) -> bool:
@@ -5699,11 +5687,14 @@ class HcNetSdkPurePythonClient:
         return x, y
 
     def _legacy_picture_raw(self) -> bytes:
-        raw = self.picture_config_v30().raw
+        return self._read_exact_legacy_picture_config().raw
+
+    def _read_exact_legacy_picture_config(self) -> EzvizLanPictureConfig:
+        raw = self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, 1))
         wire_size = _LEGACY_PICTURE_WIRE_SIZE
         if len(raw) != wire_size or int.from_bytes(raw[:4], "big") != wire_size:
             raise PyEzvizError("Unsupported legacy picture configuration layout")
-        return raw
+        return self._decode_picture_reply(raw)
 
     @staticmethod
     def _picture_flag_value(raw: bytes, offset: int) -> bool:
@@ -5727,7 +5718,7 @@ class HcNetSdkPurePythonClient:
         self._write_verified_config(
             _LEGACY_PICTURE_WRITE_COMMAND,
             raw[:offset] + replacement + raw[offset + len(replacement) :],
-            self.picture_config_v30,
+            self._read_exact_legacy_picture_config,
             "OSD configuration read-back did not match",
             channel=1,
         )
@@ -5848,9 +5839,14 @@ class HcNetSdkPurePythonClient:
         response = self.stdxml_isapi_request("GET", "/ISAPI/EZVIZ/IPC/capabilities?format=json")
         if not response.succeeded:
             raise PyEzvizError("HCNetSDK IPC capability read failed (no capability document)")
-        capabilities = response.json().get("Capabilities")
+        document = response.json()
+        capabilities = document.get("Capabilities")
         if not isinstance(capabilities, dict):
             raise PyEzvizError("HCNetSDK response lacks a Capabilities object")
+        # STDXML transport success means nonempty output, not device acceptance.
+        status = document.get("statusCode", 1)
+        if type(status) is not int or status != 1:
+            raise PyEzvizError("HCNetSDK IPC capability read failed (device status)")
         return capabilities
 
     def services_switch_get(

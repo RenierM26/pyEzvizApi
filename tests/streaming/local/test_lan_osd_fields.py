@@ -116,3 +116,51 @@ def test_requires_complete_matching_readback(camera, method, args, after):
         getattr(client, method)(*args)
     assert not reads
     assert len(writes) == 1
+
+
+@pytest.mark.parametrize("at_readback", [False, True])
+def test_picture_read_tolerates_suffix_but_write_requires_known_record(camera, at_readback):
+    client, reads, writes = camera
+    reads.append(picture() + b"extra")
+    assert client.picture_config_v30().raw == picture()
+    if at_readback:
+        reads.extend([picture(), picture(name=1) + b"extra"])
+    else:
+        reads.append(picture() + b"extra")
+    with pytest.raises(PyEzvizError, match="layout"):
+        client.set_camera_name_visible(True)
+    assert not reads
+    assert len(writes) == int(at_readback)
+
+
+@pytest.mark.parametrize("visible", [False, True])
+def test_timestamp_visibility_is_not_inverted(camera, visible):
+    client, reads, writes = camera
+    before = bytearray(picture(name=1))
+    after = before.copy()
+    pack_into(">I", before, 0x78C, int(not visible))
+    pack_into(">I", after, 0x78C, int(visible))
+    reads.extend(map(bytes, (before, before, after, after, after)))
+    assert client.osd_visible() is not visible
+    client.set_osd_visible(visible)
+    assert client.osd_visible() is visible
+    client.set_osd_visible(visible)
+    assert not reads
+    assert [w.body_tail for w in writes] == [pack(">I", 1) + after]
+
+
+@pytest.mark.parametrize("getter", ["picture_config_v30", "picture_config"])
+def test_public_picture_getters_decode_the_packed_osd_block(monkeypatch, getter):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("TEST", "192.0.2.1"), "test")
+    raw = bytearray(picture(x=32, y=448))
+    pack_into(">I", raw, 0x768, 1)
+    raw[0x794:0x79C] = bytes(range(8))
+    monkeypatch.setattr(client, "dvr_config", lambda _: bytes(raw))
+    cfg = getattr(client, getter)()
+    assert cfg.raw == raw
+    assert cfg.hide_enabled == cfg.show_osd == 1
+    assert cfg.osd_position == (32, 448)
+    assert (cfg.osd_type, cfg.display_week, cfg.osd_attribute, cfg.hour_osd_type) == (0, 1, 2, 3)
+    assert (cfg.font_size, cfg.osd_color_type, cfg.alignment, cfg.osd_millisecond_enabled) == (
+        4, 5, 6, 7
+    )

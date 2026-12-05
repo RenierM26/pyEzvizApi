@@ -115,6 +115,19 @@ def test_basic_info_rejects_unverified_replies(wire):
     assert peer.closed and len(peer.sent) == 1
 
 
+@pytest.mark.parametrize(
+    ("serial", "operation_code", "error"),
+    [("   ", "valid-code", "identity"), ("CAM123", "  ", "operation code")],
+)
+def test_basic_info_refuses_blank_credentials_before_connecting(serial, operation_code, error):
+    with pytest.raises(PyEzvizError, match=error):
+        query_basic_info(
+            hc.HcNetSdkLanEndpoint(serial, EP.host, command_port=EP.command_port),
+            hc.EzvizCasDeviceInfo(serial, operation_code, DI.key),
+            socket_factory=lambda *_: pytest.fail("unexpected network access"),
+        )
+
+
 def test_basic_info_refuses_credentials_for_different_target():
     with pytest.raises(PyEzvizError, match="identity"):
         query_basic_info(

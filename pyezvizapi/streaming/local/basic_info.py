@@ -79,9 +79,11 @@ def query_basic_info(
     """Query a trusted LAN endpoint once with existing CAS credentials; no cloud fallback."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise PyEzvizError("Basic-info timeout must be finite and positive")
-    if not endpoint.serial or endpoint.serial.casefold() != device_info.serial.casefold():
+    if not (endpoint.serial and endpoint.serial.strip()) or (
+        endpoint.serial.casefold() != device_info.serial.casefold()
+    ):
         raise PyEzvizError("Local endpoint and CAS credential identity must match")
-    if not device_info.operation_code:
+    if not (device_info.operation_code and device_info.operation_code.strip()):
         raise PyEzvizError("Missing basic-info operation code")
     request = ET.Element("Request")
     ET.SubElement(request, "OperationCode").text = device_info.operation_code

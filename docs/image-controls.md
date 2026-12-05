@@ -4,6 +4,8 @@ Check the model, firmware, ownership and selected resource before writing.
 A Pagelist field or capability is evidence for discovery, not proof that a
 particular write works. Legacy channel numbers, IoT resource identifiers and
 local indices, and native LAN channels are separate routing inputs.
+For the authenticated port-8000 picture, exposure, noise reduction, WDR and
+overlay methods, see [LAN imaging controls and live LC1C results](lc1c-lan-commands.md#current-imaging-settings-and-picture-adjustments).
 
 | Control | SDK route | Limits |
 | --- | --- | --- |

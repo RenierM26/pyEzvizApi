@@ -13,7 +13,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   normal and expert noise reduction, automatic day/night thresholds and filter time,
   WDR strength, backlight region, configured gain and automatic exposure ceiling
   controls to the port-8000 LAN client. It can also read the microphone noise
-  filter, toggle the camera-name overlay and move the timestamp. See the [LC1C command and evidence guide](docs/lc1c-lan-commands.md).
+  filter, toggle the camera-name overlay and move the timestamp.
+- Add an explicitly confirmed LAN camera reboot that checks device identity and
+  never retries a lost acknowledgment. See the [LC1C command and evidence guide](docs/lc1c-lan-commands.md).
 
 - Add opt-in Beans View account and channel-99 push support via
   `EzvizClient(..., brand="beansview")` or CLI `--brand beansview`. Branded

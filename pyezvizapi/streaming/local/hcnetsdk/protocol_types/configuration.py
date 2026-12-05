@@ -57,6 +57,7 @@ from pyezvizapi.streaming.local.hcnetsdk.protocol_types.sdk_requests import (
 )
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import (
     _ability_option_tuple,
+    _advertised_image_codes,
     _device_ability_bytes,
     _optional_raw_byte,
     _optional_raw_byte_triplet,
@@ -800,11 +801,13 @@ class EzvizLanCompressionConfig:
 
 @dataclass(frozen=True)
 class EzvizLanPictureConfig:
-    """Known fields from a ``NET_DVR_PICCFG_V40`` response."""
+    """Known fields from a native V40 picture record or packed command-port reply."""
 
     declared_size: int
     channel_name: str
     raw: bytes
+    # Wire and native records share the prefix but place the hide/OSD block differently.
+    _tail_shift: int = field(default=0, repr=False, kw_only=True)
 
     @property
     def video_format(self) -> int | None:
@@ -848,61 +851,63 @@ class EzvizLanPictureConfig:
     @property
     def hide_enabled(self) -> int | None:
         """Return ``dwEnableHide`` when present."""
-        return _optional_raw_u32_be(self.raw, HCNETSDK_PIC_CFG_ENABLE_HIDE_OFFSET)
+        return _optional_raw_u32_be(
+            self.raw, self._tail_shift + HCNETSDK_PIC_CFG_ENABLE_HIDE_OFFSET
+        )
 
     @property
     def show_osd(self) -> int | None:
         """Return ``dwShowOsd`` when present."""
-        return _optional_raw_u32_be(self.raw, HCNETSDK_PIC_CFG_SHOW_OSD_OFFSET)
+        return _optional_raw_u32_be(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_SHOW_OSD_OFFSET)
 
     @property
     def osd_position(self) -> tuple[int, int] | None:
         """Return ``wOSDTopLeftX`` and ``wOSDTopLeftY`` when present."""
         return _optional_raw_u16_be_pair(
             self.raw,
-            HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET,
-            HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET + 2,
+            self._tail_shift + HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET,
+            self._tail_shift + HCNETSDK_PIC_CFG_OSD_POSITION_OFFSET + 2,
         )
 
     @property
     def osd_type(self) -> int | None:
         """Return ``byOSDType`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET)
 
     @property
     def display_week(self) -> int | None:
         """Return ``byDispWeek`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 1)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 1)
 
     @property
     def osd_attribute(self) -> int | None:
         """Return ``byOSDAttrib`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 2)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 2)
 
     @property
     def hour_osd_type(self) -> int | None:
         """Return ``byHourOSDType`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 3)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 3)
 
     @property
     def font_size(self) -> int | None:
         """Return ``byFontSize`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 4)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 4)
 
     @property
     def osd_color_type(self) -> int | None:
         """Return ``byOSDColorType`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 5)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 5)
 
     @property
     def alignment(self) -> int | None:
         """Return ``byAlignment`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 6)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 6)
 
     @property
     def osd_millisecond_enabled(self) -> int | None:
         """Return ``byOSDMilliSecondEnable`` when present."""
-        return _optional_raw_byte(self.raw, HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 7)
+        return _optional_raw_byte(self.raw, self._tail_shift + HCNETSDK_PIC_CFG_OSD_TYPE_OFFSET + 7)
 
 
 @dataclass(frozen=True)
@@ -1240,13 +1245,8 @@ class EzvizLanIpcFrontParameterAbility:
     @property
     def timed_day_night_supported(self) -> bool | None:
         """Whether the advertised filter-mode list includes timed mode; None if unknown."""
-        value = self.day_night_filter_type_range
-        if not self.has_camera_para or not value:
-            return None
-        options = [item.strip() for item in value.split(",")]
-        if not all(item.isascii() and item.isdecimal() for item in options):
-            return None
-        return any(item.lstrip("0") == "3" for item in options)
+        options = _advertised_image_codes(self.day_night_filter_type_range)
+        return 3 in options if self.has_camera_para and options else None
 
 
 @dataclass(frozen=True)

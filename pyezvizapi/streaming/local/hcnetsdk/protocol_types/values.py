@@ -10,6 +10,16 @@ from pyezvizapi.streaming.local.hcnetsdk.constants import (
 )
 
 
+def _advertised_image_codes(advertised: str | None) -> tuple[int, ...]:
+    """Reject the entire list if any capability token is not a native byte."""
+    if not isinstance(advertised, str):
+        return ()
+    tokens = [item.strip() for item in advertised.split(",")]
+    if not all(t.isascii() and t.isdecimal() and len(t) <= 3 and int(t) <= 255 for t in tokens):
+        return ()
+    return tuple(int(t) for t in tokens)
+
+
 def _mapping_str(data: Mapping[str, Any], key: str) -> str | None:
     value = data.get(key)
     if isinstance(value, str) and value:

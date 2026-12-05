@@ -40,9 +40,7 @@ def test_guarded_local_imaging(monkeypatch, name, offset, cap, options, guard, c
     if case != "missing":
         ability = replace(ability, **{cap: options})
     monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: ability)
-    monkeypatch.setattr(
-        client, "camera_param_config", lambda: hc.ezviz_lan_camera_param_config(raw)
-    )
+    monkeypatch.setattr(client, "dvr_config", lambda _: bytes(raw))
     writes = []
 
     def write(t):
@@ -93,3 +91,66 @@ def test_incomplete_range_is_not_a_write_authorization(body):
         f"<CAMERAPARA><GainLevel>{body}</GainLevel></CAMERAPARA>"
     )
     assert not caps.gain_level.supported
+
+
+@pytest.mark.parametrize("at_readback", [False, True])
+def test_camera_effect_requires_exact_wire_record_even_after_write(monkeypatch, at_readback):
+    client = hc.HcNetSdkPurePythonClient(hc.HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "dummy")
+    before = (152).to_bytes(4, "big") + bytes(148)
+    after = before[:4] + b"\x01" + before[5:]
+    reads = [before, after + b"extra"] if at_readback else [before + b"extra"]
+    monkeypatch.setattr(client, "dvr_config", lambda _: reads.pop(0))
+    writes = []
+    monkeypatch.setattr(client, "execute_template", writes.append)
+    with pytest.raises(PyEzvizError, match="layout"):
+        client.set_camera_video_effect("brightness", 1)
+    assert not reads
+    assert [t.body_tail for t in writes] == ([after] if at_readback else [])
+
+
+@pytest.mark.parametrize("options", ["001,003", "1,3,256", "1,3,0000"])
+@pytest.mark.parametrize("name", ["frequency", "white_balance", "normal_dnr", "schedule"])
+def test_mode_list_byte_syntax(monkeypatch, options, name):
+    client = hc.HcNetSdkPurePythonClient(hc.HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "dummy")
+    caps = hc.EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True,
+        white_balance_mode_range=options,
+        power_line_frequency_mode_range=options,
+        digital_noise_reduction_enable_range=options,
+        digital_noise_reduction_level=R,
+        day_night_filter_type_range=options,
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    record = bytearray(152)
+    record[:4] = (152).to_bytes(4, "big")
+    record[116], record[20], record[108] = 1, 3, 1
+    record[72], record[74], record[75] = 3, 7, 19
+    reads = []
+    monkeypatch.setattr(client, "dvr_config", lambda req: reads.append(req) or bytes(record))
+    monkeypatch.setattr(client, "execute_template", lambda _: pytest.fail("unexpected write"))
+    call = {
+        "frequency": lambda: client.set_camera_power_line_frequency(60),
+        "white_balance": lambda: client.set_camera_white_balance_locked(True),
+        "normal_dnr": lambda: client.set_camera_normal_dnr_level(0),
+        "schedule": lambda: client.set_camera_day_night_schedule(begin=(7, 0, 0), end=(19, 0, 0)),
+    }[name]
+    if options == "001,003":
+        assert call().raw == record
+        assert len(reads) == 1
+    else:
+        with pytest.raises(PyEzvizError, match="advertise"):
+            call()
+        assert not reads
+
+
+def test_missing_normal_dnr_range_does_not_authorize_zero(monkeypatch):
+    client = hc.HcNetSdkPurePythonClient(hc.HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "dummy")
+    caps = hc.ezviz_lan_ipc_front_parameter_ability(
+        "<CAMERAPARA><DigitalNoiseReduction><DigitalNoiseReductionEnable>"
+        "<Range>1</Range></DigitalNoiseReductionEnable></DigitalNoiseReduction></CAMERAPARA>"
+    )
+    assert caps.digital_noise_reduction_enable_range == "1"
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    monkeypatch.setattr(client, "dvr_config", lambda _: pytest.fail("unexpected CCD read"))
+    with pytest.raises(PyEzvizError, match="advertise"):
+        client.set_camera_normal_dnr_level(0)

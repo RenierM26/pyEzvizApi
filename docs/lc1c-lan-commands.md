@@ -4,6 +4,19 @@
 
 Scope: LC1C, model CS-LC1C-A0-1F2WPFRL, firmware V5.3.4 build 240524. **Live** means an authenticated operation on that camera. **Traced** means the matching-model firmware or vendor client, not a captured successful transaction. This is not a complete list of every command on either port. A parser, a socket accepting a connection or a command listed in a multi-model SDK is not evidence that a particular camera implements it.
 
+## Choosing the right operation
+
+| If you need to… | Use | What success tells you |
+| --- | --- | --- |
+| Identify a camera without opening a stream | [Port-9010 basic info](#read-identity-without-opening-a-preview) | The reply contained the expected serial. First-time CAS credential provisioning is separate. |
+| Check imaging options or change a setting | [Port-8000 picture controls](#current-imaging-settings-and-picture-adjustments) | A capability is advertised, or a write was read back. Neither proves a visible change. |
+| Interrupt and restart the device | [Port-8000 reboot](#reboot-the-whole-camera) | The camera acknowledged the request. Confirm recovery with a fresh authenticated read. |
+
+Configuration setters read and write whole device records. Avoid concurrent edits
+from the app or a second client: readback verifies the stored result, not that
+the camera applied the update atomically. After an interrupted write, read the
+current state before deciding whether another write is needed.
+
 ## Port 8000: HikSDK device management
 
 Use the authenticated HikSDK client. The paths below are request text for `NET_DVR_STDXMLConfig`, **not** URLs to open on port 8000. The numbers for configuration reads are SDK command constants, not raw network opcodes.

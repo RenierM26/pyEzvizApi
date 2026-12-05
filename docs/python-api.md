@@ -174,6 +174,7 @@ readback where available.
 | Move or zoom a camera, use saved viewpoints, manage patrol, or download a saved panorama | [Cloud PTZ](ptz-app-controls.md) |
 | Identify a lens, route point movement, or choose a capture channel | [Camera channels](camera-channels.md), [point PTZ](ptz-point-control.md) |
 | Change camera switches, AI detection, or image settings | [Switches](device-switches.md), [AI detection](ai-detection.md), [image controls](image-controls.md) |
+| Read camera identity, adjust imaging, or reboot over the LAN | [LC1C local-control guide](lc1c-lan-commands.md): port 8000 for settings/reboot; port 9010 for identity. |
 | Read a weekly SD recording schedule (read only) | [Recording and maintenance](camera-app-controls.md#recording-and-maintenance) |
 | Read or set sleep schedules, patrol, or privacy masks | [Camera app controls](camera-app-controls.md) |
 | Read charge, view battery history, or configure work schedules, wake-up, time-lapse, Peak or battery accessories | [Android battery controls](battery-controls.md) |

@@ -8927,6 +8927,39 @@ def test_camera_reported_fields_respect_declared_size(size):
     assert image.mirror_mode == (3 if size > 118 else None)
 
 
+@pytest.mark.parametrize(
+    ("value", "supported"),
+    [
+        ("0,1,2,3", True),
+        ("0, 1, 03", True),
+        ("0,1,2", False),
+        ("13", False),
+        (None, None),
+        ("", None),
+        ("0-3", None),
+        ("x,3", None),
+        ("3,", None),
+    ],
+)
+def test_timed_day_night_advertised_modes(value, supported):
+    ability = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, day_night_filter_type_range=value
+    )
+    assert ability.timed_day_night_supported is supported
+
+
+@pytest.mark.parametrize(
+    "mode,reserved,active",
+    [(2, 0, False), (2, 1, False), (3, 0, True), (3, 1, True), (255, 1, None)],
+)
+def test_timed_day_night_mode_not_reserved_byte(mode, reserved, active):
+    raw = bytearray(152)
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[72:74] = bytes((mode, reserved))
+    assert ezviz_lan_camera_param_config(raw).timed_day_night_active is active
+    assert ezviz_lan_camera_param_config(bytes(12)).timed_day_night_active is None
+
+
 def test_camera_reported_fields_unknown_frequency():
     raw = bytearray([255] * 152)
     raw[:4] = len(raw).to_bytes(4, "big")

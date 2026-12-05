@@ -541,8 +541,16 @@ class EzvizLanCameraParamConfig:
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET)
 
     @property
+    def timed_day_night_active(self) -> bool | None:
+        """Whether native filter mode 3 is selected, not whether the lamp is lit."""
+        mode = self.day_night_filter_type
+        if mode is None or mode not in range(9):
+            return None
+        return mode == 3
+
+    @property
     def day_night_schedule_enabled(self) -> int | None:
-        """Return ``struDayNight.bySwitchScheduleEnabled`` when present."""
+        """Return raw ``bySwitchScheduleEnabled`` (reserved, not a timed-mode indicator)."""
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 1)
 
     @property
@@ -1153,6 +1161,17 @@ class EzvizLanIpcFrontParameterAbility:
     def day_night_filter_type_options(self) -> tuple[str, ...]:
         """Return comma-separated day/night filter type options as a tuple."""
         return _ability_option_tuple(self.day_night_filter_type_range)
+
+    @property
+    def timed_day_night_supported(self) -> bool | None:
+        """Whether the advertised filter-mode list includes timed mode; None if unknown."""
+        value = self.day_night_filter_type_range
+        if not self.has_camera_para or not value:
+            return None
+        options = [item.strip() for item in value.split(",")]
+        if not all(item.isascii() and item.isdecimal() for item in options):
+            return None
+        return any(item.lstrip("0") == "3" for item in options)
 
 
 @dataclass(frozen=True)

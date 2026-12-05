@@ -76,3 +76,61 @@ def test_refuse_unknown_existing_interval(camera, monkeypatch):
     with pytest.raises(PyEzvizError, match="same-day"):
         client.set_motion_detection_interval(0, 0, EzvizLanMotionTimeSlot(8, 0, 16, 0))
     assert not writes
+
+
+def test_clear_middle_slot_and_recreate_without_shifting(camera, monkeypatch):
+    client, reads, writes = camera
+    advertise(client, monkeypatch)
+    raw = bytearray(picture())
+    day = 0x578 + 4 * 32
+    raw[day : day + 32] = b"".join(bytes([i, 15, i + 1, 30]) for i in range(8))
+    offset = day + 3 * 4
+    before = bytes(raw)
+    raw[offset : offset + 4] = bytes(4)
+    cleared = bytes(raw)
+    reads.extend([before, cleared, cleared, cleared, before])
+    client.set_motion_detection_interval(4, 3, None)
+    client.set_motion_detection_interval(4, 3, None)
+    client.set_motion_detection_interval(4, 3, EzvizLanMotionTimeSlot(3, 15, 4, 30))
+    assert not reads
+    assert [w.body_tail for w in writes] == [b"\0\0\0\1" + r for r in (cleared, before)]
+
+
+@pytest.mark.parametrize("other", [bytes(4), bytes((23, 0, 1, 0)), bytes([255] * 4)])
+def test_do_not_clear_last_interval_or_guess_unknown_day(camera, monkeypatch, other):
+    client, reads, writes = camera
+    advertise(client, monkeypatch)
+    raw = bytearray(picture())
+    raw[0x578:0x598] = bytes(32)
+    raw[0x578:0x580] = bytes((0, 0, 24, 0)) + other
+    reads.append(bytes(raw))
+    with pytest.raises(PyEzvizError):
+        client.set_motion_detection_interval(0, 0, None)
+    assert not writes
+
+
+def test_clear_requires_exact_readback(camera, monkeypatch):
+    client, reads, writes = camera
+    advertise(client, monkeypatch)
+    raw = bytearray(picture())
+    raw[0x578:0x598] = bytes((0, 0, 24, 0)) * 8
+    reads.extend([bytes(raw)] * 2)
+    with pytest.raises(PyEzvizError, match="read-back"):
+        client.set_motion_detection_interval(0, 2, None)
+    assert len(writes) == 1
+
+
+@pytest.mark.parametrize(("day", "slot"), [(-1, 0), (7, 2), (True, 0), (0, 8), (0, False)])
+def test_clear_invalid_index_before_io(camera, day, slot):
+    client, _, writes = camera
+    with pytest.raises(PyEzvizError, match="weekday"):
+        client.set_motion_detection_interval(day, slot, None)
+    assert not writes
+
+
+def test_clear_requires_advertised_eight_slots(camera, monkeypatch):
+    client, _, writes = camera
+    advertise(client, monkeypatch, "4")
+    with pytest.raises(PyEzvizError, match="advertise"):
+        client.set_motion_detection_interval(0, 0, None)
+    assert not writes

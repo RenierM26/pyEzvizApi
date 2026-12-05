@@ -383,24 +383,38 @@ ordering at offset `0x578`. The [motion-specific SDK demo](https://github.com/YC
 labels the rows Monday through Sunday and uses that selector's zero-based
 index unchanged for both reads and writes.
 
-To replace one existing, nonempty, same-day interval:
+To write one same-day interval, or clear a stored slot without shifting its neighbors:
 
 ```python
 from pyezvizapi.streaming.local.hcnetsdk.motion import EzvizLanMotionTimeSlot
 
 client.set_motion_detection_interval(0, 0, EzvizLanMotionTimeSlot(8, 15, 17, 45))
+client.set_motion_detection_interval(0, 1, None)  # Zero Monday’s second slot in place.
 ```
 
 Monday is 0, Sunday is 6, and slots are 0–7. The setter requires eight
 advertised intervals per day and preserves every other slot. It accepts
-24:00 only as an end time; creating or clearing slots and editing overnight
-intervals remain unsupported. Other intervals may still cover the same time.
+24:00 only as an end time. Passing a time slot can populate a previously
+zeroed entry; passing `None` writes four zero bytes. An already-matching
+entry sends no write. Clearing the last nonempty slot, clearing a day with
+unrecognized intervals, and editing overnight intervals are refused. Other
+intervals may still cover the same time.
 Do not edit from two clients concurrently: this is a full-record write.
 
 On Air husky, Monday's first slot changed from 00:00–24:00 to 08:15–17:45;
 native SDK readback agreed on all 56 slots. The public setter restored the
 original slot and all 1,968 bytes matched. This tested storage, not alarm
 behavior at the interval boundaries.
+
+In a separate test, Wednesday’s fourth slot went from 00:00–24:00 to
+00:00–00:00 (cleared), then to 08:15–17:45 (created), then back to its
+original value. Independent native SDK reads agreed on all 56 entries
+after each change. The following slot did not move, and all 1,968 original
+bytes matched after restoration. The [vendor motion editor](https://github.com/xiaocaovc/hkvs/blob/569c57b03adf5723ccc1df0de6c96858062d23e1/ClientDemo/DlgRemoteMotionDetect.cpp#L1280-L1365)
+accepts equal endpoints and the [SDK structure](https://open.hikvision.com/hardware/structures/NET_DVR_SCHEDTIME.html)
+has no separate enabled flag. Here “clear” describes the stored entry:
+this trial did not establish what the alarm engine does at midnight or
+when a whole day is zero. The getter retains the four zeroes.
 
 ### Microphone noise filter (read-only)
 
@@ -477,6 +491,18 @@ state. The basic-info reply's `AlarmIOSum` describes alarm I/O counts, not
 whether defence is armed; cloud `STATUS.globalStatus` is an aggregate, not
 a local readback. No authenticated local defence read or direct write has
 been verified on this LC1C. Do not report a cloud fallback as a LAN operation.
+
+**Air husky (CS-CV310-A0-1B2WFR), paired cloud/LAN test:** A
+device-specific cloud Defence change (not a group-mode change) took the
+app’s `STATUS.globalStatus` from 1 to 0 and back to 1, each confirmed by
+a fresh cloud read. Two stable authenticated port-8000 picture reads in
+the disarmed state matched the entire armed 1,968-byte record, including
+motion handling, sensitivity, zone and arming schedule. The separate
+`ezviz_access_config().device_status` was 1 throughout; the SDK defines it
+as **online status**, not Defence. The original armed state and picture
+record were restored. This rules out these candidate getters on the tested
+Husky, not all possible LAN commands. No LAN Defence setter is exposed
+without an independent current-state read.
 
 **Where the Android display gets its value:** In 7.4.1.0421, the IPC branch of
 `DetectionAlertActivity.isDefenceEnable()` reads the device status model's

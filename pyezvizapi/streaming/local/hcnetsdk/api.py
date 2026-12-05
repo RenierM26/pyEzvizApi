@@ -57,6 +57,12 @@ from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
 )
+from pyezvizapi.streaming.local.hcnetsdk.motion import (
+    EzvizLanMotionConfig,
+    EzvizLanMotionTimeSlot,
+    decode_legacy_motion,
+    decode_legacy_motion_schedule,
+)
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import _advertised_image_codes
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
@@ -4894,8 +4900,20 @@ _LEGACY_PICTURE_WIRE_SIZE = 0x7B0
 _LEGACY_PICTURE_NAME_VISIBLE_OFFSET = 0x68
 _LEGACY_PICTURE_OSD_OFFSET = 0x78C
 _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET = 0x790
-_LEGACY_PICTURE_TIMESTAMP_MAX_X = 704
-_LEGACY_PICTURE_TIMESTAMP_MAX_Y = 576
+# Single-byte byDispWeek and byHourOSDType in the packed OSD tail.
+# Public name -> (packed byOSDType code, VideoPicAbility option).
+_LEGACY_DATE_FORMATS = {
+    "YYYY-MM-DD": (0, "xxxx-xx-xxYMD"),
+    "MM-DD-YYYY": (1, "xx-xx-xxxxMDY"),
+    "DD-MM-YYYY": (4, "xx-xx-xxxxDMY"),
+    "MM/DD/YYYY": (6, "xx/xx/xxxxM/D/Y"),
+    "YYYY/MM/DD": (7, "xxxx/xx/xxY/M/D"),
+    "DD/MM/YYYY": (8, "xx/xx/xxxxD/M/Y"),
+}
+_LEGACY_PICTURE_WEEKDAY_OFFSET = 0x795
+_LEGACY_PICTURE_HOUR_OFFSET = 0x797
+_LEGACY_PICTURE_OVERLAY_MAX_X = 704
+_LEGACY_PICTURE_OVERLAY_MAX_Y = 576
 
 
 class HcNetSdkPurePythonClient:
@@ -5035,9 +5053,12 @@ class HcNetSdkPurePythonClient:
 
     def video_pic_ability(self, channel: int = 1) -> EzvizLanVideoPicAbility:
         """Read and parse local ``VideoPicAbility`` output."""
-        return ezviz_lan_video_pic_ability(
+        ability = ezviz_lan_video_pic_ability(
             self.device_ability(ezviz_lan_video_pic_ability_request(1, channel))
         )
+        if ability.channel_no is not None and ability.channel_no != str(channel):
+            raise PyEzvizError("Video-picture ability reply is for a different channel")
+        return ability
 
     def audio_video_compress_info(
         self,
@@ -5638,6 +5659,223 @@ class HcNetSdkPurePythonClient:
             return replace(picture, _tail_shift=shift)
         return picture
 
+    def motion_detection_config(self) -> EzvizLanMotionConfig:
+        """Read the default channel's stored grid and raw flags in one picture GET."""
+        return decode_legacy_motion(self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, 1)))
+
+    def motion_detection_schedule(self) -> tuple[tuple[EzvizLanMotionTimeSlot, ...], ...]:
+        """Read channel 1's stored arming intervals, indexed by native day then slot.
+
+        Day 0 is Monday in the SDK demo. No enabled/unused semantics are inferred. This is not
+        the app's notification schedule or the SD recording plan.
+        """
+        return decode_legacy_motion_schedule(self._legacy_picture_raw())
+
+    def set_motion_detection_interval(
+        self, weekday: int, slot: int, interval: EzvizLanMotionTimeSlot | None
+    ) -> None:
+        """Create, replace or clear one stored interval (Monday=0, first slot=0).
+
+        Pass None to zero the slot in place. Clearing the last ordinary interval
+        in a day is refused. Does not edit overnight intervals or change global Defence.
+        """
+        if (
+            type(weekday) is not int
+            or not 0 <= weekday < 7
+            or type(slot) is not int
+            or not 0 <= slot < 8
+        ):
+            raise PyEzvizError("Expected weekday 0-6 and motion slot 0-7")
+        if interval is not None and not isinstance(interval, EzvizLanMotionTimeSlot):
+            raise PyEzvizError("Expected an explicit motion time slot")
+
+        def encode(value: EzvizLanMotionTimeSlot) -> bytes:
+            sh, sm, eh, em = (
+                value.start_hour,
+                value.start_minute,
+                value.stop_hour,
+                value.stop_minute,
+            )
+            if (
+                any(type(n) is not int for n in (sh, sm, eh, em))
+                or not (0 <= sh < 24 and 0 <= sm < 60 and 0 <= eh <= 24 and 0 <= em < 60)
+                or (eh == 24 and em != 0)
+                or (sh, sm) >= (eh, em)
+            ):
+                raise PyEzvizError("Expected a nonempty same-day motion interval")
+            return bytes((sh, sm, eh, em))
+
+        empty = bytes(4)
+        requested = empty if interval is None else encode(interval)
+        with self._settings_lock:
+            if self.video_pic_ability().motion_alarm_slots_per_day != 8:
+                raise PyEzvizError("Camera did not advertise eight motion intervals per day")
+            raw = self._legacy_picture_raw()
+            offset = 0x578 + 4 * (weekday * 8 + slot)
+            current = raw[offset : offset + 4]
+            if current != empty:
+                encode(EzvizLanMotionTimeSlot(*current))
+            if current == requested:
+                return
+            if empty in (current, requested):
+                # Both directions must be reversible without creating an all-zero day.
+                day_start = 0x578 + weekday * 32
+                remaining = [
+                    raw[i : i + 4]
+                    for i in range(day_start, day_start + 32, 4)
+                    if i != offset and raw[i : i + 4] != empty
+                ]
+                if not remaining:
+                    raise PyEzvizError(
+                        "Creating or clearing a slot requires another interval in the day"
+                    )
+                for other in remaining:
+                    encode(EzvizLanMotionTimeSlot(*other))
+            self._write_verified_config(
+                _LEGACY_PICTURE_WRITE_COMMAND,
+                raw[:offset] + requested + raw[offset + 4 :],
+                self._read_exact_legacy_picture_config,
+                "Motion interval read-back did not match",
+                channel=1,
+            )
+
+    def set_motion_sensitivity(self, level: int) -> None:
+        """Set a positive legacy motion sensitivity code; never enable or disable alarms."""
+        if type(level) is not int or not 1 <= level <= 5:
+            raise PyEzvizError("Expected a native motion sensitivity level from 1 to 5")
+        with self._settings_lock:
+            bounds = self.video_pic_ability().motion_sensitivity_range
+            if bounds is None or not bounds[0] <= level <= bounds[1]:
+                raise PyEzvizError("Camera did not advertise the requested sensitivity")
+            raw = self._legacy_picture_raw()
+            current = raw[0x560]
+            if not max(1, bounds[0]) <= current <= bounds[1] or raw[0x561] != 1:
+                raise PyEzvizError(
+                    "Motion handling and a supported positive sensitivity must be active"
+                )
+            if level != current:
+                self._write_verified_config(
+                    _LEGACY_PICTURE_WRITE_COMMAND,
+                    raw[:0x560] + bytes([level]) + raw[0x561:],
+                    self._read_exact_legacy_picture_config,
+                    "Motion sensitivity read-back did not match",
+                    channel=1,
+                )
+
+    def timestamp_date_format(self) -> str:
+        """Read the stored numeric date format of the default channel's timestamp."""
+        return self._picture_date_format(self._legacy_picture_raw())
+
+    @staticmethod
+    def _picture_date_format(raw: bytes) -> str:
+        for name, (code, _) in _LEGACY_DATE_FORMATS.items():
+            if raw[0x794] == code:
+                return name
+        raise PyEzvizError("Unrecognized numeric timestamp date format")
+
+    def set_timestamp_date_format(self, date_format: str) -> None:
+        """Select an advertised numeric date format without changing the clock or weekday."""
+        if not isinstance(date_format, str) or date_format not in _LEGACY_DATE_FORMATS:
+            raise PyEzvizError("Unknown numeric timestamp date format")
+        with self._settings_lock:
+            options = self.video_pic_ability().osd_type_option_list
+            code, option = _LEGACY_DATE_FORMATS[date_format]
+            if option not in options:
+                raise PyEzvizError("Camera did not advertise the requested date format")
+            raw = self._legacy_picture_raw()
+            current = self._picture_date_format(raw)
+            if _LEGACY_DATE_FORMATS[current][1] not in options:
+                raise PyEzvizError("Camera did not advertise its current date format")
+            if current != date_format:
+                self._write_picture_field(raw, 0x794, bytes([code]))
+
+    @staticmethod
+    def _require_motion_editor_shape(editor_shape: tuple[int, int]) -> None:
+        if (
+            not isinstance(editor_shape, tuple)
+            or editor_shape != (18, 22)
+            or any(type(n) is not int for n in editor_shape)
+        ):
+            raise PyEzvizError(
+                "Unsupported motion editor shape; verified 18 rows by 22 columns only"
+            )
+
+    @staticmethod
+    def _require_motion_cell(row: int, column: int) -> None:
+        if (
+            type(row) is not int
+            or type(column) is not int
+            or not (0 <= row < 18 and 0 <= column < 22)
+        ):
+            raise PyEzvizError("Motion cell outside the verified editor grid")
+
+    @staticmethod
+    def _editable_motion_cells(raw: bytes) -> frozenset[tuple[int, int]]:
+        cells = decode_legacy_motion(raw).selected_cells
+        if not cells or any(r >= 18 or c >= 22 for r, c in cells):
+            raise PyEzvizError("Stored motion mask is empty or outside the editor grid")
+        return cells
+
+    def _write_motion_cell_changes(self, raw: bytes, toggles: Iterable[tuple[int, int]]) -> None:
+        changed = bytearray(raw)
+        for row, column in toggles:
+            changed[0x260 + row * 12 + column // 8] ^= 1 << (column % 8)
+        self._write_verified_config(
+            _LEGACY_PICTURE_WRITE_COMMAND,
+            bytes(changed),
+            self._read_exact_legacy_picture_config,
+            "Motion cell configuration read-back did not match",
+            channel=1,
+        )
+
+    def set_motion_detection_area(
+        self,
+        selected_cells: set[tuple[int, int]] | frozenset[tuple[int, int]],
+        *,
+        editor_shape: tuple[int, int],
+    ) -> None:
+        """Replace channel 1's entire motion selection in one verified picture write.
+
+        Pass a nonempty set of zero-based (row, column) pairs and the camera's
+        independently known editor shape. Omitted cells are deselected.
+        """
+        self._require_motion_editor_shape(editor_shape)
+        if not isinstance(selected_cells, (set, frozenset)):
+            raise PyEzvizError("Expected a nonempty set of motion cells")
+        desired = frozenset(selected_cells)
+        if not desired:
+            raise PyEzvizError("Expected a nonempty set of motion cells")
+        for cell in desired:
+            if not isinstance(cell, tuple) or len(cell) != 2:
+                raise PyEzvizError("Expected a (row, column) motion cell")
+            self._require_motion_cell(*cell)
+        with self._settings_lock:
+            raw = self._legacy_picture_raw()
+            if toggles := self._editable_motion_cells(raw) ^ desired:
+                self._write_motion_cell_changes(raw, toggles)
+
+    def set_motion_detection_cell(
+        self, row: int, column: int, selected: bool, *, editor_shape: tuple[int, int]
+    ) -> None:
+        """Select or clear one cell on channel 1 of a verified 18-row, 22-column editor.
+
+        Supply the editor dimensions reported for this camera; the larger native
+        storage grid does not describe the editable bounds. Never clears the last
+        selected cell, switches detection modes, or changes sensitivity.
+        """
+        self._require_motion_editor_shape(editor_shape)
+        self._require_motion_cell(row, column)
+        if type(selected) is not bool:
+            raise PyEzvizError("Motion cell selection must be a boolean")
+        with self._settings_lock:
+            raw = self._legacy_picture_raw()
+            cells = self._editable_motion_cells(raw)
+            if ((row, column) in cells) == selected:
+                return
+            if not selected and len(cells) == 1:
+                raise PyEzvizError("Refusing to clear the final motion cell")
+            self._write_motion_cell_changes(raw, [(row, column)])
+
     def osd_visible(self) -> bool:
         """Read OSD visibility from the default channel's legacy picture configuration."""
         return self._picture_flag(_LEGACY_PICTURE_OSD_OFFSET)
@@ -5654,37 +5892,102 @@ class HcNetSdkPurePythonClient:
         """Show or hide the default channel's stored name without changing its text."""
         self._set_picture_flag(_LEGACY_PICTURE_NAME_VISIBLE_OFFSET, visible)
 
+    def camera_name_position(self) -> tuple[int, int]:
+        """Read the stored camera-name origin in the legacy 704 by 576 coordinate space."""
+        return self._picture_xy(self._legacy_picture_raw(), HCNETSDK_PIC_CFG_NAME_POSITION_OFFSET)
+
+    def set_camera_name_position(self, x: int, y: int) -> None:
+        """Move the default channel's camera name without changing its text or visibility."""
+        self._set_picture_xy(HCNETSDK_PIC_CFG_NAME_POSITION_OFFSET, x, y)
+
     def timestamp_position(self) -> tuple[int, int]:
         """Read the stored timestamp origin in the legacy 704 by 576 coordinate space."""
-        return self._picture_timestamp_xy(self._legacy_picture_raw())
+        return self._picture_xy(self._legacy_picture_raw(), _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET)
 
     def set_timestamp_position(self, x: int, y: int) -> None:
         """Move the default channel's timestamp without changing overlay visibility."""
-        self._validate_timestamp_xy(x, y)
+        self._set_picture_xy(_LEGACY_PICTURE_TIMESTAMP_XY_OFFSET, x, y)
+
+    def _set_picture_xy(self, offset: int, x: int, y: int) -> None:
+        self._validate_picture_xy(x, y)
         with self._settings_lock:
+            if (
+                offset == HCNETSDK_PIC_CFG_NAME_POSITION_OFFSET
+                and not self.video_pic_ability().channel_name_enabled
+            ):
+                raise PyEzvizError("Camera did not advertise the channel-name overlay")
             raw = self._legacy_picture_raw()
-            if self._picture_timestamp_xy(raw) == (x, y):
+            if self._picture_xy(raw, offset) == (x, y):
                 return
             self._write_picture_field(
                 raw,
-                _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET,
+                offset,
                 x.to_bytes(2, "big") + y.to_bytes(2, "big"),
             )
 
     @staticmethod
-    def _validate_timestamp_xy(x: int, y: int) -> None:
-        if type(x) is not int or not 0 <= x <= _LEGACY_PICTURE_TIMESTAMP_MAX_X:
-            raise PyEzvizError("Timestamp x must be an integer from 0 to 704")
-        if type(y) is not int or not 0 <= y <= _LEGACY_PICTURE_TIMESTAMP_MAX_Y:
-            raise PyEzvizError("Timestamp y must be an integer from 0 to 576")
+    def _validate_picture_xy(x: int, y: int) -> None:
+        if type(x) is not int or not 0 <= x <= _LEGACY_PICTURE_OVERLAY_MAX_X:
+            raise PyEzvizError("Overlay x must be an integer from 0 to 704")
+        if type(y) is not int or not 0 <= y <= _LEGACY_PICTURE_OVERLAY_MAX_Y:
+            raise PyEzvizError("Overlay y must be an integer from 0 to 576")
 
     @classmethod
-    def _picture_timestamp_xy(cls, raw: bytes) -> tuple[int, int]:
-        offset = _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET
+    def _picture_xy(cls, raw: bytes, offset: int) -> tuple[int, int]:
         x = int.from_bytes(raw[offset : offset + 2], "big")
         y = int.from_bytes(raw[offset + 2 : offset + 4], "big")
-        cls._validate_timestamp_xy(x, y)
+        cls._validate_picture_xy(x, y)
         return x, y
+
+    def timestamp_hour_format(self) -> Literal[12, 24]:
+        """Read the stored hour format (12 or 24) of the default channel's timestamp."""
+        return self._picture_hour_format(self._legacy_picture_raw())
+
+    @staticmethod
+    def _picture_hour_format(raw: bytes) -> Literal[12, 24]:
+        mode = raw[_LEGACY_PICTURE_HOUR_OFFSET]
+        if mode not in (0, 1):
+            raise PyEzvizError("Unrecognized timestamp hour format")
+        return 24 if mode == 0 else 12
+
+    def set_timestamp_hour_format(self, hours: int) -> None:
+        """Set an advertised 12- or 24-hour clock without changing the date format."""
+        if type(hours) is not int or hours not in (12, 24):
+            raise PyEzvizError("Expected timestamp hour format 12 or 24")
+        with self._settings_lock:
+            options = self.video_pic_ability().osd_hour_type_option_list
+            if f"{hours}Hour" not in options:
+                raise PyEzvizError("Camera did not advertise the requested hour format")
+            raw = self._legacy_picture_raw()
+            current = self._picture_hour_format(raw)
+            if f"{current}Hour" not in options:
+                raise PyEzvizError("Camera did not advertise its current hour format")
+            if current != hours:
+                self._write_picture_field(
+                    raw, _LEGACY_PICTURE_HOUR_OFFSET, bytes([int(hours == 12)])
+                )
+
+    def weekday_visible(self) -> bool:
+        """Read the stored weekday flag independently of timestamp visibility."""
+        return self._picture_weekday_visible(self._legacy_picture_raw())
+
+    @staticmethod
+    def _picture_weekday_visible(raw: bytes) -> bool:
+        value = raw[_LEGACY_PICTURE_WEEKDAY_OFFSET]
+        if value not in (0, 1):
+            raise PyEzvizError("Device did not report binary weekday visibility")
+        return bool(value)
+
+    def set_weekday_visible(self, visible: bool) -> None:
+        """Show or hide the weekday if the camera advertises weekday display."""
+        if type(visible) is not bool:
+            raise PyEzvizError("Weekday visibility must be a boolean")
+        with self._settings_lock:
+            if not self.video_pic_ability().week_enabled:
+                raise PyEzvizError("Camera did not advertise weekday display")
+            raw = self._legacy_picture_raw()
+            if self._picture_weekday_visible(raw) != visible:
+                self._write_picture_field(raw, _LEGACY_PICTURE_WEEKDAY_OFFSET, bytes([visible]))
 
     def _legacy_picture_raw(self) -> bytes:
         return self._read_exact_legacy_picture_config().raw

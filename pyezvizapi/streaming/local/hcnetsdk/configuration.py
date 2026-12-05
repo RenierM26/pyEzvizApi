@@ -1761,12 +1761,33 @@ def ezviz_lan_video_pic_ability(
         root = _owner.ET.fromstring(_owner._device_ability_response_text(response))
     except _owner.ET.ParseError as err:
         raise _owner.PyEzvizError("Invalid EZVIZ LAN video-picture ability XML") from err
+    if _owner._xml_local_name(root).lower() != "videopicability":
+        raise _owner.PyEzvizError("Expected a VideoPicAbility document")
+    channels = _owner._xml_children(root, "channelNO")
+    if len(channels) > 1 or (channels and not (channels[0].text or "").strip()):
+        raise _owner.PyEzvizError("Ambiguous channel in video-picture ability")
+    # Absent bounds are unknown, not zero. This legacy record uses codes 0..5.
+    levels = ("0", "1", "2", "3", "4", "5")
+    low = _owner._xml_attr(root, "sensitivityLevel", "min", parent="MotionDetection")
+    high = _owner._xml_attr(root, "sensitivityLevel", "max", parent="MotionDetection")
+    sensitivity_range = (
+        (int(low), int(high))
+        if low is not None and high is not None and low in levels and high in levels and low <= high
+        else None
+    )
+    slot_text = _owner._xml_descendant_text(root, "alarmTime", parent="MotionDetection")
     return _owner.EzvizLanVideoPicAbility(
-        channel_no=_owner._xml_descendant_text(root, "channelNO"),
-        channel_name_enabled=_owner._xml_descendant_bool_text(
-            root, "enabled", parent="ChannelName", default=False
-        ),
-        week_enabled=_owner._xml_descendant_bool_text(root, "enabled", parent="Week"),
+        motion_alarm_slots_per_day=int(slot_text)
+        if slot_text is not None and slot_text in ("1", "2", "3", "4", "5", "6", "7", "8")
+        else None,
+        motion_sensitivity_range=sensitivity_range,
+        channel_no=_owner._xml_child_text(root, ("channelNO",)),
+        channel_name_enabled=(
+            _owner._xml_child_text(root, ("OSD", "ChannelName", "enabled")) or ""
+        ).lower()
+        == "true",
+        week_enabled=(_owner._xml_child_text(root, ("OSD", "Week", "enabled")) or "").lower()
+        == "true",
         osd_type_options=_owner._xml_attr(root, "OSDType", "opt", parent="OSD"),
         osd_attribute_options=_owner._xml_attr(root, "OSDAttrib", "opt", parent="OSD"),
         osd_hour_type_options=_owner._xml_attr(root, "OSDHourType", "opt", parent="OSD"),

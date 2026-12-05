@@ -222,6 +222,202 @@ comparing snapshots. The setters do not rename the camera, change the date
 format, or change timestamp visibility. Each live trial restored the complete
 1,968-byte wire record. Other coordinates were not exercised on this model.
 
+#### Position the name, choose the clock format, or show the weekday
+
+| Setting | Getter → result | Setter |
+| --- | --- | --- |
+| Stored camera-name origin | `camera_name_position()` → `(x, y)` | `set_camera_name_position(x, y)` |
+| Timestamp clock | `timestamp_hour_format()` → `12` or `24` | `set_timestamp_hour_format(hours)` |
+| Weekday in timestamp | `weekday_visible()` → `bool` | `set_weekday_visible(visible)` |
+
+Moving the name requires advertised channel-name support; it does not enable
+the name or move the timestamp. Coordinates are in
+the same 704 × 576 space as the timestamp, not pixels in a snapshot. The clock
+setter accepts integer hours, not the raw wire code. It checks that both the
+current and requested formats are in the camera's `OSDHourType` options.
+The weekday setter requires weekday support and never turns on a hidden
+timestamp. All three setters skip unchanged settings and, after a write,
+verify the entire legacy picture record rather than just the changed field.
+
+```python
+ability = client.video_pic_ability()
+print(client.camera_name_position(), client.weekday_visible())
+print(client.timestamp_hour_format(), ability.osd_hour_type_option_list)
+if "12Hour" in ability.osd_hour_type_option_list:
+    client.set_timestamp_hour_format(12)
+```
+
+**LC1C build 240524:** The name position changed from `(608, 32)` to
+`(416, 64)`; weekday display changed from off to on. Independent reads matched
+the expected records, and restoration reproduced all 1,968 original bytes,
+including the initially hidden name. The camera reported only `24Hour`:
+setting 24 was a no-op and setting 12 was refused. Switching between formats
+is covered by offline tests for cameras advertising both, not a live LC1C claim.
+These trials verify **stored settings**. The available RTSP snapshots repeated
+the same timestamp, so they could not verify that either change was rendered.
+
+### Stored motion-detection grid
+
+`client.motion_detection_config()` reads the default channel's packed picture
+record once. `selected_cells` contains zero-based **(row, column)** pairs in
+the SDK's 64-row, 96-column storage grid, not pixel or percentage coordinates.
+The result also preserves the raw `sensitivity_code`, `handle_motion_code` and
+`display_motion_code`. These fields do not indicate a current motion event or
+the camera-wide Defence state.
+
+The native V30 converter reads 12 bytes per row from offset `0x260`, least
+significant bit first, followed by the three codes at `0x560–0x562`.
+Sixteen asymmetric synthetic records matched the vendor decoder cell for cell.
+On the LC1C, independent Python and native SDK reads matched all 6,144 cells:
+396 selected (rows 0–17, columns 0–21), sensitivity 4, handle 1, display 0.
+The ability reply supplied no usable grid granularity. The selected rectangle
+does **not** prove the editable bounds or how it maps onto the image. No detection
+settings were changed on the LC1C.
+
+#### How the Android editor differs from the LAN record
+
+In Android 7.6.9.1104, `AlarmAreaSelectView` takes the editor dimensions from
+the area response, falling back to 22 columns by 18 rows if either is zero.
+It divides the preview into equal rectangles: row zero is at the top, column
+zero at the left. A drag can fill intervening cells on a row, not just the
+cells directly touched. These are preview coordinates, not a calibration of
+the sensor or of a rotated or mirrored stream.
+
+For the ordinary (non-Hikvision-doorbell) branch,
+`AlarmMotionDetectAreaInfo.encodeAreaToData` serializes a partial selection
+as one big-endian 32-bit word per row, column zero in the least significant
+bit, then Base64-encodes the bytes. **A valid empty selection and a full
+selection both encode as all in-bounds cells selected.** A cleared editor
+is not an instruction to disable detection. For example, selecting only
+columns 0 and 8 on the first row yields cloud bytes `00 00 01 01`; the same
+indices in LAN storage begin `01 01 00 00` in a 12-byte row. Do not copy
+a cloud payload into the picture record.
+
+The area presenter's typed save calls the remote form endpoint
+`PUT /v3/devices/{deviceSerial}/{channelNo}/detectAreaInfo`; its untyped
+save calls the legacy cloud endpoint `/api/device/configMotionDetectArea`.
+Neither is a LAN write. The LC1C's full rectangular selection cannot show
+whether an asymmetric region in this editor maps to exactly the same indices
+in the camera. The LC1C did not expose the area editor in the app.
+
+**Husky (CS-CV310-A0-1B2WFR):** On this model the editor was available.
+Starting with all 396 cells selected, a channel-1 LAN picture write cleared
+only row 5, column 13 (zero-based). Independent cloud and LAN reads agreed:
+395 selected, with exactly that cell missing. The full LAN record differed
+from baseline by that one bit. After reopening the editor, tapping the
+missing cell and saving changed the app status from **Partial area** to
+**All area**. The cloud and LAN both returned all 396 cells again, and all
+1,968 bytes of the LAN picture record matched the original. This verifies
+the stored mapping for that cell on this Husky, not the physical detection
+response, the LC1C's editable bounds, or a universal grid size.
+
+For a camera independently known to expose this 18-row, 22-column editor:
+
+```python
+client.set_motion_detection_cell(5, 13, False, editor_shape=(18, 22))
+client.set_motion_detection_cell(5, 13, True, editor_shape=(18, 22))
+```
+
+The setter uses authenticated LAN port 8000, not the cloud, and is not gated
+on a model name. Supply the camera's actual editor dimensions, not the bounds
+of currently selected cells. The exact 1,968-byte layout and a nonempty mask
+entirely inside the verified editor are required. A no-op sends no write;
+clearing the last cell is refused. A write changes one bit, reads back the
+full picture configuration, and raises on any mismatch. Avoid simultaneous
+edits: this is a read/modify/write, not a device-side atomic operation.
+Both public setter calls above were separately tested on Air husky: cloud
+and LAN counts went 396 → 395 → 396, and the entire original record was
+restored. No other model's write or physical detection response is implied.
+
+To replace a whole zone in one LAN write, pass the **complete** desired set.
+For example, to exclude two cells without changing the rest of the zone:
+
+```python
+current = client.motion_detection_config().selected_cells
+client.set_motion_detection_area(current - {(1, 7), (1, 8)}, editor_shape=(18, 22))
+```
+
+Cells omitted from the set are deselected. The same layout and editor limits
+apply as for the single-cell setter. An empty set is rejected, an unchanged
+set sends no write, and a changed set is verified against the full picture
+record. Do not use a stale selection or edit from two clients at once.
+
+On Air husky a single replacement excluded (1, 7), (1, 8), (5, 13), and
+(17, 21). LAN and cloud reads independently returned those exact four cells
+missing (392 selected). Restoring all 396 cells restored all 1,968 bytes;
+the trial verified storage, not motion-trigger behavior.
+
+### Positive motion sensitivity and timestamp date format
+
+On Air husky, `video_pic_ability().motion_sensitivity_range` reported (0, 5).
+`motion_detection_config().sensitivity_code` reads the native setting;
+`set_motion_sensitivity(3)` sets a **positive native level**, not an Android
+slider index. Both the current and requested levels must be advertised and
+motion handling must already be enabled. The setter will not arm the camera,
+enable disabled detection, or request zero.
+
+`timestamp_date_format()` returns a numeric date pattern.
+`set_timestamp_date_format("YYYY-MM-DD")` accepts the dashed or slashed
+year-first, month-first, or day-first patterns only when the camera lists
+the corresponding SDK option and also advertises its current format. It
+does not change timestamp visibility, 12/24-hour format, or weekday display.
+
+The public LAN setters were tested separately on Air husky: sensitivity
+4 → 3 → 4, and DD-MM-YYYY → YYYY-MM-DD → DD-MM-YYYY. Each trial changed one
+byte and restoration matched all 1,968 original bytes. This verified stored
+settings, not the motion response or the appearance of the rendered date.
+
+### Motion arming schedule
+
+`client.motion_detection_schedule()` reads channel 1's stored local motion
+arming schedule in one authenticated picture GET. Index it as
+`schedule[day_index][slot_index]`; each slot exposes `start_hour`,
+`start_minute`, `stop_hour`, and `stop_minute`. All seven native rows and
+all eight slots per row are returned, without merging duplicates, dropping
+zeroes, or converting an end hour of 24 to midnight on the same day.
+It is neither the notification schedule nor the SD recording plan.
+
+On Air husky all 56 slots contained 00:00–24:00. The public getter matched
+a separate [native V30 motion structure](https://open.hikvision.com/hardware/structures/NET_DVR_MOTION_V30.html)
+read byte for byte. Sixteen asymmetric offline records verified the packed
+ordering at offset `0x578`. The [motion-specific SDK demo](https://github.com/YChangYong/hikvision-winx64SDK/blob/b52f0d83d1b42fac288da192a237f6c2ce2ee359/src/ClientDemo/JDialogMotionDetect.java#L564)
+labels the rows Monday through Sunday and uses that selector's zero-based
+index unchanged for both reads and writes.
+
+To write one same-day interval, or clear a stored slot without shifting its neighbors:
+
+```python
+from pyezvizapi.streaming.local.hcnetsdk.motion import EzvizLanMotionTimeSlot
+
+client.set_motion_detection_interval(0, 0, EzvizLanMotionTimeSlot(8, 15, 17, 45))
+client.set_motion_detection_interval(0, 1, None)  # Zero Monday’s second slot in place.
+```
+
+Monday is 0, Sunday is 6, and slots are 0–7. The setter requires eight
+advertised intervals per day and preserves every other slot. It accepts
+24:00 only as an end time. Passing a time slot can populate a previously
+zeroed entry; passing `None` writes four zero bytes. An already-matching
+entry sends no write. Creating or clearing a slot requires another nonempty
+same-day interval and recognizable siblings, so the change can be undone.
+Editing overnight intervals is refused. Other
+intervals may still cover the same time.
+Do not edit from two clients concurrently: this is a full-record write.
+
+On Air husky, Monday's first slot changed from 00:00–24:00 to 08:15–17:45;
+native SDK readback agreed on all 56 slots. The public setter restored the
+original slot and all 1,968 bytes matched. This tested storage, not alarm
+behavior at the interval boundaries.
+
+In a separate test, Wednesday’s fourth slot went from 00:00–24:00 to
+00:00–00:00 (cleared), then to 08:15–17:45 (created), then back to its
+original value. Independent native SDK reads agreed on all 56 entries
+after each change. The following slot did not move, and all 1,968 original
+bytes matched after restoration. The [vendor motion editor](https://github.com/xiaocaovc/hkvs/blob/569c57b03adf5723ccc1df0de6c96858062d23e1/ClientDemo/DlgRemoteMotionDetect.cpp#L1280-L1365)
+accepts equal endpoints and the [SDK structure](https://open.hikvision.com/hardware/structures/NET_DVR_SCHEDTIME.html)
+has no separate enabled flag. Here “clear” describes the stored entry:
+this trial did not establish what the alarm engine does at midnight or
+when a whole day is zero. The getter retains the four zeroes.
+
 ### Microphone noise filter (read-only)
 
 `client.audio_input_noise_filter()` returns the configured filter flag on
@@ -297,6 +493,18 @@ state. The basic-info reply's `AlarmIOSum` describes alarm I/O counts, not
 whether defence is armed; cloud `STATUS.globalStatus` is an aggregate, not
 a local readback. No authenticated local defence read or direct write has
 been verified on this LC1C. Do not report a cloud fallback as a LAN operation.
+
+**Air husky (CS-CV310-A0-1B2WFR), paired cloud/LAN test:** A
+device-specific cloud Defence change (not a group-mode change) took the
+app’s `STATUS.globalStatus` from 1 to 0 and back to 1, each confirmed by
+a fresh cloud read. Two stable authenticated port-8000 picture reads in
+the disarmed state matched the entire armed 1,968-byte record, including
+motion handling, sensitivity, zone and arming schedule. The separate
+`ezviz_access_config().device_status` was 1 throughout; the SDK defines it
+as **online status**, not Defence. The original armed state and picture
+record were restored. This rules out these candidate getters on the tested
+Husky, not all possible LAN commands. No LAN Defence setter is exposed
+without an independent current-state read.
 
 **Where the Android display gets its value:** In 7.4.1.0421, the IPC branch of
 `DetectionAlertActivity.isDefenceEnable()` reads the device status model's

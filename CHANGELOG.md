@@ -7,6 +7,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add port-8000 LAN controls for camera-name position, timestamp date/hour
+  format and weekday display. Read and edit motion areas, positive sensitivity
+  levels and individual local arming intervals. See the
+  [LAN guide](docs/lc1c-lan-commands.md#motion-arming-schedule) for verified
+  device layouts and limits.
+
 - Add a direct-local basic-info query for camera identity and firmware on port 9010.
 - Add IPC capability discovery, current imaging-mode reads, grouped picture adjustments,
   scheduled day/night imaging, 50/60 Hz anti-flicker control, white-balance lock,

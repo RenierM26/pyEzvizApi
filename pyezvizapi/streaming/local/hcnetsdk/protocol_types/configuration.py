@@ -540,6 +540,16 @@ class EzvizLanCameraParamConfig:
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET)
 
     @property
+    def manual_white_balance_red_gain(self) -> int | None:
+        """Stored red gain for manual white balance, not an automatic gain reading."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET + 1)
+
+    @property
+    def manual_white_balance_blue_gain(self) -> int | None:
+        """Stored blue gain for manual white balance, not an automatic gain reading."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET + 2)
+
+    @property
     def mirror_mode(self) -> int | None:
         """Reported mirror mode: 0 off, 1 horizontal, 2 vertical, 3 both."""
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET)

@@ -9356,3 +9356,13 @@ def test_configured_exposure_is_complete_big_endian_field(size):
     raw[36:40] = (42).to_bytes(4, "big")
     cfg = ezviz_lan_camera_param_config(raw)
     assert cfg.configured_exposure_time_us == (10000 if size >= 36 else None)
+
+
+@pytest.mark.parametrize("size", [21, 22, 23, 152])
+def test_manual_white_balance_gains_respect_declared_size(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[20:23] = bytes([1, 0, 47])
+    cfg = ezviz_lan_camera_param_config(raw)
+    assert cfg.manual_white_balance_red_gain == (0 if size >= 22 else None)
+    assert cfg.manual_white_balance_blue_gain == (47 if size >= 23 else None)

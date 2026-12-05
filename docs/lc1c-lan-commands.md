@@ -48,6 +48,11 @@ mode it is the configured exposure time; in automatic mode it is the maximum,
 not the exposure of the last frame. The retained LC1C configuration reported
 automatic mode and 10,000 µs (10 ms). Missing or partial fields return `None`.
 
+The imaging record also exposes `manual_white_balance_red_gain` and
+`manual_white_balance_blue_gain`. These are stored manual color settings, not
+the gains applied by automatic white balance. Both were zero in the retained
+LC1C record; the camera advertised automatic and locked modes, not manual.
+
 For image gain, read `gain_level` and `user_gain_level` from
 `client.camera_param_config()`. The retained LC1C record reported 100 and 0,
 respectively, under automatic exposure. These are stored native settings, not

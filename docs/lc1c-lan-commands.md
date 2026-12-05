@@ -110,6 +110,14 @@ sends a camera request. In both the 7.4.1 bytecode and the 7.6.9.1104 status
 model, integer values 0 and 32 mean off for this display. A cached off value
 (or the player's zero default) is not proof of a successful local read.
 
+The 7.4.1.0421 player's explicit refresh is remote too:
+`PlayDataInfo.refreshDeviceStatus` calls `DeviceRepository.getDeviceInfo`
+by serial via `asyncRemote`. The remote source executes the Retrofit GET
+`v3/userdevices/v1/resources/{deviceSerial}` with the `filter` query.
+The callback replaces the player's device model with the result. The
+corresponding method on `DeviceLocalDataSource` queries the app database
+by serial; “local” here is not a socket to the camera.
+
 In the inspected 7.6.9.1104 Android CAS interface, `queryBindBossMAC` queries
 an auto-defence *binding*, not the armed state. `ST_DEV_BASIC_INFO` contains
 alarm input/output counts but no armed-state field. Neither supplies the

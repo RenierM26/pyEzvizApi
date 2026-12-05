@@ -34,6 +34,21 @@ print(caps.get("SystemCap", {}).get("ServicesSwitchCap"))
 
 The method performs one capability GET via the existing authenticated transport, with no cloud fallback. It returns the contents of the `Capabilities` object, retaining unknown keys and empty sections. A missing flag is not false. An advertised service is not necessarily enabled. An empty reply, malformed JSON or a status-only document raises `PyEzvizError`, not an empty capability list.
 
+### Current imaging settings and picture adjustments
+
+On the default camera configuration, `client.camera_param_config()` reads the basic CCD structure (SDK command 1067). In addition to the four picture levels and day/night values, the result exposes `exposure_mode`, `white_balance_mode`, `mirror_mode` (native integers), and `power_line_frequency_hz` (50 or 60). These are current settings, not the allowed options from `ipc_front_parameter_ability()`. Shorter structures return `None` for fields they do not contain. Unknown raw modes are preserved; an unknown frequency code has no Hz mapping.
+
+```python
+image = client.camera_param_config()
+print(image.exposure_mode, image.white_balance_mode, image.power_line_frequency_hz, image.mirror_mode)
+```
+
+For a deliberate picture adjustment, use `client.set_camera_video_effects(brightness=50, contrast=50, sharpness=40, saturation=45)` (each an integer from 0 to 100). Unlike four separate setters, this matches the four-field LAN video-effect update modeled by the SDK. It reads a fresh 152-byte default-camera configuration, edits only the four named bytes, issues at most one write, and checks the complete configuration readback. It skips an unchanged record and rejects an unfamiliar starting layout or invalid target value. It does not change hue, night-mode scheduling, or the security floodlight. Prefer the existing single-field method when changing just one level.
+
+Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. The SDK has no new setter for the exposure, white balance or power-line modes: decoding a byte does not prove which alternatives this SKU accepts.
+
+A separate Android pair, `apiGetDayNightConfigWithHandle` / `apiSetDayNightConfigWithHandle`, is a candidate for editing an imaging schedule. The save supplies filter mode, start and end down to seconds, **and** the night-to-day threshold. Do not infer that a successful basic CCD read means this camera accepts timed mode, or treat this record as the security floodlight schedule. To qualify a setter, check the camera's advertised `DayNightFilterType` options and verify the schedule and threshold survive a readback.
+
 ## Port 9010: EZVIZ direct-local SDK
 
 These are SDK frame operations, not HTTP endpoints or plaintext XML sent to the port. The frame command selects the handler; an XML `OperationCode` is a device credential, **not** that selector. Never publish it with a capture.

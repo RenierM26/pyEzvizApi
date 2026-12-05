@@ -5,7 +5,11 @@ from __future__ import annotations
 from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_BACKLIGHT_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
     HCNETSDK_CLOSE_FORMAT_HANDLE,
     HCNETSDK_COMPRESSION_CFG_EVENT_OFFSET,
     HCNETSDK_COMPRESSION_CFG_NETWORK_OFFSET,
@@ -487,6 +491,29 @@ class EzvizLanCameraParamConfig:
     light_inhibit_level: int
     gray_level: int
     raw: bytes
+
+    @property
+    def exposure_mode(self) -> int | None:
+        """Reported exposure mode (0 manual, 1 auto); not an exposure measurement."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET)
+
+    @property
+    def white_balance_mode(self) -> int | None:
+        """Reported native white-balance mode; preserve unknown firmware values."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET)
+
+    @property
+    def mirror_mode(self) -> int | None:
+        """Reported mirror mode: 0 off, 1 horizontal, 2 vertical, 3 both."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET)
+
+    @property
+    def power_line_frequency_hz(self) -> int | None:
+        """Configured anti-flicker frequency; absent or unknown modes have no Hz mapping."""
+        mode = _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET)
+        if mode == 0:
+            return 50
+        return 60 if mode == 1 else None
 
     @property
     def wdr_enabled(self) -> int | None:

@@ -7,7 +7,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
-- Add read-only IPC capability discovery to the pure-Python HikSDK LAN client.
+- Add read-only IPC capability discovery, current imaging-mode reads and a verified-readback grouped picture adjustment to the pure-Python HikSDK LAN client.
 
 - Add opt-in Beans View account and channel-99 push support via
   `EzvizClient(..., brand="beansview")` or CLI `--brand beansview`. Branded

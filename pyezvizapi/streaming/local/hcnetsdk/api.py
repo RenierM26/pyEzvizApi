@@ -50,6 +50,7 @@ from pyezvizapi.exceptions import (
     EzvizLocalSdkStreamClosed,
     PyEzvizError,
 )
+from pyezvizapi.streaming.local.hcnetsdk.constants import HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
     IterableMediaPacketSource,
@@ -4859,7 +4860,6 @@ def hcnetsdk_stdxml_isapi_command_port(  # noqa: PLR0913
 # Verified write layouts; the legacy OSD field is not the V40 field.
 _CAMERA_PARAM_WRITE_COMMAND = 0x111095
 _CAMERA_PARAM_WIRE_SIZE = 152
-_CAMERA_MIRROR_OFFSET = 0x76
 _VIDEO_EFFECT_OFFSETS = {"brightness": 4, "contrast": 5, "sharpness": 6, "saturation": 7}
 _AUDIO_INPUT_WRITE_COMMAND = 0x113202
 _AUDIO_INPUT_VOLUME_OFFSET = 1
@@ -5095,31 +5095,54 @@ class HcNetSdkPurePythonClient:
             raise PyEzvizError("Unknown camera video effect")
         return self._set_camera_param_byte(offsets[effect], level, 100)
 
+    def set_camera_video_effects(
+        self, *, brightness: int, contrast: int, sharpness: int, saturation: int
+    ) -> EzvizLanCameraParamConfig:
+        """Apply four picture levels in one configuration write and verify the full readback."""
+        levels = {
+            "brightness": brightness,
+            "contrast": contrast,
+            "sharpness": sharpness,
+            "saturation": saturation,
+        }
+        return self._set_camera_param_bytes(
+            tuple((_VIDEO_EFFECT_OFFSETS[name], value, 100) for name, value in levels.items())
+        )
+
     def set_camera_day_night_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the native day/night mode (0-3), preserving the existing schedule."""
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, mode, 3)
 
     def set_camera_mirror_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the default camera's native mirror mode (0-3) and read it back."""
-        return self._set_camera_param_byte(_CAMERA_MIRROR_OFFSET, mode, 3)
+        return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET, mode, 3)
 
     def _set_camera_param_byte(
         self, offset: int, value: int, maximum: int
     ) -> EzvizLanCameraParamConfig:
-        if type(value) is not int or not 0 <= value <= maximum:
-            raise PyEzvizError(f"Camera configuration value must be an integer from 0 to {maximum}")
+        return self._set_camera_param_bytes(((offset, value, maximum),))
+
+    def _set_camera_param_bytes(
+        self, changes: tuple[tuple[int, int, int], ...]
+    ) -> EzvizLanCameraParamConfig:
+        for _, value, maximum in changes:
+            if type(value) is not int or not 0 <= value <= maximum:
+                raise PyEzvizError(
+                    f"Camera configuration value must be an integer from 0 to {maximum}"
+                )
         with self._settings_lock:
             before = self.camera_param_config()
             # The native 1068 dispatcher uses the complete 152-byte wire structure.
             wire_size = _CAMERA_PARAM_WIRE_SIZE
             if len(before.raw) != wire_size or int.from_bytes(before.raw[:4], "big") != wire_size:
                 raise PyEzvizError("Unsupported camera configuration layout for writes")
-            if before.raw[offset] > maximum:
-                raise PyEzvizError("Device did not report a recognized starting value")
-            if before.raw[offset] == value:
-                return before
             payload = bytearray(before.raw)
-            payload[offset] = value
+            for offset, value, maximum in changes:
+                if before.raw[offset] > maximum:
+                    raise PyEzvizError("Device did not report a recognized starting value")
+                payload[offset] = value
+            if payload == before.raw:
+                return before
             return self._write_verified_config(
                 _CAMERA_PARAM_WRITE_COMMAND,
                 bytes(payload),

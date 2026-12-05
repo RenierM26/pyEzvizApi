@@ -7,6 +7,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Allow an explicit chime write channel on HP5/HPD5 indoor monitors.
+  [Intercom helpers](docs/intercom.md) preserve the observed chime fields.
 - Expose numeric cloud rejection codes as `EzvizApiError.code` on devconfig
   writes and other operations using the shared response checks. Existing
   `PyEzvizError` handlers and retry behavior are unchanged.
@@ -77,6 +79,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Read HP7 Do Not Disturb from the alarm suppression flag when the main flag
+  is absent. Keep string `"0"` distinct from `"1"` in push-notification status.
 - Omit CAS response bodies, keys and operation codes from debug logs and
   result representations. Missing-session errors retain only numeric result
   and limit codes.

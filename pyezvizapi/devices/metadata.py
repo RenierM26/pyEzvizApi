@@ -2,9 +2,33 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from pyezvizapi._shared.coercion import coerce_int as _shared_coerce_int
+
+
+def device_category(data: Mapping[str, Any]) -> str | None:
+    """Read normalized or raw category without parsing model names."""
+    info = data.get("deviceInfos")
+    value = data.get("device_category")
+    if value is None and isinstance(info, Mapping):
+        value = info.get("deviceCategory")
+    return value if isinstance(value, str) else None
+
+
+def snapshot_matches_serial(
+    data: Mapping[str, Any], serial: str, *, allow_missing: bool = False
+) -> bool:
+    """Check explicit identities only; never infer parents from composite serials."""
+    info = data.get("deviceInfos")
+    raw = info.get("deviceSerial") if isinstance(info, Mapping) else None
+    identities = [v for v in (data.get("serial"), raw) if v is not None]
+    return (
+        bool(serial)
+        and (bool(identities) or allow_missing)
+        and all(value == serial for value in identities)
+    )
 
 
 def coerce_int(value: Any) -> int | None:

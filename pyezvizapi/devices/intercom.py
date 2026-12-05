@@ -13,26 +13,20 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from pyezvizapi.constants import SupportExt
+from pyezvizapi.devices import observation
 from pyezvizapi.devices.audio import _write_audio_config, alarm_volume_max, volume_config
 from pyezvizapi.devices.capabilities import SupportExtView
-from pyezvizapi.devices.metadata import coerce_bool
+from pyezvizapi.devices.metadata import coerce_bool, device_category, snapshot_matches_serial
 from pyezvizapi.exceptions import PyEzvizError
 
 if TYPE_CHECKING:
     from pyezvizapi.client import EzvizClient
 
+do_not_disturb_value = observation.do_not_disturb_value
+
 type ChimeField = Literal["doorbell_enable", "pir_enable", "volume", "doorbell", "pir"]
 _BOOL_FIELDS = {"doorbell_enable", "pir_enable"}
 _TONE_FIELDS = {"doorbell", "pir"}
-
-
-def device_category(data: Mapping[str, Any]) -> str | None:
-    """Read normalized or raw category without parsing model names."""
-    info = data.get("deviceInfos")
-    value = data.get("device_category")
-    if value is None and isinstance(info, Mapping):
-        value = info.get("deviceCategory")
-    return value if isinstance(value, str) else None
 
 
 def _supports_local_relays(data: Mapping[str, Any]) -> bool:
@@ -131,12 +125,20 @@ def set_intercom_chime(
     field: ChimeField,
     value: bool | int,
     data: dict[str, Any],
+    *,
+    channel: int | None = None,
 ) -> bool:
     """Patch a reported field in a detached complete config, preserving siblings.
 
     Tone IDs have no evidenced universal upper bound. Callers may set an ID
     supplied by their device/app; this API does not invent a catalogue.
+    Pass channel=0 for a monitor known to accept writes on channel zero.
+    Omitting it retains the existing devconfig channel resolution.
     """
+    if not snapshot_matches_serial(data, serial, allow_missing=True):
+        raise PyEzvizError("Chime snapshot does not match the requested serial")
+    if channel is not None and (type(channel) is not int or channel < 0):
+        raise PyEzvizError("Chime write channel must be a non-negative integer")
     if field not in _BOOL_FIELDS | _TONE_FIELDS | {"volume"} or chime_value(data, field) is None:
         raise PyEzvizError("Intercom does not report the requested chime setting")
     if field in _BOOL_FIELDS:
@@ -154,7 +156,7 @@ def set_intercom_chime(
     config = deepcopy(volume_config(data, "ChimeMusic"))
     assert config is not None
     config[field] = encoded
-    _write_audio_config(client, serial, data, "ChimeMusic", config)
+    _write_audio_config(client, serial, data, "ChimeMusic", config, channel=channel)
     return True
 
 

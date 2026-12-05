@@ -42,6 +42,19 @@ volume = chime_value(data, "volume")
 - `set_intercom_chime` patches a complete detached `ChimeMusic` object, preserving
   sibling/unknown fields. It refuses missing settings rather than filling default
   values. Booleans must be booleans; volume is an integer within the category range.
+  On an [HP5/HPD5 monitor](https://github.com/Bobsilvio/ezviz_hp7/pull/68),
+  pass the monitor's own serial and snapshot. If its chime uses channel zero
+  despite reporting video channel one, use
+  `set_intercom_chime(client, monitor_serial, "volume", 4, monitor_data, channel=0)`.
+  Omitting the override preserves legacy devconfig routing (default 1). The
+  helper never derives a monitor serial, tries the other channel, or sends
+  the outdoor ring-sound command.
+- Intercom status dictionaries expose `do_not_disturb` (`True`, `False`, or
+  `None`). For a raw per-device record use `do_not_disturb_value(data)` from
+  `pyezvizapi.devices.intercom`. Prefer `NODISTURB.enable`; when it is absent
+  or null on a doorbell, use `alarmEnable` as observed on
+  [HP7 firmware 5.3.6](https://github.com/Bobsilvio/ezviz_hp7/pull/75).
+  `callingEnable` is separate and missing or malformed state is not “off.”
 - `doorbell` and `pir` ringtone IDs can be set to caller-known nonnegative integer
   IDs. There is **no universal confirmed ringtone catalogue or maximum** here.
 - Applications must serialize compound writes and preserve accepted siblings when

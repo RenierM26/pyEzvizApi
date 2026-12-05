@@ -11,6 +11,13 @@ from tests.streaming.local.test_lan_osd_fields import (
 )
 
 
+@pytest.fixture(autouse=True)
+def advertise_channel_name(camera, monkeypatch):
+    client, _, _ = camera
+    xml = b"<VideoPicAbility><OSD><ChannelName><enabled>true</enabled></ChannelName></OSD></VideoPicAbility>"
+    monkeypatch.setattr(client, "device_ability", lambda _: xml)
+
+
 def positioned(x, y):
     raw = bytearray(picture())
     pack_into(">HH", raw, 0x6C, x, y)
@@ -57,3 +64,20 @@ def test_name_position_verifies_other_fields_too(camera):
     with pytest.raises(PyEzvizError, match="read-back did not match"):
         client.set_camera_name_position(32, 64)
     assert len(writes) == 1
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        b"<VideoPicAbility/>",
+        b"<VideoPicAbility><ChannelName><enabled>true</enabled></ChannelName></VideoPicAbility>",
+        b"<Error><OSD><ChannelName><enabled>true</enabled></ChannelName></OSD></Error>",
+        b"<VideoPicAbility><channelNO>2</channelNO><OSD><ChannelName><enabled>true</enabled></ChannelName></OSD></VideoPicAbility>",
+    ],
+)
+def test_unadvertised_or_wrong_channel_prevents_picture_io(camera, monkeypatch, xml):
+    client, _, writes = camera
+    monkeypatch.setattr(client, "device_ability", lambda _: xml)
+    with pytest.raises(PyEzvizError):
+        client.set_camera_name_position(32, 64)
+    assert not writes

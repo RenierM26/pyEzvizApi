@@ -97,15 +97,18 @@ def test_clear_middle_slot_and_recreate_without_shifting(camera, monkeypatch):
 
 
 @pytest.mark.parametrize("other", [bytes(4), bytes((23, 0, 1, 0)), bytes([255] * 4)])
-def test_do_not_clear_last_interval_or_guess_unknown_day(camera, monkeypatch, other):
+@pytest.mark.parametrize("create", [False, True])
+def test_empty_transition_requires_valid_sibling(camera, monkeypatch, other, create):
     client, reads, writes = camera
     advertise(client, monkeypatch)
     raw = bytearray(picture())
     raw[0x578:0x598] = bytes(32)
-    raw[0x578:0x580] = bytes((0, 0, 24, 0)) + other
+    raw[0x578:0x580] = (bytes(4) if create else bytes((0, 0, 24, 0))) + other
     reads.append(bytes(raw))
     with pytest.raises(PyEzvizError):
-        client.set_motion_detection_interval(0, 0, None)
+        client.set_motion_detection_interval(
+            0, 0, EzvizLanMotionTimeSlot(9, 0, 10, 0) if create else None
+        )
     assert not writes
 
 

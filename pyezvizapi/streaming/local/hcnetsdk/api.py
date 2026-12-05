@@ -5053,9 +5053,12 @@ class HcNetSdkPurePythonClient:
 
     def video_pic_ability(self, channel: int = 1) -> EzvizLanVideoPicAbility:
         """Read and parse local ``VideoPicAbility`` output."""
-        return ezviz_lan_video_pic_ability(
+        ability = ezviz_lan_video_pic_ability(
             self.device_ability(ezviz_lan_video_pic_ability_request(1, channel))
         )
+        if ability.channel_no is not None and ability.channel_no != str(channel):
+            raise PyEzvizError("Video-picture ability reply is for a different channel")
+        return ability
 
     def audio_video_compress_info(
         self,
@@ -5714,8 +5717,8 @@ class HcNetSdkPurePythonClient:
                 encode(EzvizLanMotionTimeSlot(*current))
             if current == requested:
                 return
-            if requested == empty:
-                # Do not infer "disabled" or "always armed" from an empty day.
+            if empty in (current, requested):
+                # Both directions must be reversible without creating an all-zero day.
                 day_start = 0x578 + weekday * 32
                 remaining = [
                     raw[i : i + 4]
@@ -5723,7 +5726,9 @@ class HcNetSdkPurePythonClient:
                     if i != offset and raw[i : i + 4] != empty
                 ]
                 if not remaining:
-                    raise PyEzvizError("Refusing to clear the last motion interval in a day")
+                    raise PyEzvizError(
+                        "Creating or clearing a slot requires another interval in the day"
+                    )
                 for other in remaining:
                     encode(EzvizLanMotionTimeSlot(*other))
             self._write_verified_config(
@@ -5906,6 +5911,11 @@ class HcNetSdkPurePythonClient:
     def _set_picture_xy(self, offset: int, x: int, y: int) -> None:
         self._validate_picture_xy(x, y)
         with self._settings_lock:
+            if (
+                offset == HCNETSDK_PIC_CFG_NAME_POSITION_OFFSET
+                and not self.video_pic_ability().channel_name_enabled
+            ):
+                raise PyEzvizError("Camera did not advertise the channel-name overlay")
             raw = self._legacy_picture_raw()
             if self._picture_xy(raw, offset) == (x, y):
                 return

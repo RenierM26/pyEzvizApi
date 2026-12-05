@@ -230,7 +230,8 @@ format, or change timestamp visibility. Each live trial restored the complete
 | Timestamp clock | `timestamp_hour_format()` → `12` or `24` | `set_timestamp_hour_format(hours)` |
 | Weekday in timestamp | `weekday_visible()` → `bool` | `set_weekday_visible(visible)` |
 
-Moving the name does not enable it or move the timestamp. Coordinates are in
+Moving the name requires advertised channel-name support; it does not enable
+the name or move the timestamp. Coordinates are in
 the same 704 × 576 space as the timestamp, not pixels in a snapshot. The clock
 setter accepts integer hours, not the raw wire code. It checks that both the
 current and requested formats are in the camera's `OSDHourType` options.
@@ -396,8 +397,9 @@ Monday is 0, Sunday is 6, and slots are 0–7. The setter requires eight
 advertised intervals per day and preserves every other slot. It accepts
 24:00 only as an end time. Passing a time slot can populate a previously
 zeroed entry; passing `None` writes four zero bytes. An already-matching
-entry sends no write. Clearing the last nonempty slot, clearing a day with
-unrecognized intervals, and editing overnight intervals are refused. Other
+entry sends no write. Creating or clearing a slot requires another nonempty
+same-day interval and recognizable siblings, so the change can be undone.
+Editing overnight intervals is refused. Other
 intervals may still cover the same time.
 Do not edit from two clients concurrently: this is a full-record write.
 

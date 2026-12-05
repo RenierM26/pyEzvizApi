@@ -215,11 +215,9 @@ def fixed_index_packet(key, plain, index=0):
     def derive(label, length):
         x = bytearray(salt + b"\0\0")
         x[7] ^= label
-        aes = AES.new(master, AES.MODE_ECB)
-        iv = int.from_bytes(x, "big")
-        return b"".join(
-            aes.encrypt((iv + i).to_bytes(16, "big")) for i in range((length + 15) // 16)
-        )[:length]
+        # Request the AES-CM KDF keystream directly from the CTR cipher.
+        aes = AES.new(master, AES.MODE_CTR, nonce=b"", initial_value=int.from_bytes(x, "big"))
+        return aes.encrypt(bytes(length))
 
     enc, auth, saltkey = derive(0, 16), derive(1, 20), derive(2, 14)
     ssrc = int.from_bytes(plain[8:12], "big")

@@ -88,7 +88,8 @@ def test_start_handoff_audio_write_and_interleaved_records() -> None:
     )
     talk = session(io)
     assert talk.state == "new"
-    assert talk.start(timeout=2).value == 1
+    negotiated = talk.start(timeout=2)
+    assert negotiated.value == 1
     assert talk.state == "active"
     assert io.incoming.tell() == len(accepted())  # no startup read-ahead
     assert len(set(io.read_deadlines + io.send_deadlines)) == 1
@@ -105,10 +106,12 @@ def test_start_handoff_audio_write_and_interleaved_records() -> None:
     assert not hasattr(result, "acknowledged")
     assert result.start_write_completed and result.start_response_accepted
     assert result.stop_write_completed and result.outbound_intact
-    assert io.incoming.read() == frame(2, 2, 0) + b"unread"  # no second STOP consume
+    unread = io.incoming.read()
+    assert unread == frame(2, 2, 0) + b"unread"  # no second STOP consume
     assert selectors(io) == [(1, 4), (3, 0x4100), (1, 2)]
     assert len(io.close_deadlines) == 1
-    assert talk.close(timeout=2) is result
+    repeated_close = talk.close(timeout=2)
+    assert repeated_close is result
 
 
 @pytest.mark.parametrize("fragment", [1, 3, 7, 16, 1000])
@@ -281,7 +284,8 @@ def test_cancel_before_start_and_idle_close() -> None:
     talk.cancel()
     with pytest.raises(TtsSessionCancelled):
         talk.start(timeout=2)
-    assert talk.close(timeout=2).local_closed
+    result = talk.close(timeout=2)
+    assert result.local_closed
     assert not io.sent and not io.read_deadlines
 
 
@@ -316,7 +320,8 @@ def test_uncertain_write_never_retries_or_appends_stop(stage: str) -> None:
             "stop": [(1, 4), (1, 2)],
         }[stage]
     )
-    assert talk.close(timeout=2) is result
+    repeated_close = talk.close(timeout=2)
+    assert repeated_close is result
 
 
 def test_read_adapter_failure_is_sanitized_and_cleanup_failure_is_honest() -> None:
@@ -363,11 +368,13 @@ def test_late_stop_write_records_normal_return_and_still_closes(
 def test_unknown_codec_does_not_silently_select_an_encoder() -> None:
     io = FakeIO(accepted(b"audio_code_value=123;"))
     talk = session(io)
-    assert talk.start(timeout=2).value == 123
+    negotiated = talk.start(timeout=2)
+    assert negotiated.value == 123
     with pytest.raises(PyEzvizError, match="no verified app media preset"):
         talk.send_audio(b"encoded", timeout=2)
     assert selectors(io) == [(1, 4), (1, 2)]
-    assert talk.close(timeout=2).local_closed
+    result = talk.close(timeout=2)
+    assert result.local_closed
 
 
 @pytest.mark.parametrize("body", [b"", b"a" * 0x2C01, bytearray(b"body")])
@@ -394,8 +401,10 @@ def test_reentrant_receiver_and_duplicate_start_are_rejected_without_extra_io() 
     talk.start(timeout=2)
     with pytest.raises(PyEzvizError, match="invalid in this state"):
         talk.start(timeout=2)
-    assert talk.read_next(timeout=2) is not None
-    assert talk.close(timeout=2).local_closed
+    record = talk.read_next(timeout=2)
+    assert record is not None
+    result = talk.close(timeout=2)
+    assert result.local_closed
 
 
 def test_close_reports_busy_without_racing_noncooperative_transport() -> None:
@@ -403,24 +412,26 @@ def test_close_reports_busy_without_racing_noncooperative_transport() -> None:
     talk = session(io)
     talk.start(timeout=2)
     entered, release = Event(), Event()
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
 
     def blocked() -> None:
         entered.set()
-        assert release.wait(3)
+        released = release.wait(3)
+        assert released
 
     io.on_recv = blocked
 
     def run() -> None:
         try:
             talk.read_next(timeout=2)
-        except BaseException as error:
+        except Exception as error:
             errors.append(error)
 
     worker = Thread(target=run)
     worker.start()
     try:
-        assert entered.wait(2)
+        receive_started = entered.wait(2)
+        assert receive_started
         result = talk.close(timeout=0.02)
         assert not result.finalized and result.reason == "owner_busy"
         assert not result.local_closed and not io.close_deadlines
@@ -440,11 +451,12 @@ def test_close_wakes_cooperative_adapter_via_its_cancellation_event() -> None:
     talk = session(io)
     talk.start(timeout=2)
     entered = Event()
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
 
     def receive(size: int, deadline: float, cancelled: Event) -> bytes:
         entered.set()
-        assert cancelled.wait(max(0, deadline - time.monotonic()))
+        was_cancelled = cancelled.wait(max(0, deadline - time.monotonic()))
+        assert was_cancelled
         return b""
 
     io.recv = receive  # type: ignore[method-assign]
@@ -452,13 +464,14 @@ def test_close_wakes_cooperative_adapter_via_its_cancellation_event() -> None:
     def run() -> None:
         try:
             talk.read_next(timeout=2)
-        except BaseException as error:
+        except Exception as error:
             errors.append(error)
 
     worker = Thread(target=run)
     worker.start()
     try:
-        assert entered.wait(1)
+        receive_started = entered.wait(1)
+        assert receive_started
         result = talk.close(timeout=1)
         assert result.finalized and result.local_closed
     finally:
@@ -481,7 +494,7 @@ def test_invalid_timeouts_do_not_touch_transport(timeout: float) -> None:
 def test_socketpair_fragmented_start_bidirectional_records_and_local_release() -> None:
     """Real local stream plumbing, not TLS, camera or audible qualification."""
     client, peer = socket.socketpair()
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
 
     class SocketIO:
         def recv(self, size: int, deadline: float, cancelled: Event) -> bytes:
@@ -522,15 +535,19 @@ def test_socketpair_fragmented_start_bidirectional_records_and_local_release() -
     def serve() -> None:
         try:
             peer.settimeout(2)
-            assert read_frame()[:2] == (1, 4)
+            start = read_frame()
+            assert start[:2] == (1, 4)
             for byte in accepted():
                 peer.sendall(bytes([byte]))
-            assert read_frame() == (3, 0x4100, b"outgoing")
+            audio = read_frame()
+            assert audio == (3, 0x4100, b"outgoing")
             peer.sendall(frame(3, 0x4100, body=b"incoming"))
-            assert read_frame() == (1, 2, _URL.encode())
+            stop = read_frame()
+            assert stop == (1, 2, _URL.encode())
             peer.sendall(frame(2, 2, 7))
-            assert not peer.recv(1)
-        except BaseException as error:
+            trailing = peer.recv(1)
+            assert not trailing
+        except Exception as error:
             errors.append(error)
         finally:
             peer.close()
@@ -608,4 +625,5 @@ def test_close_new_session_performs_only_one_local_release() -> None:
     assert result.local_closed and result.finalized and talk.state == "closed"
     assert not result.start_write_completed and not result.stop_attempted
     assert not io.read_deadlines and not io.sent
-    assert talk.close(timeout=2) is result and len(io.close_deadlines) == 1
+    repeated_close = talk.close(timeout=2)
+    assert repeated_close is result and len(io.close_deadlines) == 1

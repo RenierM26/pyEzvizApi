@@ -97,14 +97,17 @@ def encrypt_login_password(
     return _encrypt_login_text(parse_login_public_key(public_key), f"{password_digest},{epoch}")
 
 
-def mainland_v4_fields(public_key: str, account: str, password_digest: str) -> dict[str, str]:
-    """Use the app's encrypted-account v4 branch; neither field falls back to plaintext."""
+def mainland_v4_fields(
+    public_key: str, account: str, password_digest: str, *, encrypt_account: bool = True
+) -> dict[str, str]:
+    """Build one mainland v4 form. Both variants wrap the timestamped password digest."""
     key = parse_login_public_key(public_key)
-    return {
-        "account": _encrypt_login_text(key, account),
-        "encrypted": "1",
-        "password": _encrypt_login_text(key, f"{password_digest},{int(time.time())}"),
-    }
+    fields = {"password": _encrypt_login_text(key, f"{password_digest},{int(time.time())}")}
+    if encrypt_account:
+        fields.update(account=_encrypt_login_text(key, account), encrypted="1")
+    else:
+        fields["account"] = account
+    return fields
 
 
 def discover_services(

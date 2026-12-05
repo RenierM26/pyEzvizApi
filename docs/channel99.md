@@ -47,8 +47,12 @@ push keys copied from the phone or an international account. A saved mainland
 token restores its own profile. Regular HTTP login does **not** opt into push.
 
 **Login versions.** The profile uses HTTPS and v4 password login by default;
-it uses the app’s encrypted-account variant, wrapping the account and the
-timestamped password digest separately with the fetched public key. For an account
+before submitting credentials, it automatically checks the account-form rollout.
+Only an explicit zero from the mainland configuration service selects the form
+without extra RSA wrapping of the account name (still sent over HTTPS). All
+other results, including an unavailable service, keep the account wrapped.
+Both forms RSA-wrap the timestamped password digest; neither is retried in
+response to a login error. For an account
 known to use the older v3 route (as reported in [#507](https://github.com/RenierM26/pyEzvizApi/issues/507)),
 pass `login_api="v3"` or `--login-api v3` explicitly. V3 sends the password
 digest over HTTPS without v4's additional RSA wrapping. No HTTP error selects
@@ -69,7 +73,7 @@ Use the same spelling as your known-working password login, not a sequence
 of phone-number variants. Do not pre-hash the password.
 
 The app has two v4 forms, selected by configuration: only one encrypts the
-account field. The SDK implements that encrypted-account form; 1226 alone
+account field. The SDK selects the form before login; 1226 alone
 cannot distinguish an identifier mismatch from a server/profile difference.
 There is no automatic retry with a different identifier or login version.
 
@@ -112,12 +116,12 @@ the mainland Android app's login configuration loader, not the `/logon` route
 or the separate `grayBizCode` request. The app can request multiple settings
 and reuse a `userConfig` saved after login; the diagnostic requests only this
 setting and uses the fresh-install default. It sends no SDK token, device ID,
-account or password and does not change the SDK's login behavior.
+account or password and can be run separately without submitting credentials.
 
 | Diagnostic result | Interpretation for this request |
 | --- | --- |
 | `rollout: zero` | If using v4, the app would wrap the password but not the account field. |
-| `rollout: nonzero` | The app would wrap both fields, as this SDK does. |
+| `rollout: nonzero` | Both the app and SDK wrap both fields. |
 | `rollout: absent` | The request succeeded with no entry for this setting. The traced app defaults to wrapping both fields when processing such a reply. |
 | Error status, no `rollout` | The lookup failed or the reply was not recognized; do not infer a default. |
 

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from pyezvizapi.cli import mainland_diagnostic as diag
+from pyezvizapi.cloud import mainland_preflight as preflight
 from tests.conftest import LOGIN_PUBLIC_KEY
 
 
@@ -18,7 +19,7 @@ from tests.conftest import LOGIN_PUBLIC_KEY
     ],
 )
 def test_offline_report(monkeypatch, capsys, left, right, trim_equal, kinds):
-    monkeypatch.setattr(diag, "HTTPSConnection", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(preflight, "HTTPSConnection", Mock(side_effect=AssertionError))
     monkeypatch.setattr(diag.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(diag, "getpass", Mock(side_effect=[left, right]))
     assert diag.main(["--compare-inputs"]) == 0
@@ -59,9 +60,9 @@ def test_online_report(monkeypatch, capsys, http, body, status):
     response.status = http
     response.getheader.side_effect = {"Age": None, "Date": "Thu, 01 Jan 1970 00:00:01 GMT"}.get
     response.read.return_value = body
-    monkeypatch.setattr(diag, "HTTPSConnection", factory)
+    monkeypatch.setattr(preflight, "HTTPSConnection", factory)
     monkeypatch.setattr(diag, "getpass", Mock(side_effect=AssertionError))
-    monkeypatch.setattr(diag.time, "time", lambda: 7)
+    monkeypatch.setattr(preflight.time, "time", lambda: 7)
     assert diag.main(["--check-key"]) == (0 if status == "rsa_key_received" else 1)
     factory.assert_called_once_with("api.ys7.com", timeout=8)
     conn.request.assert_called_once_with(
@@ -84,7 +85,7 @@ def test_online_report(monkeypatch, capsys, http, body, status):
     ("date", "age"), [(None, None), ("invalid", None), ("Thu, 01 Jan 1970 00:00:01 GMT", "62")]
 )
 def test_no_clock_claim_without_fresh_date(date, age):
-    assert diag._clock_hint(date, age, 0) is None  # noqa: SLF001
+    assert preflight._clock_hint(date, age, 0) is None  # noqa: SLF001
 
 
 @pytest.mark.parametrize(
@@ -114,7 +115,7 @@ def test_rollout_is_anonymous_and_redacted(monkeypatch, capsys, body, status, ro
     response.read.return_value = json.dumps(
         {"meta": {"code": 200}, "unrelated": "private", **body}
     ).encode()
-    monkeypatch.setattr(diag, "HTTPSConnection", factory)
+    monkeypatch.setattr(preflight, "HTTPSConnection", factory)
     monkeypatch.setattr(diag, "getpass", Mock(side_effect=AssertionError))
     assert diag.main(["--check-rollout"]) == (0 if rollout else 1)
     factory.assert_called_once_with("api.ys7.com", timeout=8)
@@ -146,7 +147,7 @@ def test_failed_rollout_never_implies_a_default(monkeypatch, capsys, http, data,
     response = conn.getresponse.return_value
     response.status = http
     response.read.return_value = data
-    monkeypatch.setattr(diag, "HTTPSConnection", Mock(return_value=conn))
+    monkeypatch.setattr(preflight, "HTTPSConnection", Mock(return_value=conn))
     assert diag.main(["--check-rollout"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == status and "rollout" not in report

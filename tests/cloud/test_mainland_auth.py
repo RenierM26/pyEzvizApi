@@ -3,12 +3,14 @@
 import hashlib
 import json
 from typing import Any
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
 
 from pyezvizapi.client import EzvizClient
+from pyezvizapi.cloud import mainland_preflight
 from pyezvizapi.cloud.auth import discover_services, fetch_login_public_key
 from pyezvizapi.exceptions import (
     EzvizAuthVerificationCode,
@@ -56,7 +58,7 @@ def paths(sent):
 
 
 @pytest.mark.parametrize("push", [True, False], ids=["channel99", "ordinary"])
-def test_mainland_login_and_restart_rotate_on_same_origin(wire, push):
+def test_mainland_login_and_restart_rotate_on_same_origin(wire, push, monkeypatch):
     sent, replies = wire
     snapshots: list[dict[str, Any]] = []
     client = EzvizClient(
@@ -97,6 +99,9 @@ def test_mainland_login_and_restart_rotate_on_same_origin(wire, push):
     else:
         assert "push_register_json" not in token and "push_profile" not in token
 
+    monkeypatch.setattr(
+        "pyezvizapi.client.check_rollout", lambda **_: pytest.fail("refresh rollout")
+    )
     restored = EzvizClient(token=json.loads(json.dumps(token)), feature_code=FEATURE)
     replies.append(ROTATED)
     rotated = restored.login()
@@ -139,7 +144,8 @@ def test_mainland_account_matches_android_trim_only(wire, version, account):
     assert not client.export_token()["session_id"]
 
 
-def test_explicit_mainland_v3_is_one_digest_request_without_public_key(wire):
+def test_explicit_mainland_v3_is_one_digest_request_without_public_key(wire, monkeypatch):
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", lambda **_: pytest.fail("v3 rollout"))
     sent, replies = wire
     replies.extend([OK, SERVICES])
     client = EzvizClient("account", "password", brand="ezviz-cn", login_api="v3")
@@ -328,3 +334,53 @@ def test_missing_discovery_configuration_is_not_persisted_as_success(wire):
     with pytest.raises(PyEzvizError, match="systemConfigInfo"):
         client.login()
     assert len(snapshots) == 1 and "service_urls" not in client.export_token()
+
+
+@pytest.mark.parametrize(
+    ("response", "wrapped"),
+    [
+        ('{"meta":{"code":200},"grayConfigInfos":{"302634":{"switchStatus":"0"}}}', False),
+        ('{"meta":{"code":200},"grayConfigInfos":{"302634":{"switchStatus":2}}}', True),
+        ('{"meta":{"code":200},"grayConfigInfos":{}}', True),
+        ('{"meta":{"code":200},"grayConfigInfos":{"302634":{"switchStatus":false}}}', True),
+        (
+            '{"meta":{"code":200},"grayConfigInfos":{"302634":{"switchStatus":1,"switchStatus":0}}}',
+            True,
+        ),
+        (None, True),
+    ],
+)
+def test_v4_automatically_selects_one_form(monkeypatch, wire, response, wrapped):
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", mainland_preflight.check_rollout)
+    factory = Mock()
+    conn = factory.return_value
+    reply = conn.getresponse.return_value
+    if response is None:
+        conn.request.side_effect = TimeoutError
+    else:
+        reply.status = 200
+        reply.read.return_value = response.encode()
+    monkeypatch.setattr(mainland_preflight, "HTTPSConnection", factory)
+    sent, replies = wire
+    replies.extend([KEY, {"meta": {"code": 1226}}])
+    client = EzvizClient(" account ", "password", brand="ezviz-cn", timeout=2)
+    with pytest.raises(EzvizLoginError) as exc:
+        client.enable_channel99()
+    assert exc.value.code == 1226
+    factory.assert_called_once_with(HOST, timeout=2)
+    conn.request.assert_called_once_with(
+        "GET",
+        "/v3/configurations/gray/info?grayTypes=302634&userConfig=",
+        headers={"Accept": "application/json"},
+    )
+    conn.close.assert_called_once_with()
+    assert paths(sent) == [("GET", "/v3/users/publickey"), ("POST", "/v3/users/login/v4")]
+    form = parse_qs(sent[-1].body)
+    if wrapped:
+        assert decrypt_login_password(form["account"][0]) == "account"
+        assert form["encrypted"] == ["1"]
+    else:
+        assert form["account"] == ["account"] and "encrypted" not in form
+    digest, epoch = decrypt_login_password(form["password"][0]).split(",")
+    assert digest == DIGEST and epoch.isdigit()
+    assert "pushRegisterJson" in form

@@ -75,6 +75,7 @@ from pyezvizapi.cloud.identity import (
     mainland_account_input,
     resolve_brand,
 )
+from pyezvizapi.cloud.mainland_preflight import check_rollout
 from pyezvizapi.cloud.login import (
     LoginVerification,
     _MfaChannelPolicy,
@@ -916,7 +917,15 @@ class EzvizClient:
         if self._login_api == "v4":
             if not self.account:
                 raise PyEzvizError("Mainland password login requires an account")
-            fields.update(mainland_v4_fields(public_key, self.account, self.password))
+            rollout = check_rollout(timeout=self._timeout)
+            fields.update(
+                mainland_v4_fields(
+                    public_key,
+                    self.account,
+                    self.password,
+                    encrypt_account=rollout.get("rollout") != "zero",
+                )
+            )
             return _compat_module_4.API_ENDPOINT_MAINLAND_LOGIN_V4, fields
         fields["password"] = encrypt_login_password(public_key, self.password)
         return API_ENDPOINT_LOGIN_V6, fields

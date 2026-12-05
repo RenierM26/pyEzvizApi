@@ -146,3 +146,39 @@ def test_snapshot_style_cp2_read_and_write(device_requests):
     replies.append({"meta": {"code": 200}})
     assert set_cp2_setting(client, "VIEWER", Cp2Setting.SCREEN_BRIGHTNESS, 9, data)
     assert len(sent) == 1 and reported_cp2_setting(data, Cp2Setting.SCREEN_BRIGHTNESS) == 5
+
+
+@pytest.mark.parametrize(
+    ("projected", "raw"),
+    [
+        ({"device_sub_category": "DP2"}, {}),
+        ({}, {"deviceSubCategory": "DP2", "deviceType": "CS-CP2-TEST"}),
+        ({}, {"deviceType": "CS-DP2-TEST"}),
+        ({}, {"deviceType": "DP2"}),
+        ({}, {"deviceType": "CS-CP2-"}),
+        ({}, {"deviceSubCategory": ["CP2"]}),
+        ({"device_category": "CatEye"}, {"deviceCategory": "IPC"}),
+        ({"deviceSerial": "OTHER"}, {}),
+    ],
+)
+def test_conflicting_cp2_identity_never_authorizes_a_write(device_requests, projected, raw):
+    client, sent, _ = device_requests
+    data = cp2_data()
+    data.update(projected)
+    data["deviceInfos"].update(raw)
+    with pytest.raises(PyEzvizError):
+        set_cp2_setting(client, "VIEWER", Cp2Setting.SCREEN_TIMEOUT, 20, data)
+    assert not sent
+
+
+def test_cp2_recognizes_record_style_category_aliases(device_requests):
+    client, sent, replies = device_requests
+    data = cp2_data()
+    info = data["deviceInfos"]
+    info["deviceType"] = "CS-CP2-R100-6E2WB-GR"
+    info["device_category"] = info.pop("deviceCategory")
+    info["device_sub_category"] = info.pop("deviceSubCategory")
+    assert reported_cp2_setting(data, Cp2Setting.SCREEN_BRIGHTNESS) == 1
+    replies.append({"meta": {"code": 200}})
+    assert set_cp2_setting(client, "VIEWER", Cp2Setting.SCREEN_BRIGHTNESS, 8, data)
+    assert len(sent) == 1

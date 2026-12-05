@@ -366,7 +366,8 @@ confirms the keys and choices and explains the app's different parameter placeme
 The same keys on another model do not establish write support. A read from the
 snapshot performs no I/O and returns `None` for absent or invalid values. A
 write requires an identified CP2 snapshot matching the target serial and a
-valid observation of that setting. It does not poll, resend a rejected command,
+valid observation of that setting. If supplied categories, model identifiers
+or serials disagree, no write is sent. The helper does not poll, resend a rejected command,
 or update the snapshot. A successful cloud response is not device readback.
 
 ### Fixture coverage: status optionals

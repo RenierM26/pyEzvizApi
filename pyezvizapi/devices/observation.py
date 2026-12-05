@@ -54,7 +54,7 @@ def power_state(value: Any) -> bool | None:
 
 def do_not_disturb_value(data: Mapping[str, Any]) -> bool | None:
     """Reported intercom DND, not the inverse push switch or call suppression."""
-    category = device_category(data)
+    category = device_category(data, require_agreement=True)
     block = data.get("NODISTURB")
     if category not in ("BDoorBell", "DBScreen") or not isinstance(block, Mapping):
         return None

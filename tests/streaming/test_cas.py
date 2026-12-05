@@ -847,6 +847,37 @@ def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch, caplog) -
     assert fake_socket.closed is True
 
 
+@pytest.mark.parametrize(
+    ("result", "code"), [("1052173", 1052173), ("PRIVATE_CANARY", None), (None, None)]
+)
+def test_explicit_bad_cas_result_cannot_become_a_session(result, code):
+    body = {"Result": result, "Session": {"@Key": "PRIVATE_CANARY", "@OperationCode": "dummy"}}
+    with pytest.raises(EzvizApiError) as caught:
+        CasDeviceSession.from_response({"Response": body})
+    assert caught.value.code == code
+    assert "PRIVATE_CANARY" not in repr(caught.value)
+
+
+def test_cas_session_accepts_explicit_zero_like_session_only_replies():
+    body = {"Result": "0", "Session": {"@Key": "synthetic-key-12", "@OperationCode": "0012"}}
+    assert CasDeviceSession.from_response({"Response": body}).operation_code == "0012"
+
+
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        ({"@EncryptType": "", "@encryptType": "2", "@Algorithm": "AES128"}, 2),
+        ({"@EncryptType": "", "@Algorithm": "AES128"}, 1),
+        ({"@EncryptType": 0, "@encryptType": "2", "@Algorithm": "AES128"}, 0),
+    ],
+)
+def test_cas_empty_preferred_encryption_type_keeps_legacy_fallback(attributes, expected):
+    session = {"@Key": "synthetic-key-12", "@OperationCode": "0012", **attributes}
+    assert (
+        CasDeviceSession.from_response({"Response": {"Session": session}}).encrypt_type == expected
+    )
+
+
 def test_cas_frame_header_rejects_invalid_payload() -> None:
     with pytest.raises(ValueError, match="shorter"):
         CasFrameHeader.parse(b"short")

@@ -8,13 +8,22 @@ from typing import Any
 from pyezvizapi._shared.coercion import coerce_int as _shared_coerce_int
 
 
-def device_category(data: Mapping[str, Any]) -> str | None:
-    """Read normalized or raw category without parsing model names."""
+def device_category(data: Mapping[str, Any], *, require_agreement: bool = False) -> str | None:
+    """Keep the legacy projection by default; new settings require consistent evidence."""
     info = data.get("deviceInfos")
-    value = data.get("device_category")
-    if value is None and isinstance(info, Mapping):
-        value = info.get("deviceCategory")
-    return value if isinstance(value, str) else None
+    info = info if isinstance(info, Mapping) else {}
+    projected, raw = data.get("device_category"), info.get("deviceCategory")
+    if not require_agreement:
+        value = raw if projected is None else projected
+        return value if isinstance(value, str) else None
+    values = [
+        value
+        for value in (projected, raw, info.get("device_category"))
+        if value is not None and value != ""
+    ]
+    if not values or not isinstance(values[0], str):
+        return None
+    return values[0] if all(value == values[0] for value in values) else None
 
 
 def snapshot_matches_serial(
@@ -23,9 +32,10 @@ def snapshot_matches_serial(
     """Check explicit identities only; never infer parents from composite serials."""
     info = data.get("deviceInfos")
     raw = info.get("deviceSerial") if isinstance(info, Mapping) else None
-    identities = [v for v in (data.get("serial"), raw) if v is not None]
+    identities = [v for v in (data.get("serial"), data.get("deviceSerial"), raw) if v is not None]
     return (
-        bool(serial)
+        isinstance(serial, str)
+        and bool(serial.strip())
         and (bool(identities) or allow_missing)
         and all(value == serial for value in identities)
     )

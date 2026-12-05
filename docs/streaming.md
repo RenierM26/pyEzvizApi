@@ -415,8 +415,9 @@ not establish a cause or a recovery procedure.
 When CAS returns no session, `CasDeviceSession.from_response()` and the explicit
 LAN credential helper raise `EzvizApiError` (a `PyEzvizError`). Inspect
 `error.code` for the numeric CAS `Result`, or `None` if absent or invalid.
-Incomplete session fields are rejected without including credentials in the
-error. The helper stops before requesting a media key; it does not switch
+An explicit nonzero or malformed `Result` is a failure even when session
+fields are present. Older session-only replies still work. Incomplete session
+fields are rejected without including credentials in the error. The helper stops before requesting a media key; it does not switch
 credential routes. The low-level `EzvizCAS.cas_get_encryption()` still returns
 the raw parsed reply. Treat it as sensitive; do not log it.
 

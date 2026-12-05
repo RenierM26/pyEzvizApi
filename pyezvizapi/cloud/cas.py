@@ -282,6 +282,8 @@ class CasDeviceSession:
         session = response_body.get("Session")
         if not isinstance(session, dict):
             raise _session_error(response_body, "is missing Session")
+        if "Result" in response_body and diagnostic_code(response_body["Result"]) != 0:
+            raise _session_error(response_body, "did not acknowledge the session")
         key, operation_code = session.get("@Key"), session.get("@OperationCode")
         if (
             not isinstance(key, str)
@@ -290,8 +292,10 @@ class CasDeviceSession:
             or not operation_code.strip()
         ):
             raise _session_error(response_body, "has incomplete Session credentials")
-        encrypt_type_raw = session.get("@EncryptType", session.get("@encryptType"))
-        if encrypt_type_raw is not None:
+        encrypt_type_raw = session.get("@EncryptType")
+        if encrypt_type_raw is None or encrypt_type_raw == "":
+            encrypt_type_raw = session.get("@encryptType")
+        if encrypt_type_raw is not None and encrypt_type_raw != "":
             encrypt_type = diagnostic_code(
                 encrypt_type_raw.strip() if isinstance(encrypt_type_raw, str) else encrypt_type_raw
             )

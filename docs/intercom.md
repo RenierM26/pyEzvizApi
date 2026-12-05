@@ -46,7 +46,9 @@ volume = chime_value(data, "volume")
   pass the monitor's own serial and snapshot. If its chime uses channel zero
   despite reporting video channel one, use
   `set_intercom_chime(client, monitor_serial, "volume", 4, monitor_data, channel=0)`.
-  Omitting the override preserves legacy devconfig routing (default 1). The
+  An override requires a matching serial and an unambiguous indoor monitor;
+  an anonymous snapshot cannot select a channel. Omitting the override
+  preserves legacy devconfig routing (default 1). The
   helper never derives a monitor serial, tries the other channel, or sends
   the outdoor ring-sound command.
 - Intercom status dictionaries expose `do_not_disturb` (`True`, `False`, or
@@ -93,6 +95,11 @@ update local state. The SDK now raises `EzvizApiError` with `code == 2009`;
 the explicit v3 code takes precedence. Legacy-only success still works. The
 replay made no cloud calls or device changes; fresh readback on the target
 hardware remains a separate check.
+
+The [sanitized receipts](../tests/fixtures/intercom_android_settings_7_6_9.json)
+are checked against the SDK on every test run. To repeat the comparison locally:
+`python -m pytest -q tests/devices/test_intercom_android_contract.py`.
+No APK, account or device is needed for the comparison.
 
 ## Events
 

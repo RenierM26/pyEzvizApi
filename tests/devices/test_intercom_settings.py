@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from pyezvizapi import DevicePollOptions, EzvizApiError, EzvizClient, MonitorState
+from pyezvizapi.devices.camera import EzvizCamera
 from pyezvizapi.devices.intercom import do_not_disturb_value, set_intercom_chime
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.models import EzvizDeviceRecord
@@ -146,3 +147,55 @@ def test_poll_reports_dnd_without_extra_requests(monkeypatch):
         assert snap.devices["OUTDOOR"].values["push_notify_call"] is False
     finally:
         client.close_session()
+
+
+def test_new_chime_override_requires_identified_snapshot_unlike_legacy_route(device_requests):
+    client, sent, replies = device_requests
+    data = {"device_category": "DBScreen", "optionals": {"ChimeMusic": {"volume": 4}}}
+    with pytest.raises(PyEzvizError, match="serial"):
+        set_intercom_chime(client, "MONITOR", "volume", 1, data, channel=0)
+    assert not sent
+    replies.append({"meta": {"code": 200}})
+    assert set_intercom_chime(client, "MONITOR", "volume", 1, data)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("category", "block"),
+    [
+        ("BDoorBell", {"alarmEnable": "0", "callingEnable": "1"}),
+        ("DBScreen", {"enable": "0"}),
+    ],
+)
+def test_record_category_alias_keeps_dnd_value_and_capability_in_sync(monkeypatch, category, block):
+    client = EzvizClient()
+    data = {
+        "deviceInfos": {"deviceSerial": "TEST", "device_category": category},
+        "NODISTURB": block,
+    }
+    record = EzvizDeviceRecord.from_api("TEST", data)
+    assert record.device_category == category
+    monkeypatch.setattr(client, "get_device_records", lambda _: {"TEST": record})
+    try:
+        state = client.poll_devices(DevicePollOptions(include_camera_alarms=False)).devices["TEST"]
+        assert state.values["do_not_disturb"] is False
+        assert state.capabilities.has("do_not_disturb") is True
+        assert do_not_disturb_value(data) is False
+        raw_status = EzvizCamera(client, "TEST", data).status(refresh=False)
+        assert raw_status["do_not_disturb"] is False
+    finally:
+        client.close_session()
+
+
+@pytest.mark.parametrize("raw_category", ["BDoorBell", "IPC"])
+def test_monitor_channel_override_cannot_be_used_on_other_categories(device_requests, raw_category):
+    client, sent, _ = device_requests
+    data = {
+        "serial": "TEST",
+        "device_category": "DBScreen" if raw_category == "IPC" else raw_category,
+        "deviceInfos": {"deviceCategory": raw_category, "supportExt": {"662": 1}},
+        "optionals": {"ChimeMusic": {"volume": 4}},
+    }
+    with pytest.raises(PyEzvizError, match="monitor"):
+        set_intercom_chime(client, "TEST", "volume", 1, data, channel=0)
+    assert not sent

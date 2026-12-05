@@ -33,18 +33,24 @@ _ROUTES = {
 
 
 def _is_cp2(data: Mapping[str, Any]) -> bool:
-    if device_category(data) != "CatEye":
+    if device_category(data, require_agreement=True) != "CatEye":
         return False
     info = data.get("deviceInfos")
     info = info if isinstance(info, Mapping) else {}
-    # Don't enable writes on other peepholes from catch-all optionals alone.
-    models = (
-        data.get("device_sub_category"),
-        info.get("deviceSubCategory"),
-        info.get("deviceType"),
-    )
-    return any(
-        isinstance(model, str) and (model == "CP2" or model.startswith("CS-CP2-"))
+    # A stale projection must not overrule a different subtype or physical SKU.
+    models = [
+        value
+        for value in (
+            data.get("device_sub_category"),
+            info.get("deviceSubCategory"),
+            info.get("device_sub_category"),
+            info.get("deviceType"),
+        )
+        if value is not None and value != ""
+    ]
+    return bool(models) and all(
+        isinstance(model, str)
+        and (model == "CP2" or (model.startswith("CS-CP2-") and model != "CS-CP2-"))
         for model in models
     )
 

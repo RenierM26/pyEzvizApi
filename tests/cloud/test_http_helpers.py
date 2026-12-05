@@ -262,6 +262,34 @@ def test_vendor_rejection_exposes_only_numeric_code(payload, expected, caplog):
         client.close_session()
 
 
+def test_debug_and_typed_rejection_agree_on_malformed_v3_without_logging_response_keys(
+    monkeypatch, caplog
+):
+    client = _client()
+    payload = {"meta": {"code": "unknown"}, "resultCode": 0, "PRIVATE_FIELD_CANARY": 1}
+    monkeypatch.setattr(
+        client, "_http_request", lambda *args, **kwargs: _response(text=json.dumps(payload))
+    )
+    try:
+        with (
+            caplog.at_level("DEBUG", logger="pyezvizapi.client"),
+            pytest.raises(EzvizApiError) as caught,
+        ):
+            client.set_dev_config_kv("TEST", 1, "device_screen_lightness", 8)
+        assert caught.value.code is None
+        assert client._response_code(payload) is None
+        assert "PRIVATE_FIELD_CANARY" not in caplog.text
+    finally:
+        client.close_session()
+
+
+@pytest.mark.parametrize("legacy", [{}, {"resultCode": 0}])
+def test_canonical_string_v3_success_matches_the_other_sdk_helpers(legacy):
+    payload = {"meta": {"code": "200"}, **legacy}
+    assert EzvizClient._meta_ok(payload)
+    assert EzvizClient._is_ok(payload)
+
+
 def test_http_request_relogs_and_retries_on_401(monkeypatch) -> None:
     client = _client()
     responses = [_response(status_code=401, text="{}"), _response(text='{"ok": true}')]

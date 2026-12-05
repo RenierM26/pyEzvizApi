@@ -132,13 +132,15 @@ def set_intercom_chime(
 
     Tone IDs have no evidenced universal upper bound. Callers may set an ID
     supplied by their device/app; this API does not invent a catalogue.
-    Pass channel=0 for a monitor known to accept writes on channel zero.
+    Pass channel=0 with the matching indoor monitor's snapshot when it uses channel zero.
     Omitting it retains the existing devconfig channel resolution.
     """
-    if not snapshot_matches_serial(data, serial, allow_missing=True):
-        raise PyEzvizError("Chime snapshot does not match the requested serial")
     if channel is not None and (type(channel) is not int or channel < 0):
         raise PyEzvizError("Chime write channel must be a non-negative integer")
+    if not snapshot_matches_serial(data, serial, allow_missing=channel is None):
+        raise PyEzvizError("Chime snapshot does not match the requested serial")
+    if channel is not None and device_category(data, require_agreement=True) != "DBScreen":
+        raise PyEzvizError("Chime channel overrides require an identified indoor monitor")
     if field not in _BOOL_FIELDS | _TONE_FIELDS | {"volume"} or chime_value(data, field) is None:
         raise PyEzvizError("Intercom does not report the requested chime setting")
     if field in _BOOL_FIELDS:

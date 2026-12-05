@@ -1238,12 +1238,12 @@ class EzvizClient:
         payload = self._parse_json(resp)
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(
-                "JSON %s %s -> status=%s meta=%s keys=%s",
+                "JSON %s %s -> status=%s meta=%s fields=%d",
                 method,
                 path,
                 resp.status_code,
                 self._response_code(payload),
-                ", ".join(sorted(payload.keys())),
+                len(payload),
             )
         return payload
 

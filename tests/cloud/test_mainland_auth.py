@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -30,7 +31,8 @@ DIGEST = hashlib.md5(b"password", usedforsecurity=False).hexdigest()
 @pytest.fixture
 def wire(monkeypatch):
     monkeypatch.setattr("pyezvizapi.client.fetch_login_public_key", fetch_login_public_key)
-    sent, replies = [], []
+    sent: list[requests.PreparedRequest] = []
+    replies: list[Any] = []
 
     def send(_session, request, **kwargs):
         assert urlsplit(request.url).hostname == HOST
@@ -55,7 +57,7 @@ def paths(sent):
 @pytest.mark.parametrize("push", [True, False], ids=["channel99", "ordinary"])
 def test_mainland_login_and_restart_rotate_on_same_origin(wire, push):
     sent, replies = wire
-    snapshots = []
+    snapshots: list[dict[str, Any]] = []
     client = EzvizClient(
         "account",
         "password",
@@ -158,7 +160,7 @@ def test_refuse_redirect_or_downgrade_after_failure(wire, replies, expected_erro
 
 def test_mainland_terminal_challenge_does_not_install_temporary_session_or_guess_recipient(wire):
     sent, replies = wire
-    snapshots = []
+    snapshots: list[dict[str, Any]] = []
     client = EzvizClient("account", "password", brand="ezviz-cn", on_token_updated=snapshots.append)
     replies.extend(
         [
@@ -191,7 +193,7 @@ def test_mainland_terminal_challenge_does_not_install_temporary_session_or_guess
 @pytest.mark.parametrize("missing", ["userName", "userId", "sessionId", "rfSessionId"])
 def test_mainland_malformed_success_never_partially_installs_credentials(wire, missing):
     sent, replies = wire
-    snapshot = []
+    snapshot: list[dict[str, Any]] = []
     client = EzvizClient("account", "password", brand="ezviz-cn", on_token_updated=snapshot.append)
     before = client.export_token()
     replies.extend([KEY, {**OK, "sessionInfo": {k: v for k, v in INFO.items() if k != missing}}])

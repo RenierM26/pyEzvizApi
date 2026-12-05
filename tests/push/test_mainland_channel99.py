@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+from typing import Any
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -45,7 +46,7 @@ def offline(monkeypatch):
 @pytest.mark.parametrize("expired", [False, True])
 def test_mainland_update_is_form_only_and_not_repeated_after_success(monkeypatch, expired):
     token = saved()
-    snapshots = []
+    snapshots: list[dict[str, Any]] = []
     wire = []
 
     def send(_session, request, **kwargs):
@@ -53,7 +54,7 @@ def test_mainland_update_is_form_only_and_not_repeated_after_success(monkeypatch
         wire.append(request)
         response = requests.Response()
         response.status_code = 200
-        data = {"meta": {"code": 200}}
+        data: dict[str, Any] = {"meta": {"code": 200}}
         if expired and len(wire) == 1:
             response.status_code = 401
         elif len(wire) == 2:
@@ -95,7 +96,7 @@ def test_mainland_keys_persist_separate_brand_with_unchanged_wire_namespace():
     token = saved()
     assert profile_for_token({"brand": "ezviz-cn", "api_url": token["api_url"]}) is MAINLAND_PROFILE
     assert profile_for_token(token) is MAINLAND_CHANNEL99_PROFILE
-    snapshots = []
+    snapshots: list[dict[str, Any]] = []
     push = MQTTClient(
         token, requests.Session(), feature_code=PHONE, on_token_updated=snapshots.append
     )

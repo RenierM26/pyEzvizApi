@@ -328,6 +328,24 @@ Both public setter calls above were separately tested on Air husky: cloud
 and LAN counts went 396 → 395 → 396, and the entire original record was
 restored. No other model's write or physical detection response is implied.
 
+To replace a whole zone in one LAN write, pass the **complete** desired set.
+For example, to exclude two cells without changing the rest of the zone:
+
+```python
+current = client.motion_detection_config().selected_cells
+client.set_motion_detection_area(current - {(1, 7), (1, 8)}, editor_shape=(18, 22))
+```
+
+Cells omitted from the set are deselected. The same layout and editor limits
+apply as for the single-cell setter. An empty set is rejected, an unchanged
+set sends no write, and a changed set is verified against the full picture
+record. Do not use a stale selection or edit from two clients at once.
+
+On Air husky a single replacement excluded (1, 7), (1, 8), (5, 13), and
+(17, 21). LAN and cloud reads independently returned those exact four cells
+missing (392 selected). Restoring all 396 cells restored all 1,968 bytes;
+the trial verified storage, not motion-trigger behavior.
+
 ### Positive motion sensitivity and timestamp date format
 
 On Air husky, `video_pic_ability().motion_sensitivity_range` reported (0, 5).

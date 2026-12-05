@@ -5767,6 +5767,71 @@ class HcNetSdkPurePythonClient:
             if current != date_format:
                 self._write_picture_field(raw, 0x794, bytes([code]))
 
+    @staticmethod
+    def _require_motion_editor_shape(editor_shape: tuple[int, int]) -> None:
+        if (
+            not isinstance(editor_shape, tuple)
+            or editor_shape != (18, 22)
+            or any(type(n) is not int for n in editor_shape)
+        ):
+            raise PyEzvizError(
+                "Unsupported motion editor shape; verified 18 rows by 22 columns only"
+            )
+
+    @staticmethod
+    def _require_motion_cell(row: int, column: int) -> None:
+        if (
+            type(row) is not int
+            or type(column) is not int
+            or not (0 <= row < 18 and 0 <= column < 22)
+        ):
+            raise PyEzvizError("Motion cell outside the verified editor grid")
+
+    @staticmethod
+    def _editable_motion_cells(raw: bytes) -> frozenset[tuple[int, int]]:
+        cells = decode_legacy_motion(raw).selected_cells
+        if not cells or any(r >= 18 or c >= 22 for r, c in cells):
+            raise PyEzvizError("Stored motion mask is empty or outside the editor grid")
+        return cells
+
+    def _write_motion_cell_changes(self, raw: bytes, toggles: Iterable[tuple[int, int]]) -> None:
+        changed = bytearray(raw)
+        for row, column in toggles:
+            changed[0x260 + row * 12 + column // 8] ^= 1 << (column % 8)
+        self._write_verified_config(
+            _LEGACY_PICTURE_WRITE_COMMAND,
+            bytes(changed),
+            self._read_exact_legacy_picture_config,
+            "Motion cell configuration read-back did not match",
+            channel=1,
+        )
+
+    def set_motion_detection_area(
+        self,
+        selected_cells: set[tuple[int, int]] | frozenset[tuple[int, int]],
+        *,
+        editor_shape: tuple[int, int],
+    ) -> None:
+        """Replace channel 1's entire motion selection in one verified picture write.
+
+        Pass a nonempty set of zero-based (row, column) pairs and the camera's
+        independently known editor shape. Omitted cells are deselected.
+        """
+        self._require_motion_editor_shape(editor_shape)
+        if not isinstance(selected_cells, (set, frozenset)):
+            raise PyEzvizError("Expected a nonempty set of motion cells")
+        desired = frozenset(selected_cells)
+        if not desired:
+            raise PyEzvizError("Expected a nonempty set of motion cells")
+        for cell in desired:
+            if not isinstance(cell, tuple) or len(cell) != 2:
+                raise PyEzvizError("Expected a (row, column) motion cell")
+            self._require_motion_cell(*cell)
+        with self._settings_lock:
+            raw = self._legacy_picture_raw()
+            if toggles := self._editable_motion_cells(raw) ^ desired:
+                self._write_motion_cell_changes(raw, toggles)
+
     def set_motion_detection_cell(
         self, row: int, column: int, selected: bool, *, editor_shape: tuple[int, int]
     ) -> None:
@@ -5776,41 +5841,18 @@ class HcNetSdkPurePythonClient:
         storage grid does not describe the editable bounds. Never clears the last
         selected cell, switches detection modes, or changes sensitivity.
         """
-        if (
-            not isinstance(editor_shape, tuple)
-            or editor_shape != (18, 22)
-            or any(type(n) is not int for n in editor_shape)
-        ):
-            raise PyEzvizError(
-                "Unsupported motion editor shape; verified 18 rows by 22 columns only"
-            )
-        if (
-            type(row) is not int
-            or type(column) is not int
-            or not (0 <= row < 18 and 0 <= column < 22)
-        ):
-            raise PyEzvizError("Motion cell outside the verified editor grid")
+        self._require_motion_editor_shape(editor_shape)
+        self._require_motion_cell(row, column)
         if type(selected) is not bool:
             raise PyEzvizError("Motion cell selection must be a boolean")
         with self._settings_lock:
             raw = self._legacy_picture_raw()
-            cells = decode_legacy_motion(raw).selected_cells
-            if not cells or any(r >= 18 or c >= 22 for r, c in cells):
-                raise PyEzvizError("Stored motion mask is empty or outside the editor grid")
+            cells = self._editable_motion_cells(raw)
             if ((row, column) in cells) == selected:
                 return
             if not selected and len(cells) == 1:
                 raise PyEzvizError("Refusing to clear the final motion cell")
-            offset = 0x260 + row * 12 + column // 8
-            changed = bytearray(raw)
-            changed[offset] ^= 1 << (column % 8)
-            self._write_verified_config(
-                _LEGACY_PICTURE_WRITE_COMMAND,
-                bytes(changed),
-                self._read_exact_legacy_picture_config,
-                "Motion cell configuration read-back did not match",
-                channel=1,
-            )
+            self._write_motion_cell_changes(raw, [(row, column)])
 
     def osd_visible(self) -> bool:
         """Read OSD visibility from the default channel's legacy picture configuration."""

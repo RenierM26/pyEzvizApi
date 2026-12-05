@@ -174,6 +174,20 @@ schedule diagnostics describe enablement and per-day begin/end times.
 The firmware separately names platform-facing alarm-defence status reporting
 and set parsing; those names do not identify a direct-LAN request/reply.
 
+**Listener-side check:** The ordinary client registrar (identified by the
+`ezdev_sdk_client_extend_register` and `client_extend_register malloc err`
+diagnostics) stores command rows and a callback for each registered group.
+The three direct call sites in this image correspond to basic info, preview
+and playback; the latter two supply distinct client-route callbacks. The
+underlying registration routine has a single direct branch from that wrapper.
+The readers of this registry compare the incoming ID to individual command
+rows. With no matching ID they return a negative result; they do not themselves
+forward the message to the platform's `alarm` extension. These are internal
+return values, not observed wire responses. This accounts for the ordinary
+registration path without excluding other entry points or proving a live
+rejection. The cloud-facing change handler and an authenticated LAN setter
+remain separate claims.
+
 ## Provenance
 
 [Matching-model vendor firmware](https://usdownload.ezvizlife.com/device/CS-LC1C-A0-1F2WPFRL/2.0/CS-LC1C-A0-1F2WPFRL.dav): extracted `ezapp` SHA-256 `38c32670da9b30f5adb129ec9a1da870aeed5df86a24143fc1b3634017d8c8c2`. Build date matches; the installed camera binary was not hashed. The Android `libezstreamclient.so` used for the 9010 request/response cross-check had SHA-256 `9e05e2929a585e7165a0b0e3dabd2b43dcf2afa3b95b07a10dc0a1ebe585e0a5`.

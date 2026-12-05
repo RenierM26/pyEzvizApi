@@ -28,6 +28,9 @@ class LocalBasicInfo:
     model: str
     firmware_version: str
     channel_summary: str | None
+    device_name: str | None = None
+    alarm_io_summary: str | None = None
+    audio_channel_summary: str | None = None
 
 
 def _parse_response(body: bytes, expected_serial: str) -> LocalBasicInfo:
@@ -55,7 +58,15 @@ def _parse_response(body: bytes, expected_serial: str) -> LocalBasicInfo:
     model, firmware = field("DevType"), field("FirmwareVersion")
     if not model or not firmware:
         raise PyEzvizError("Incomplete local basic-info identity")
-    return LocalBasicInfo(serial, model, firmware, field("ChanSum") or None)
+    return LocalBasicInfo(
+        serial=serial,
+        model=model,
+        firmware_version=firmware,
+        channel_summary=field("ChanSum") or None,
+        device_name=field("DevName") or None,
+        alarm_io_summary=field("AlarmIOSum") or None,
+        audio_channel_summary=field("AudioChannel") or None,
+    )
 
 
 def query_basic_info(

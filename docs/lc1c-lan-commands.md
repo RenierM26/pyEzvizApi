@@ -102,6 +102,13 @@ The trailer is a framing checksum, not proof of sender authenticity. Use a
 trusted endpoint. `channel_summary` preserves the reported `ChanSum` text;
 the LC1C returned `"0"` despite having a working camera.
 
+The same reply can supply `device_name` (the name on the device, not necessarily
+the cloud alias), `alarm_io_summary`, and `audio_channel_summary`. Missing or
+blank tags yield `None`. The matching-model firmware's basic-info serializer
+writes literal zeroes for `ChanSum`, `AlarmIOSum`, and `AudioChannel`: these
+are raw reports, not a capability test, an armed-state read, or a microphone
+status. No additional command or permission is required to parse them.
+
 ### Defence: a CAS write is not a port-9010 getter/setter
 
 In Android 7.6.9.1104, `CASClient_DevDefence` calls

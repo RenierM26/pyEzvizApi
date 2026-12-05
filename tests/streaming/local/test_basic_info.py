@@ -65,6 +65,25 @@ def test_basic_info_getter():
 
 
 @pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        (b"", (None, None, None)),
+        (b"<DevName/>", (None, None, None)),
+        (
+            b"<DevName>Gate &amp; Garden</DevName><AlarmIOSum>0</AlarmIOSum>"
+            b"<AudioChannel>0</AudioChannel>",
+            ("Gate & Garden", "0", "0"),
+        ),
+    ],
+)
+def test_basic_info_optional_reports(extra, expected):
+    peer = FragmentedPeer(reply(BODY.replace(b"</Response>", extra + b"</Response>")))
+    info = query_basic_info(EP, DI, socket_factory=lambda *_: peer)
+    assert (info.device_name, info.alarm_io_summary, info.audio_channel_summary) == expected
+    assert peer.closed and len(peer.sent) == 1
+
+
+@pytest.mark.parametrize(
     "wire",
     [
         reply(command=0x3003),

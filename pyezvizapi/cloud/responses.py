@@ -143,6 +143,16 @@ def body_debug_summary(payload: Any) -> str:
         return type(payload).__name__
 
 
+def diagnostic_code(code: object) -> int | None:
+    """Only bounded numeric wire codes may be shown in public diagnostics."""
+    if isinstance(code, str):
+        digits = code[1:] if code.startswith(("+", "-")) else code
+        if len(code) > 12 or not code.isascii() or not digits.isdecimal():
+            return None
+        code = int(code)
+    return code if type(code) is int and -(10**12) < code < 10**12 else None
+
+
 def response_summary(payload: Any) -> str:
     """Describe a response using numeric codes and shape, never raw values."""
     if not isinstance(payload, Mapping):
@@ -151,13 +161,5 @@ def response_summary(payload: Any) -> str:
     code = meta.get("code") if isinstance(meta, Mapping) else None
     if code is None:
         code = payload.get("resultCode", payload.get("status"))
-    if isinstance(code, bool) or not isinstance(code, (int, str)):
-        code = None
-    elif isinstance(code, str):
-        # Restrict both conversion cost and output; error messages are not
-        # a channel for arbitrary server-provided strings or credentials.
-        digits = code[1:] if code.startswith(("+", "-")) else code
-        code = int(code) if len(code) <= 12 and code.isascii() and digits.isdigit() else None
-    if isinstance(code, int) and not -(10**12) < code < 10**12:
-        code = None
+    code = diagnostic_code(code)
     return f"response code={code}, fields={len(payload)}"

@@ -74,6 +74,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Omit CAS response bodies, keys and operation codes from debug logs and
+  result representations. Missing-session errors retain only numeric result
+  and limit codes.
 - Correct the V30 network interface stride and address fields on the qualified
   492-byte layout. The legacy `nfs_ip` is empty (no such field in this layout);
   the retained, potentially sensitive raw configuration is omitted from repr.

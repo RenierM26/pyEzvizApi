@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import datetime as dt
 from io import BytesIO
 import ipaddress
@@ -20,6 +20,7 @@ from cryptography import x509
 import xmltodict
 
 from pyezvizapi.cloud.identity import resolve_feature_code
+from pyezvizapi.cloud.responses import diagnostic_code
 from pyezvizapi.cloud.token import validate_feature_code
 from pyezvizapi.constants import FEATURE_CODE, XOR_KEY
 from pyezvizapi.exceptions import InvalidHost, PyEzvizError
@@ -255,8 +256,8 @@ def xor_enc_dec(msg: bytes, xor_key: bytes = XOR_KEY) -> bytes:
 class CasDeviceSession:
     """Per-device CAS credentials returned by getDevOperationCodeEx."""
 
-    key: str
-    operation_code: str
+    key: str = field(repr=False)
+    operation_code: str = field(repr=False)
     encrypt_type: int | None = None
 
     @classmethod
@@ -267,8 +268,8 @@ class CasDeviceSession:
             raise PyEzvizError("CAS get-encryption response is missing Response")
         session = response_body.get("Session")
         if not isinstance(session, dict):
-            result = response_body.get("Result")
-            limit = response_body.get("Limit")
+            result = diagnostic_code(response_body.get("Result"))
+            limit = diagnostic_code(response_body.get("Limit"))
             details = []
             if result is not None:
                 details.append(f"Result={result}")
@@ -297,7 +298,7 @@ class CasTransportResult:
     host: str
     port: int
     used_tls: bool
-    response: bytes
+    response: bytes = field(repr=False)
 
 
 def _build_operation_code_request(
@@ -498,7 +499,7 @@ class EzvizCAS:
             use_tls=True,
         )
         response_bytes = result.response
-        _LOGGER.debug("Get Encryption Key: %r", response_bytes)
+        _LOGGER.debug("CAS get-encryption response: %d bytes", len(response_bytes))
 
         # Trim the framed header/tail and convert XML to dict.
         body = _cas_response_body(response_bytes, context="get-encryption")
@@ -547,6 +548,6 @@ class EzvizCAS:
             port=port,
             use_tls=True,
         )
-        _LOGGER.debug("Set camera response: %r", result.response)
+        _LOGGER.debug("CAS defence response: %d bytes", len(result.response))
 
         return True

@@ -272,7 +272,8 @@ def test_cas_requires_service_urls_in_token() -> None:
         EzvizCAS({"session_id": "session-id"})
 
 
-def test_cas_get_encryption_parses_xml_response(monkeypatch) -> None:
+def test_cas_get_encryption_parses_xml_response(monkeypatch, caplog) -> None:
+    caplog.set_level("DEBUG", logger="pyezvizapi.cas")
     body = (
         b'<?xml version="1.0" encoding="utf-8"?>'
         b'<Response><Session Key="1234567890abcdef" OperationCode="0123456789" '
@@ -299,6 +300,9 @@ def test_cas_get_encryption_parses_xml_response(monkeypatch) -> None:
     assert device_session.key == "1234567890abcdef"
     assert device_session.operation_code == "0123456789"
     assert device_session.encrypt_type == 2
+    for secret in (device_session.key, device_session.operation_code):
+        assert secret not in caplog.text
+        assert secret not in repr(device_session)
     assert DEV_SERIAL_XML in fake_socket.sent[0]
     assert ANDROID_CLIENT_TYPE_XML in fake_socket.sent[0]
     assert fake_socket.ssl_context is not None
@@ -585,6 +589,14 @@ def test_cas_device_session_rejects_non_session_response() -> None:
         CasDeviceSession.from_response(response)
 
 
+@pytest.mark.parametrize("value", ["PRIVATE_CANARY", {"@Key": "PRIVATE_CANARY"}, "9" * 512])
+def test_missing_cas_session_does_not_echo_server_data(value: Any) -> None:
+    with pytest.raises(PyEzvizError) as caught:
+        CasDeviceSession.from_response({"Response": {"Result": value, "Limit": value}})
+
+    assert str(caught.value) == "CAS get-encryption response is missing Session"
+
+
 def test_cas_get_encryption_rejects_empty_xml_body(monkeypatch) -> None:
     fake_socket = FakeSocket(_cas_response(b""))
 
@@ -641,6 +653,7 @@ def test_probe_local_operation_code_uses_plain_socket(monkeypatch) -> None:
     assert result.port == 9010
     assert result.used_tls is False
     assert result.response == LOCAL_RESPONSE
+    assert LOCAL_RESPONSE.decode() not in repr(result)
     assert DEV_SERIAL_XML in fake_socket.sent[0]
     header = CasFrameHeader.parse(fake_socket.sent[0])
     assert header.command == CAS_COMMAND_GET_OPERATION_CODE
@@ -698,8 +711,9 @@ def test_probe_local_operation_code_reports_connection_reset(monkeypatch) -> Non
     assert fake_socket.closed is True
 
 
-def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch) -> None:
-    fake_socket = FakeSocket(_cas_response(b"ok", command=CAS_COMMAND_VERIFY))
+def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch, caplog) -> None:
+    caplog.set_level("DEBUG", logger="pyezvizapi.cas")
+    fake_socket = FakeSocket(_cas_response(b"synthetic-private-reply", command=CAS_COMMAND_VERIFY))
     connect_calls: list[tuple[str, int]] = []
 
     def fake_create_connection(address: tuple[str, int]) -> FakeSocket:
@@ -723,6 +737,7 @@ def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch) -> None:
     )
 
     assert _cas_client().set_camera_defence_state("CAM123456", enable=0) is True
+    assert "synthetic-private-reply" not in caplog.text
 
     assert connect_calls == [("cas.example.test", 443)]
     assert len(fake_socket.sent) == 1

@@ -222,6 +222,45 @@ comparing snapshots. The setters do not rename the camera, change the date
 format, or change timestamp visibility. Each live trial restored the complete
 1,968-byte wire record. Other coordinates were not exercised on this model.
 
+#### Position the name, choose the clock format, or show the weekday
+
+| Setting | Getter → result | Setter |
+| --- | --- | --- |
+| Stored camera-name origin | `camera_name_position()` → `(x, y)` | `set_camera_name_position(x, y)` |
+| Timestamp clock | `timestamp_hour_format()` → `12` or `24` | `set_timestamp_hour_format(hours)` |
+| Weekday in timestamp | `weekday_visible()` → `bool` | `set_weekday_visible(visible)` |
+
+Moving the name does not enable it or move the timestamp. Coordinates are in
+the same 704 × 576 space as the timestamp, not pixels in a snapshot. The clock
+setter accepts integer hours, not the raw wire code. It checks that both the
+current and requested formats are in the camera's `OSDHourType` options.
+The weekday setter requires weekday support and never turns on a hidden
+timestamp. All three setters skip unchanged settings and, after a write,
+verify the entire legacy picture record rather than just the changed field.
+
+```python
+ability = client.video_pic_ability()
+print(client.camera_name_position(), client.weekday_visible())
+print(client.timestamp_hour_format(), ability.osd_hour_type_option_list)
+if "12Hour" in ability.osd_hour_type_option_list:
+    client.set_timestamp_hour_format(12)
+```
+
+**LC1C build 240524:** The name position changed from `(608, 32)` to
+`(416, 64)`; weekday display changed from off to on. Independent reads matched
+the expected records, and restoration reproduced all 1,968 original bytes,
+including the initially hidden name. The camera reported only `24Hour`:
+setting 24 was a no-op and setting 12 was refused. Switching between formats
+is covered by offline tests for cameras advertising both, not a live LC1C claim.
+These trials verify **stored settings**. The available RTSP snapshots repeated
+the same timestamp, so they could not verify that either change was rendered.
+
+Motion-zone configuration is separate. The native SDK's picture read reported
+396 selected cells and sensitivity 4, while `video_pic_ability()` reported
+no region type and zero grid granularity. Neither the native cell count nor
+the capability reply identifies the orientation or packing of the active mask
+in the Python client's wire record. No motion-zone setter was tested.
+
 ### Microphone noise filter (read-only)
 
 `client.audio_input_noise_filter()` returns the configured filter flag on

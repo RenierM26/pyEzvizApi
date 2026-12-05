@@ -4894,8 +4894,11 @@ _LEGACY_PICTURE_WIRE_SIZE = 0x7B0
 _LEGACY_PICTURE_NAME_VISIBLE_OFFSET = 0x68
 _LEGACY_PICTURE_OSD_OFFSET = 0x78C
 _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET = 0x790
-_LEGACY_PICTURE_TIMESTAMP_MAX_X = 704
-_LEGACY_PICTURE_TIMESTAMP_MAX_Y = 576
+# Single-byte byDispWeek and byHourOSDType in the packed OSD tail.
+_LEGACY_PICTURE_WEEKDAY_OFFSET = 0x795
+_LEGACY_PICTURE_HOUR_OFFSET = 0x797
+_LEGACY_PICTURE_OVERLAY_MAX_X = 704
+_LEGACY_PICTURE_OVERLAY_MAX_Y = 576
 
 
 class HcNetSdkPurePythonClient:
@@ -5654,37 +5657,97 @@ class HcNetSdkPurePythonClient:
         """Show or hide the default channel's stored name without changing its text."""
         self._set_picture_flag(_LEGACY_PICTURE_NAME_VISIBLE_OFFSET, visible)
 
+    def camera_name_position(self) -> tuple[int, int]:
+        """Read the stored camera-name origin in the legacy 704 by 576 coordinate space."""
+        return self._picture_xy(self._legacy_picture_raw(), HCNETSDK_PIC_CFG_NAME_POSITION_OFFSET)
+
+    def set_camera_name_position(self, x: int, y: int) -> None:
+        """Move the default channel's camera name without changing its text or visibility."""
+        self._set_picture_xy(HCNETSDK_PIC_CFG_NAME_POSITION_OFFSET, x, y)
+
     def timestamp_position(self) -> tuple[int, int]:
         """Read the stored timestamp origin in the legacy 704 by 576 coordinate space."""
-        return self._picture_timestamp_xy(self._legacy_picture_raw())
+        return self._picture_xy(self._legacy_picture_raw(), _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET)
 
     def set_timestamp_position(self, x: int, y: int) -> None:
         """Move the default channel's timestamp without changing overlay visibility."""
-        self._validate_timestamp_xy(x, y)
+        self._set_picture_xy(_LEGACY_PICTURE_TIMESTAMP_XY_OFFSET, x, y)
+
+    def _set_picture_xy(self, offset: int, x: int, y: int) -> None:
+        self._validate_picture_xy(x, y)
         with self._settings_lock:
             raw = self._legacy_picture_raw()
-            if self._picture_timestamp_xy(raw) == (x, y):
+            if self._picture_xy(raw, offset) == (x, y):
                 return
             self._write_picture_field(
                 raw,
-                _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET,
+                offset,
                 x.to_bytes(2, "big") + y.to_bytes(2, "big"),
             )
 
     @staticmethod
-    def _validate_timestamp_xy(x: int, y: int) -> None:
-        if type(x) is not int or not 0 <= x <= _LEGACY_PICTURE_TIMESTAMP_MAX_X:
-            raise PyEzvizError("Timestamp x must be an integer from 0 to 704")
-        if type(y) is not int or not 0 <= y <= _LEGACY_PICTURE_TIMESTAMP_MAX_Y:
-            raise PyEzvizError("Timestamp y must be an integer from 0 to 576")
+    def _validate_picture_xy(x: int, y: int) -> None:
+        if type(x) is not int or not 0 <= x <= _LEGACY_PICTURE_OVERLAY_MAX_X:
+            raise PyEzvizError("Overlay x must be an integer from 0 to 704")
+        if type(y) is not int or not 0 <= y <= _LEGACY_PICTURE_OVERLAY_MAX_Y:
+            raise PyEzvizError("Overlay y must be an integer from 0 to 576")
 
     @classmethod
-    def _picture_timestamp_xy(cls, raw: bytes) -> tuple[int, int]:
-        offset = _LEGACY_PICTURE_TIMESTAMP_XY_OFFSET
+    def _picture_xy(cls, raw: bytes, offset: int) -> tuple[int, int]:
         x = int.from_bytes(raw[offset : offset + 2], "big")
         y = int.from_bytes(raw[offset + 2 : offset + 4], "big")
-        cls._validate_timestamp_xy(x, y)
+        cls._validate_picture_xy(x, y)
         return x, y
+
+    def timestamp_hour_format(self) -> Literal[12, 24]:
+        """Read the stored hour format (12 or 24) of the default channel's timestamp."""
+        return self._picture_hour_format(self._legacy_picture_raw())
+
+    @staticmethod
+    def _picture_hour_format(raw: bytes) -> Literal[12, 24]:
+        mode = raw[_LEGACY_PICTURE_HOUR_OFFSET]
+        if mode not in (0, 1):
+            raise PyEzvizError("Unrecognized timestamp hour format")
+        return 24 if mode == 0 else 12
+
+    def set_timestamp_hour_format(self, hours: int) -> None:
+        """Set an advertised 12- or 24-hour clock without changing the date format."""
+        if type(hours) is not int or hours not in (12, 24):
+            raise PyEzvizError("Expected timestamp hour format 12 or 24")
+        with self._settings_lock:
+            options = self.video_pic_ability().osd_hour_type_option_list
+            if f"{hours}Hour" not in options:
+                raise PyEzvizError("Camera did not advertise the requested hour format")
+            raw = self._legacy_picture_raw()
+            current = self._picture_hour_format(raw)
+            if f"{current}Hour" not in options:
+                raise PyEzvizError("Camera did not advertise its current hour format")
+            if current != hours:
+                self._write_picture_field(
+                    raw, _LEGACY_PICTURE_HOUR_OFFSET, bytes([int(hours == 12)])
+                )
+
+    def weekday_visible(self) -> bool:
+        """Read the stored weekday flag independently of timestamp visibility."""
+        return self._picture_weekday_visible(self._legacy_picture_raw())
+
+    @staticmethod
+    def _picture_weekday_visible(raw: bytes) -> bool:
+        value = raw[_LEGACY_PICTURE_WEEKDAY_OFFSET]
+        if value not in (0, 1):
+            raise PyEzvizError("Device did not report binary weekday visibility")
+        return bool(value)
+
+    def set_weekday_visible(self, visible: bool) -> None:
+        """Show or hide the weekday if the camera advertises weekday display."""
+        if type(visible) is not bool:
+            raise PyEzvizError("Weekday visibility must be a boolean")
+        with self._settings_lock:
+            if not self.video_pic_ability().week_enabled:
+                raise PyEzvizError("Camera did not advertise weekday display")
+            raw = self._legacy_picture_raw()
+            if self._picture_weekday_visible(raw) != visible:
+                self._write_picture_field(raw, _LEGACY_PICTURE_WEEKDAY_OFFSET, bytes([visible]))
 
     def _legacy_picture_raw(self) -> bytes:
         return self._read_exact_legacy_picture_config().raw

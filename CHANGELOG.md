@@ -53,6 +53,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Report camera alarm notifications as off for global defence status 32, matching Android.
+
 - Keep HP5 and other camera status readable when the device reports an
   unknown alarm sound mode; retain the raw status value (#497).
 - Match Android audio key/value and audition query encoding and send the

@@ -254,3 +254,29 @@ def test_missing_alarm_sound_mode_is_unknown_not_silent() -> None:
     camera = EzvizCamera(cast(EzvizClient, object()), "CAM123", device_obj=payload)
 
     assert camera.status(refresh=False)["alarm_sound_mod"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        (0, False),
+        (32, False),
+        (1, True),
+        (33, True),
+        ("0", False),
+        ("32", False),
+        ("1", True),
+        ("33", True),
+        (False, False),
+        (True, True),
+        (None, False),
+        ("invalid", False),
+        (1.5, False),
+        ({"status": 1}, False),
+    ],
+)
+def test_alarm_notify_decodes_app_global_status(code: object, expected: bool) -> None:
+    payload = _camera_payload()
+    payload["STATUS"]["globalStatus"] = code
+    camera = EzvizCamera(cast(EzvizClient, object()), "CAM123", device_obj=payload)
+    assert camera.status(refresh=False)["alarm_notify"] is expected

@@ -46,6 +46,18 @@ DEFAULT_ALARM_IMAGE_URL = (
 UNIFIEDMSG_LOOKBACK_DAYS = 7
 
 
+def _alarm_notify_enabled(value: object) -> bool:
+    """Decode Android's aggregate defence status, retaining the legacy boolean default."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        digits = value.strip()
+        if not digits.isascii() or not digits.isdecimal():
+            return False
+        return digits.lstrip("0") not in ("", "32")
+    return type(value) is int and value not in (0, 32)
+
+
 def _reported_local_rtsp_port(value: object) -> int | None:
     """Normalize the cloud's port hint without inferring RTSP support."""
     if isinstance(value, str):
@@ -443,7 +455,7 @@ class EzvizCamera:
             "device_sub_category": device_sub_category,
             "upgrade_percent": self.fetch_key(["STATUS", "upgradeProcess"]),
             "latest_firmware_info": self.fetch_key(["UPGRADE", "upgradePackageInfo"]),
-            "alarm_notify": bool(self.fetch_key(["STATUS", "globalStatus"])),
+            "alarm_notify": _alarm_notify_enabled(self.fetch_key(["STATUS", "globalStatus"])),
             "alarm_schedules_enabled": self._is_alarm_schedules_enabled(),
             "alarm_sound_mod": reported_alarm_sound_mode(self._device).name,
             "encrypted": bool(self.fetch_key(["STATUS", "isEncrypt"])),

@@ -94,3 +94,82 @@ def test_alarm_destination_is_a_single_redacted_read(
     assert seen == [(1000, -1)]
     assert asdict(result) == {"host_ipv4": expected_host, "port": port or None}
     assert "EXCLUDED" not in repr(result)
+
+
+@pytest.fixture
+def dest_client() -> HcNetSdkPurePythonClient:
+    return HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("TEST", "192.0.2.1"), "test")
+
+
+@pytest.mark.parametrize("lost_ack", [False, True])
+def test_destination_write_and_clear(dest_client, monkeypatch, lost_ack: bool) -> None:
+    original = record()
+    original[312:319] = b"private"
+    b = original[:]
+    writes: list[bytes] = []
+
+    def send(template):
+        assert template.command_id == 0x110001
+        b[:] = template.body_tail
+        writes.append(bytes(b))
+        if lost_ack:
+            raise TimeoutError
+
+    monkeypatch.setattr(dest_client, "dvr_config", lambda request: bytes(b))
+    monkeypatch.setattr(dest_client, "execute_template", send)
+    for _ in range(2):
+        assert dest_client.set_alarm_destination("192.0.2.42", 0x4321, confirm=True).port == 0x4321
+    expected = original[:]
+    expected[180:184] = bytes([42, 2, 0, 192])
+    expected[208:210] = bytes([0x43, 0x21])
+    assert writes == [expected]
+    assert dest_client.set_alarm_destination(None, None, confirm=True).host_ipv4 is None
+    assert writes == [expected, original]
+
+
+@pytest.mark.parametrize(
+    "host,port,confirm",
+    [
+        (None, None, False),
+        (None, 80, True),
+        ("192.0.2.1", None, True),
+        ("192.0.2.1", True, True),
+        ("192.0.2.1", 65536, True),
+        ("::1", 80, True),
+        ("invalid", 80, True),
+        ("255.255.255.255", 80, True),
+        ("0.0.0.0", 80, True),
+        ("224.0.0.1", 80, True),
+        ("127.0.0.1", 80, True),
+    ],
+)
+def test_destination_bad_target_no_io(dest_client, monkeypatch, host, port, confirm) -> None:
+    monkeypatch.setattr(dest_client, "dvr_config", lambda _: pytest.fail("unexpected read"))
+    with pytest.raises(PyEzvizError):
+        dest_client.set_alarm_destination(host, port, confirm=confirm)
+
+
+@pytest.mark.parametrize("offset", [0, 184, 180, 208, 388, 392, 439, 492])
+def test_destination_refuses_unknown_or_nonrestorable_records(
+    dest_client, monkeypatch, offset
+) -> None:
+    raw = record()
+    raw[offset : offset + 1] = b"\x01"
+    monkeypatch.setattr(dest_client, "dvr_config", lambda _: bytes(raw))
+    monkeypatch.setattr(dest_client, "execute_template", lambda _: pytest.fail("unexpected write"))
+    with pytest.raises(PyEzvizError):
+        dest_client.set_alarm_destination("192.0.2.8", 80, confirm=True)
+
+
+@pytest.mark.parametrize("drift", [True, False])
+def test_destination_verify_full_record(dest_client, monkeypatch, drift) -> None:
+    original = bytes(record())
+    changed = bytearray(original)
+    changed[300] = 1
+    reads = iter([original, bytes(changed) if drift else original, bytes(changed)])
+    writes: list[object] = []
+    monkeypatch.setattr(dest_client, "dvr_config", lambda _: next(reads))
+    monkeypatch.setattr(dest_client, "execute_template", writes.append)
+    with pytest.raises(PyEzvizError, match=r"changed before|readback"):
+        dest_client.set_alarm_destination("192.0.2.8", 80, confirm=True)
+    assert len(writes) == (0 if drift else 1)

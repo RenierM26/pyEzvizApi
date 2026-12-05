@@ -107,9 +107,8 @@ port unset on Air husky.
 network setter (1001) sent a complete 492-byte configuration. Comparing two
 synthetic writes that differed only in their alarm destination confirmed IPv4
 at bytes 180–183 (little-endian) and port at 208–209 (big-endian); every
-other byte matched. This is not a field-only device command. No write was
-sent to Air husky, and the separate alarm-center configuration read (2715)
-returned SDK error 23 (not supported). There is no public setter yet.
+other byte matched. This is not a field-only device command. The separate alarm-center configuration read (2715) returned SDK error 23
+(not supported); it is not required for this V30 setting.
 
 **Event decoding:** An outbound upload to a configured host is distinct from
 an authenticated [SDK alarm subscription](https://open.hikvision.com/hardware/definitions/NET_DVR_SetupAlarmChan_V41.html).
@@ -117,9 +116,27 @@ A native subscription on Air husky opened and closed successfully but delivered
 no callbacks during a 30-second observation. A
 [listener callback](https://open.hikvision.com/hardware/definitions/NET_DVR_StartListen_V30.html)
 can identify a vendor-decoded event via `lCommand`; its callback structure
-is not a specification for raw TCP. No wire decoder or alarm delivery is
-claimed. Qualification needs a receiver reachable from the camera and a
-known motion event correlated with what that receiver sees.
+is not a specification for raw TCP. See the receiver trial below for evidence of outbound TCP delivery; no
+individual upload has been identified as a motion event.
+
+To configure a receiver you control, start its listener **before** changing
+the camera. Save the original destination; it need not be empty:
+
+```python
+original = client.alarm_destination()
+client.set_alarm_destination("192.0.2.10", 7200, confirm=True)
+# After the observation:
+client.set_alarm_destination(original.host_ipv4, original.port, confirm=True)
+```
+
+Passing `None, None` clears the primary IPv4 destination. The setter requires
+explicit confirmation, rejects incomplete or non-restorable pairs and refuses
+populated PPPoE or IPv6-host fields. An unchanged setting sends no write.
+For changes it requires two matching 492-byte reads, edits only the six
+destination bytes and verifies the complete record independently, including
+after an ambiguous acknowledgment. It never retries a write automatically.
+Avoid concurrent network configuration changes: the device offers no atomic
+field-only write, and a lost connection may prevent verification.
 
 ### Receive a test alarm connection (experimental TCP listener)
 
@@ -162,9 +179,25 @@ again inside the same context to accept another connection.
 Use a trusted LAN, not a publicly forwarded port. A LAN bind requires an
 explicit peer IP; this is a source filter, **not authentication**. Treat the
 bytes as private and untrusted. This listener sends no application response,
-does not decode messages, and is not an SDK alarm subscription. Synthetic
-loopback sends verify the receiver; the Husky’s outbound transport, handshake
-and motion payload have not been confirmed. Silence does not rule out alarms.
+does not decode messages, and is not an SDK alarm subscription. Silence does
+not rule out alarms.
+
+**Air husky live trial:** the Python client sent the traced network write to
+set a temporary destination on the Nokia T20. The exact 492-byte trial record
+matched. Over 90 seconds the tablet accepted 16 TCP connections from the
+Husky and relayed their bounded prefixes to the Python receiver over ADB.
+No application acknowledgment was sent. Clearing the destination reproduced
+all 492 original bytes. The public setter also passed a live no-write check
+on the restored setting.
+
+The 16 observed prefixes had three layouts: 267 bytes (5), 391 bytes (1)
+and 515 bytes (10). In each, two little-endian section lengths accounted
+for the entire prefix. Use `husky_upload_section_sizes(capture.payload)` from
+`pyezvizapi.streaming.local.alarm_receiver` to recognize just these layouts;
+it returns the two sizes or `None`. This does **not** authenticate a sender,
+identify a motion event, or establish the expected acknowledgment. Repeated
+uploads may be retries. The raw captures contained identifiers and were not
+retained or used as test fixtures.
 
 ### Reboot the whole camera
 

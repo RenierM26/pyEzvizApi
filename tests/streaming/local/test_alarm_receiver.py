@@ -9,7 +9,7 @@ import socket
 
 import pytest
 
-from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver
+from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver, husky_upload_section_sizes
 
 
 @contextmanager
@@ -119,3 +119,16 @@ def test_reset_after_accept_preserves_prefix(monkeypatch: pytest.MonkeyPatch) ->
         monkeypatch.setattr(socket.socket, "recv", lambda self, size: read(size))
         result = rx.receive(timeout=1)
     assert (result.payload, result.end_reason) == (b"prefix", "reset")
+
+
+@pytest.mark.parametrize("first,second", [(35, 232), (59, 332), (83, 432)])
+def test_observed_section_shapes(first: int, second: int) -> None:
+
+    raw = bytearray(first + second)
+    raw[:8] = first.to_bytes(4, "little") + b"\xff\0\x02\x3f"
+    raw[first : first + 4] = second.to_bytes(4, "little")
+    assert husky_upload_section_sizes(bytes(raw)) == (first, second)
+    for bad in (raw + b"x", raw[:-1], bytes(4) + raw[4:], raw[:4] + bytes(4) + raw[8:]):
+        assert husky_upload_section_sizes(bytes(bad)) is None
+    raw[first] ^= 1
+    assert husky_upload_section_sizes(bytes(raw)) is None

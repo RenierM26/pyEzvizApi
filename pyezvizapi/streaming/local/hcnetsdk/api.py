@@ -67,6 +67,8 @@ from pyezvizapi.streaming.local.hcnetsdk.network import (
     EzvizLanAlarmDestination,
     EzvizLanNetworkDiagnostics,
     decode_network_diagnostics,
+    encode_primary_destination,
+    patch_primary_destination,
 )
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import _advertised_image_codes
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
@@ -5160,6 +5162,27 @@ class HcNetSdkPurePythonClient:
         return EzvizLanAlarmDestination(
             config.manage_host_ip or None, config.manage_host_port or None
         )
+
+    def set_alarm_destination(
+        self, host_ipv4: str | None, port: int | None, *, confirm: bool = False
+    ) -> EzvizLanAlarmDestination:
+        """Set or clear the primary IPv4 destination. Sends one complete network record."""
+        if confirm is not True:
+            raise PyEzvizError("Alarm destination changes require confirm=True")
+        pair = encode_primary_destination(host_ipv4, port)
+        request = ezviz_lan_net_config_v30_request(1)
+        with self._settings_lock:
+            before = self.dvr_config(request)
+            expected = patch_primary_destination(before, pair)
+            if expected != before:
+                if self.dvr_config(request) != before:
+                    raise PyEzvizError("Network configuration changed before writing; not sent")
+                # A lost acknowledgment does not justify another full network write.
+                with suppress(OSError, PyEzvizError):
+                    self.execute_template(HcNetSdkCommandPortControlTemplate(0x110001, expected))
+                if self.dvr_config(request) != expected:
+                    raise PyEzvizError("Alarm destination full-record readback did not match")
+        return EzvizLanAlarmDestination(host_ipv4, port)
 
     def network_diagnostics(self) -> EzvizLanNetworkDiagnostics:
         """Read DHCP, IPv6 mode, IPv4 DNS servers and HTTP port without exposing PPPoE data."""

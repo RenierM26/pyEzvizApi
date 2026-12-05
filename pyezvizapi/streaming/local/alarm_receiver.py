@@ -118,3 +118,19 @@ class LanAlarmReceiver:
                 reason = "limit"
                 break
         return LanAlarmCapture(peer, reason, bytes(data))
+
+
+_HUSKY_SECTION_MARKER = b"\xff\x00\x02\x3f"
+
+
+def husky_upload_section_sizes(payload: bytes) -> tuple[int, int] | None:
+    """Recognize one complete observed two-section upload; not an event classifier."""
+    if len(payload) not in (267, 391, 515) or payload[4:8] != _HUSKY_SECTION_MARKER:
+        return None
+    first = int.from_bytes(payload[:4], "little")
+    if first not in (35, 59, 83):
+        return None
+    second = int.from_bytes(payload[first : first + 4], "little")
+    if (first, second) not in ((35, 232), (59, 332), (83, 432)) or first + second != len(payload):
+        return None
+    return first, second

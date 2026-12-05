@@ -91,7 +91,7 @@ default object representation.
 
 ### Read the primary alarm destination (Air husky)
 
-For a motion binary sensor, use [EZVIZ LAN Alarm in Home Assistant](ha-lan-alarm.md).
+For downstream integrations, see the [LAN alarm listener and callback contract](ha-lan-alarm.md).
 
 ```python
 destination = client.alarm_destination()

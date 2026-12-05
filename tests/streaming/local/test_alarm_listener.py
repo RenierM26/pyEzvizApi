@@ -4,21 +4,20 @@ import asyncio
 
 import pytest
 
-from pyezvizapi.streaming.local import alarm_listener
-from pyezvizapi.streaming.local.alarm_listener import HuskyMotionListener
+from pyezvizapi.push import lan as alarm_listener
+from pyezvizapi.push.lan import LanAlarmEvent, LanAlarmListener
 
 HOST = "127.0.0.1"
 
 
-def listener(peer: str = HOST) -> HuskyMotionListener:
-    def unexpected() -> None:
+def listener(peer: str = HOST) -> LanAlarmListener:
+    def unexpected(_event: LanAlarmEvent) -> None:
         pytest.fail("unexpected motion")
 
-    return HuskyMotionListener(
+    return LanAlarmListener(
         bind_host=HOST,
-        expected_peer=peer,
-        expected_serial="TEST00001",
-        on_motion=unexpected,
+        cameras={peer: "TEST00001"},
+        on_event=unexpected,
         port=0,
     )
 

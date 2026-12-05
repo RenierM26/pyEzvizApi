@@ -1,60 +1,65 @@
-# Use Air husky LAN motion in Home Assistant
+# Consume LAN alarms in an existing integration
 
-**EZVIZ LAN Alarm** is an experimental custom integration. One entry creates one
-motion binary sensor for channel 1. It needs no MQTT broker, cloud account, camera
-password, or vendor SDK. It is separate from the built-in EZVIZ integration.
+Use `pyezvizapi.push.lan` from the integration's normal Python dependency.
+There is no custom component, separate install, MQTT broker or cloud account
+in this path. The API is new in this PR: a downstream integration must pin a
+release containing it before enabling the feature.
 
-## Install and set up
+## One listener, multiple cameras
 
-1. From this repository revision, run `python tools/build_ha_alarm.py ezviz_lan_alarm.zip`
-   on your computer (or use the ZIP built from the same revision). Extract it
-   into your HA configuration directory: the result should be
-   `/config/custom_components/ezviz_lan_alarm/manifest.json`. Back up any previous
-   version first. Use the **built ZIP**, not just the example source folder: it
-   bundles the two standard-library-only receiver/decoder modules and doesn't
-   change Home Assistant's installed pyEzvizApi version. Restart Home Assistant.
-2. Under **Settings → Devices & services → Add integration**, choose **EZVIZ LAN
-   Alarm**. Enter HA's reachable LAN IPv4 address, a free TCP port (default
-   `7200`), the camera IPv4 address and its exact nine-character serial. Use a
-   stable address for both hosts. For each additional camera, use a separate
-   listener port. The integration does not discover cameras or change them.
-3. Once the entry is loaded, check the camera's existing
-   [primary alarm destination](lc1c-lan-commands.md#read-the-primary-alarm-destination-air-husky).
-   Save it for rollback. **Changing it redirects uploads away from any previous
-   receiver.** If intended, set the destination to HA's LAN address and the
-   configured port using the documented setter. On a container install, the bind
-   address must exist inside the container and the camera must be able to reach
-   that listener. Do not forward this port from the internet. Source IP and
-   serial filters are **not authentication**; restrict access to the camera on
-   a trusted network. No payloads or serials are logged by the receiver.
-4. Trigger motion and check the entity in the integration entry. For an
-   automation, select the new motion binary sensor and trigger on **off → on**.
-   Its generated entity ID can be renamed in HA. To remove, restore the camera's
-   previous destination first, then remove the integration entry to close the listener.
+Give one config-entry runtime (or one integration-wide owner if entries share an
+endpoint) the listener. Bind once, not once per entity or per camera. The example
+uses HA's dispatcher; the SDK itself has no HA dependency.
 
-## What the sensor means
+```python
+from homeassistant.core import callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from pyezvizapi.push.lan import LanAlarmEvent, LanAlarmListener
 
-**On** means a matching channel-1 motion upload was received recently. Both
-verified Husky layouts (267 and 515 bytes) count as activity; the three records
-inside a 515-byte upload do **not** create three motion triggers. Each matching
-upload extends the hold (default 15 seconds; configurable during setup). **Off**
-means no accepted upload during the hold, not a camera-reported end of motion.
-Two real incidents less than a hold period apart may appear as one. Off does not
-prove the camera is online, and a silent camera is not polled.
+# Inside async setup, after the consumer is ready to receive notifications:
+@callback
+def on_alarm(event: LanAlarmEvent) -> None:
+    # Signal name is owned by your integration; this is NOT a cloud push dict.
+    signal = f"{entry.entry_id}:lan_alarm:{event.device_serial}:{event.channel}"
+    async_dispatcher_send(hass, signal, event)
 
-The listener sends no acknowledgment, so retransmissions can extend the hold.
-Wrong source IPs, different serials, partial records, unsupported layouts
-(including 391 bytes), and other event signatures don't trigger the sensor.
-Reads are size-, concurrency-, and time-limited. Only Air husky channel-one motion
-has been qualified; this is not generic EZVIZ alarm or tamper detection.
-Use the [one-shot receiver](lc1c-lan-commands.md#receive-a-test-alarm-connection-experimental-tcp-listener)
-on a **different port** to investigate an unqualified camera.
+listener = LanAlarmListener(
+    bind_host="192.0.2.10", port=7200,               # HA host's LAN endpoint
+    cameras={"192.0.2.20": "A12345678"},             # camera source IP -> serial
+    on_event=on_alarm,
+)
+await listener.start()                              # bind errors propagate
+runtime.lan_alarms = listener                       # your entry-owned runtime
+```
 
-### Validation
+Subscribe using `async_dispatcher_connect` in the existing entity/coordinator.
+Remove the subscription on entity removal. **Await `listener.close()`** on
+entry unload, shutdown, or rollback if a later setup step fails. Close cancels
+partial reads, releases the port and ends delivery before returning. Serialize
+start/close; an `async with LanAlarmListener(...)` scope is also supported.
+Callbacks are synchronous and run on the owning event loop: don't block or pass
+an async function. The allowlist is copied at construction; recreate the
+listener on options reload if addresses change.
 
-Tested in an isolated Home Assistant 2026.10.4 instance, including UI setup,
-split TCP reads, repeated reports, hold expiry and listener unload. Replaying
-ten retained Air husky payloads over loopback to the standalone ZIP produced
-motion activity in both bursts. This replay verifies decoding and entity
-delivery, not connectivity from your camera to your HA installation. The ZIP
-contains source only: no credentials, reference captures or vendor binaries.
+For an integration that already receives TCP uploads, skip the listener:
+`decode_lan_alarm(payload, expected_serial=serial)` returns the same frozen
+`LanAlarmEvent`, or `None` for unknown or mismatched input. Pass **one complete
+upload**, not arbitrary TCP chunks, and filter socket peers yourself.
+
+## Event and configuration boundaries
+
+- `device_serial`, `channel` (1), `kind` ("motion") and `record_count` (1 or 3)
+  describe **one accepted upload**. Repeated uploads may be retries; neither
+  records nor callbacks count unique incidents. No device event ID, start/end
+  timestamp, or cleared-motion flag is available.
+- A motion binary sensor can set or extend its own quiet timer on each callback;
+  a timeout means silence, not a reported end. If combining with cloud motion,
+  keep provenance distinct. Don't feed LAN observations into a cloud notification
+  parser, clear cloud state on a LAN timeout, or overwrite cloud alarm history.
+- Only the Air husky channel-1 signatures (267/515 bytes) are qualified. Invalid
+  packets, unlisted source IPs, wrong serials and the 391-byte layout are ignored.
+  No raw payload is included in callbacks and no acknowledgment is sent.
+- Listening does not subscribe at the camera or redirect it. Separately verify
+  and save its existing [alarm destination](lc1c-lan-commands.md#read-the-primary-alarm-destination-air-husky)
+  before opting in to a new receiver. Never expose this unauthenticated port to
+  the internet. Use a trusted LAN and restrict access to expected peers.

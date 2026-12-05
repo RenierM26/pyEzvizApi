@@ -1146,6 +1146,7 @@ class EzvizLanVideoPicAbility:
     motion_grid_row_granularity: int = 0
     motion_grid_column_granularity: int = 0
     motion_sensitivity_range: tuple[int, int] | None = None
+    motion_alarm_slots_per_day: int | None = None
 
     @property
     def osd_type_option_list(self) -> tuple[str, ...]:

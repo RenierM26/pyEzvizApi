@@ -5663,10 +5663,59 @@ class HcNetSdkPurePythonClient:
     def motion_detection_schedule(self) -> tuple[tuple[EzvizLanMotionTimeSlot, ...], ...]:
         """Read channel 1's stored arming intervals, indexed by native day then slot.
 
-        No weekday names or enabled/unused semantics are inferred. This is not
+        Day 0 is Monday in the SDK demo. No enabled/unused semantics are inferred. This is not
         the app's notification schedule or the SD recording plan.
         """
         return decode_legacy_motion_schedule(self._legacy_picture_raw())
+
+    def set_motion_detection_interval(
+        self, weekday: int, slot: int, interval: EzvizLanMotionTimeSlot
+    ) -> None:
+        """Replace an existing same-day interval on channel 1 (Monday=0, first slot=0).
+
+        Does not add/remove slots, edit overnight intervals or set the global armed state.
+        """
+        if (
+            type(weekday) is not int
+            or not 0 <= weekday < 7
+            or type(slot) is not int
+            or not 0 <= slot < 8
+        ):
+            raise PyEzvizError("Expected weekday 0-6 and motion slot 0-7")
+        if not isinstance(interval, EzvizLanMotionTimeSlot):
+            raise PyEzvizError("Expected an explicit motion time slot")
+
+        def encode(value: EzvizLanMotionTimeSlot) -> bytes:
+            sh, sm, eh, em = (
+                value.start_hour,
+                value.start_minute,
+                value.stop_hour,
+                value.stop_minute,
+            )
+            if (
+                any(type(n) is not int for n in (sh, sm, eh, em))
+                or not (0 <= sh < 24 and 0 <= sm < 60 and 0 <= eh <= 24 and 0 <= em < 60)
+                or (eh == 24 and em != 0)
+                or (sh, sm) >= (eh, em)
+            ):
+                raise PyEzvizError("Expected a nonempty same-day motion interval")
+            return bytes((sh, sm, eh, em))
+
+        requested = encode(interval)
+        with self._settings_lock:
+            if self.video_pic_ability().motion_alarm_slots_per_day != 8:
+                raise PyEzvizError("Camera did not advertise eight motion intervals per day")
+            raw = self._legacy_picture_raw()
+            offset = 0x578 + 4 * (weekday * 8 + slot)
+            current = encode(EzvizLanMotionTimeSlot(*raw[offset : offset + 4]))
+            if current != requested:
+                self._write_verified_config(
+                    _LEGACY_PICTURE_WRITE_COMMAND,
+                    raw[:offset] + requested + raw[offset + 4 :],
+                    self._read_exact_legacy_picture_config,
+                    "Motion interval read-back did not match",
+                    channel=1,
+                )
 
     def set_motion_sensitivity(self, level: int) -> None:
         """Set a positive legacy motion sensitivity code; never enable or disable alarms."""

@@ -348,7 +348,7 @@ The public LAN setters were tested separately on Air husky: sensitivity
 byte and restoration matched all 1,968 original bytes. This verified stored
 settings, not the motion response or the appearance of the rendered date.
 
-### Motion arming schedule (read-only)
+### Motion arming schedule
 
 `client.motion_detection_schedule()` reads channel 1's stored local motion
 arming schedule in one authenticated picture GET. Index it as
@@ -361,10 +361,28 @@ It is neither the notification schedule nor the SD recording plan.
 On Air husky all 56 slots contained 00:00–24:00. The public getter matched
 a separate [native V30 motion structure](https://open.hikvision.com/hardware/structures/NET_DVR_MOTION_V30.html)
 read byte for byte. Sixteen asymmetric offline records verified the packed
-ordering at offset `0x578`. The identical live rows do not identify which
-weekday comes first, whether a zero-length slot is unused, or whether the
-device accepts an overnight interval. No setter or weekday labels are
-provided until those meanings are verified.
+ordering at offset `0x578`. The [motion-specific SDK demo](https://github.com/YChangYong/hikvision-winx64SDK/blob/b52f0d83d1b42fac288da192a237f6c2ce2ee359/src/ClientDemo/JDialogMotionDetect.java#L564)
+labels the rows Monday through Sunday and uses that selector's zero-based
+index unchanged for both reads and writes.
+
+To replace one existing, nonempty, same-day interval:
+
+```python
+from pyezvizapi.streaming.local.hcnetsdk.motion import EzvizLanMotionTimeSlot
+
+client.set_motion_detection_interval(0, 0, EzvizLanMotionTimeSlot(8, 15, 17, 45))
+```
+
+Monday is 0, Sunday is 6, and slots are 0–7. The setter requires eight
+advertised intervals per day and preserves every other slot. It accepts
+24:00 only as an end time; creating or clearing slots and editing overnight
+intervals remain unsupported. Other intervals may still cover the same time.
+Do not edit from two clients concurrently: this is a full-record write.
+
+On Air husky, Monday's first slot changed from 00:00–24:00 to 08:15–17:45;
+native SDK readback agreed on all 56 slots. The public setter restored the
+original slot and all 1,968 bytes matched. This tested storage, not alarm
+behavior at the interval boundaries.
 
 ### Microphone noise filter (read-only)
 

@@ -1770,7 +1770,11 @@ def ezviz_lan_video_pic_ability(
         if low is not None and high is not None and low in levels and high in levels and low <= high
         else None
     )
+    slot_text = _owner._xml_descendant_text(root, "alarmTime", parent="MotionDetection")
     return _owner.EzvizLanVideoPicAbility(
+        motion_alarm_slots_per_day=int(slot_text)
+        if slot_text is not None and slot_text in ("1", "2", "3", "4", "5", "6", "7", "8")
+        else None,
         motion_sensitivity_range=sensitivity_range,
         channel_no=_owner._xml_descendant_text(root, "channelNO"),
         channel_name_enabled=_owner._xml_descendant_bool_text(

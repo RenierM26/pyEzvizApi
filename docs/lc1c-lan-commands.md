@@ -297,8 +297,18 @@ The area presenter's typed save calls the remote form endpoint
 save calls the legacy cloud endpoint `/api/device/configMotionDetectArea`.
 Neither is a LAN write. The LC1C's full rectangular selection cannot show
 whether an asymmetric region in this editor maps to exactly the same indices
-in the camera. A paired read of an asymmetric zone, or a reversible one-cell
-edit with independent readback, would test that inference.
+in the camera. The LC1C did not expose the area editor in the app.
+
+**Husky (CS-CV310-A0-1B2WFR):** On this model the editor was available.
+Starting with all 396 cells selected, a channel-1 LAN picture write cleared
+only row 5, column 13 (zero-based). Independent cloud and LAN reads agreed:
+395 selected, with exactly that cell missing. The full LAN record differed
+from baseline by that one bit. After reopening the editor, tapping the
+missing cell and saving changed the app status from **Partial area** to
+**All area**. The cloud and LAN both returned all 396 cells again, and all
+1,968 bytes of the LAN picture record matched the original. This verifies
+the stored mapping for that cell on this Husky, not the physical detection
+response, the LC1C's editable bounds, or a universal grid size.
 
 ### Microphone noise filter (read-only)
 

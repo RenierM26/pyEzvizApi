@@ -4,6 +4,9 @@ import pytest
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.local.hcnetsdk.api import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
+from pyezvizapi.streaming.local.hcnetsdk.protocol_types.framing import (
+    HcNetSdkCommandPortControlTemplate,
+)
 
 
 def audio_config(flag):
@@ -16,7 +19,7 @@ def setup_client(monkeypatch):
     def setup(*responses):
         client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("TEST", "192.0.2.1"), "password")
         reads = list(responses)
-        writes = []
+        writes: list[HcNetSdkCommandPortControlTemplate] = []
 
         def read(request):
             assert (request.command, request.channel, request.structure) == (

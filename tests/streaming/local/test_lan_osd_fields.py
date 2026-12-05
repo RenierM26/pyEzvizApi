@@ -6,6 +6,9 @@ import pytest
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.local.hcnetsdk.api import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
+from pyezvizapi.streaming.local.hcnetsdk.protocol_types.framing import (
+    HcNetSdkCommandPortControlTemplate,
+)
 
 
 def picture(*, name=0, x=0, y=544):
@@ -20,8 +23,8 @@ def picture(*, name=0, x=0, y=544):
 @pytest.fixture
 def camera(monkeypatch):
     client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("TEST", "192.0.2.1"), "test")
-    reads = []
-    writes = []
+    reads: list[bytes] = []
+    writes: list[HcNetSdkCommandPortControlTemplate] = []
 
     def read(request):
         assert (request.command, request.channel, request.structure) == (

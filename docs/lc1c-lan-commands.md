@@ -53,8 +53,11 @@ the generic SDK header's normal-mode range of 0–15 does not fit this device.
 A separate authenticated port-8000 capability read on this LC1C advertised
 modes 0 (off), 1 (normal), and 2 (expert), with 0–100 for each of the normal,
 spatial and temporal levels. No defaults were reported. A configuration read
-in the same check returned normal mode at 50. These are advertised ranges,
-not verification that writes are accepted on this or any other model.
+in the same check returned normal mode at 50. Use `client.set_camera_normal_dnr_level(level)` to adjust the strength only
+while normal mode is already active. It checks the advertised range, leaves
+both expert settings untouched and verifies the complete record. A live Python
+round trip changed 50 to 51 and restored all 152 original bytes. This verified
+storage of the setting, not its visual effect or expert-mode writes.
 
 For a deliberate picture adjustment, use `client.set_camera_video_effects(brightness=50, contrast=50, sharpness=40, saturation=45)` (each an integer from 0 to 100). Unlike four separate setters, this matches the four-field LAN video-effect update modeled by the SDK. It reads a fresh 152-byte default-camera configuration, edits only the four named bytes, issues at most one write, and checks the complete configuration readback. It skips an unchanged record and rejects an unfamiliar starting layout or invalid target value. It does not change hue, night-mode scheduling, or the security floodlight. Prefer the existing single-field method when changing just one level.
 

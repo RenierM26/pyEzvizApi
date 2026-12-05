@@ -9303,3 +9303,36 @@ def test_camera_dnr_fields_respect_reported_size(size):
     assert cfg.digital_noise_reduction_level == (50 if size > 109 else None)
     assert cfg.digital_noise_spatial_level == (41 if size > 110 else None)
     assert cfg.digital_noise_temporal_level == (73 if size > 111 else None)
+
+
+@pytest.mark.parametrize(
+    ("mode", "current", "target", "ok"),
+    [(1, 50, 51, True), (1, 51, 50, True), (1, 50, 50, True), (0, 50, 51, False),
+     (2, 50, 51, False), (1, 49, 51, False), (1, 50, 52, False)],
+)
+def test_normal_dnr_guarded_update(monkeypatch, mode, current, target, ok):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    caps = EzvizLanIpcFrontParameterAbility(
+        has_camera_para=True, digital_noise_reduction_enable_range="0,1,2",
+        digital_noise_reduction_level=EzvizLanIpcFrontParameterRange(minimum=50, maximum=51),
+    )
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    raw = bytearray(range(152))
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[108:110] = bytes([mode, current])
+    expected = raw[:]
+    expected[109] = target
+    writes = []
+
+    def write(template):
+        writes.append(template)
+        raw[:] = template.body_tail
+
+    monkeypatch.setattr(client, "camera_param_config", lambda: ezviz_lan_camera_param_config(raw))
+    monkeypatch.setattr(client, "execute_template", write)
+    if ok:
+        assert client.set_camera_normal_dnr_level(target).raw == expected
+    else:
+        with pytest.raises(PyEzvizError, match=r"mode|starting value|advertise"):
+            client.set_camera_normal_dnr_level(target)
+    assert len(writes) == int(ok and current != target)

@@ -51,6 +51,7 @@ from pyezvizapi.exceptions import (
     PyEzvizError,
 )
 from pyezvizapi.streaming.local.hcnetsdk.constants import (
+    HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
@@ -5184,6 +5185,29 @@ class HcNetSdkPurePythonClient:
             allowed_start=(1, 3),
         )
 
+    def set_camera_normal_dnr_level(self, level: int) -> EzvizLanCameraParamConfig:
+        """Adjust image noise reduction only when normal mode is already selected."""
+        if type(level) is not int or not 0 <= level <= 255:
+            raise PyEzvizError("Expected an integer DNR level from 0 to 255")
+        caps = self.ipc_front_parameter_ability()
+        modes = [s.strip() for s in (caps.digital_noise_reduction_enable_range or "").split(",")]
+        bounds = caps.digital_noise_reduction_level
+        low, high = bounds.minimum, bounds.maximum
+        if (
+            not caps.has_camera_para
+            or "1" not in modes
+            or not all(s.isascii() and s.isdecimal() for s in modes)
+            or low is None
+            or high is None
+            or not 0 <= low <= level <= high <= 255
+        ):
+            raise PyEzvizError("Camera did not advertise the requested normal DNR level")
+        return self._set_camera_param_bytes(
+            ((HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 1, level, high),),
+            allowed_start=tuple(range(low, high + 1)),
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET, 1),
+        )
+
     def set_camera_mirror_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the default camera's native mirror mode (0-3) and read it back."""
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET, mode, 3)
@@ -5194,7 +5218,11 @@ class HcNetSdkPurePythonClient:
         return self._set_camera_param_bytes(((offset, value, maximum),))
 
     def _set_camera_param_bytes(
-        self, changes: tuple[tuple[int, int, int], ...], *, allowed_start: tuple[int, ...] = ()
+        self,
+        changes: tuple[tuple[int, int, int], ...],
+        *,
+        allowed_start: tuple[int, ...] = (),
+        required_mode: tuple[int, int] | None = None,
     ) -> EzvizLanCameraParamConfig:
         for _, value, maximum in changes:
             if type(value) is not int or not 0 <= value <= maximum:
@@ -5207,6 +5235,8 @@ class HcNetSdkPurePythonClient:
             wire_size = _CAMERA_PARAM_WIRE_SIZE
             if len(before.raw) != wire_size or int.from_bytes(before.raw[:4], "big") != wire_size:
                 raise PyEzvizError("Unsupported camera configuration layout for writes")
+            if required_mode is not None and before.raw[required_mode[0]] != required_mode[1]:
+                raise PyEzvizError("Camera is not in the required imaging mode")
             payload = bytearray(before.raw)
             for offset, value, maximum in changes:
                 if before.raw[offset] > maximum or (

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_BACKLIGHT_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
@@ -491,6 +492,26 @@ class EzvizLanCameraParamConfig:
     light_inhibit_level: int
     gray_level: int
     raw: bytes
+
+    @property
+    def digital_noise_reduction_mode(self) -> int | None:
+        """Native image DNR mode: 0 off, 1 normal, 2 expert."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET)
+
+    @property
+    def digital_noise_reduction_level(self) -> int | None:
+        """Configured normal-mode strength in native units."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 1)
+
+    @property
+    def digital_noise_spatial_level(self) -> int | None:
+        """Stored expert-mode spatial strength, not necessarily active."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 2)
+
+    @property
+    def digital_noise_temporal_level(self) -> int | None:
+        """Stored expert-mode temporal strength, not necessarily active."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 3)
 
     @property
     def exposure_mode(self) -> int | None:

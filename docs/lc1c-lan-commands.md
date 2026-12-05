@@ -43,6 +43,14 @@ image = client.camera_param_config()
 print(image.exposure_mode, image.white_balance_mode, image.power_line_frequency_hz, image.mirror_mode)
 ```
 
+For image noise reduction, read `digital_noise_reduction_mode` and
+`digital_noise_reduction_level` on the same configuration. The retained LC1C
+record reported normal mode (1) and level 50. The separate
+`digital_noise_spatial_level` and `digital_noise_temporal_level` fields are
+stored expert settings, not active strengths in normal mode. Missing fields
+return `None`. Levels are native values, not percentages or writable bounds;
+the generic SDK header's normal-mode range of 0–15 does not fit this device.
+
 For a deliberate picture adjustment, use `client.set_camera_video_effects(brightness=50, contrast=50, sharpness=40, saturation=45)` (each an integer from 0 to 100). Unlike four separate setters, this matches the four-field LAN video-effect update modeled by the SDK. It reads a fresh 152-byte default-camera configuration, edits only the four named bytes, issues at most one write, and checks the complete configuration readback. It skips an unchanged record and rejects an unfamiliar starting layout or invalid target value. It does not change hue, night-mode scheduling, or the security floodlight. Prefer the existing single-field method when changing just one level.
 
 Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. Exposure remains read-only (this LC1C advertises only automatic exposure).

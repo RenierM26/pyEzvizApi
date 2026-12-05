@@ -9291,3 +9291,15 @@ def test_camera_white_balance_rejects_non_boolean_before_io(monkeypatch):
     monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
     with pytest.raises(PyEzvizError, match="boolean"):
         client.set_camera_white_balance_locked(1)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("size", [108, 109, 110, 111, 112, 152])
+def test_camera_dnr_fields_respect_reported_size(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[108:112] = bytes([2, 50, 41, 73])
+    cfg = ezviz_lan_camera_param_config(raw)
+    assert cfg.digital_noise_reduction_mode == (2 if size > 108 else None)
+    assert cfg.digital_noise_reduction_level == (50 if size > 109 else None)
+    assert cfg.digital_noise_spatial_level == (41 if size > 110 else None)
+    assert cfg.digital_noise_temporal_level == (73 if size > 111 else None)

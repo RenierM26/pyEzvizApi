@@ -115,6 +115,30 @@ def test_mainland_login_and_restart_rotate_on_same_origin(wire, push):
     assert sent[-1].headers["sessionId"] == "second"
 
 
+@pytest.mark.parametrize("version", ["v3", "v4"])
+@pytest.mark.parametrize("account", ["13800000000", "+8613800000000", "example@invalid.test"])
+def test_mainland_account_matches_android_trim_only(wire, version, account):
+    sent, replies = wire
+    replies.extend(([KEY] if version == "v4" else []) + [{"meta": {"code": 1226}}])
+    client = EzvizClient(f" \t{account}\r\n", " password ", brand="ezviz-cn", login_api=version)
+    with pytest.raises(EzvizLoginError) as exc:
+        client.enable_channel99()
+    assert exc.value.code == 1226
+    assert paths(sent) == (
+        ([("GET", "/v3/users/publickey")] if version == "v4" else [])
+        + [("POST", f"/v3/users/login/{version}")]
+    )
+    form = parse_qs(sent[-1].body)
+    digest = hashlib.md5(b" password ", usedforsecurity=False).hexdigest()
+    if version == "v4":
+        assert decrypt_login_password(form["account"][0]) == account
+        assert decrypt_login_password(form["password"][0]).split(",")[0] == digest
+    else:
+        assert form["account"] == [account]
+        assert form["password"] == [digest]
+    assert not client.export_token()["session_id"]
+
+
 def test_explicit_mainland_v3_is_one_digest_request_without_public_key(wire):
     sent, replies = wire
     replies.extend([OK, SERVICES])

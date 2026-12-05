@@ -59,6 +59,27 @@ workflow. The SDK refuses mainland login redirects rather than sending
 credentials to another host. Do not try to bypass a challenge by changing
 the login version.
 
+**If mainland v4 returns HTTP 200 with business code 1226:** the server
+answered the password-login request but did not grant a session. Discovery
+and Channel-99 subscription have not been tested by that request. The
+mainland Android password screen handles this code on the account-name
+field; it does not tell you to add or remove `+86`. It trims the account
+entry but otherwise passes it through unchanged, including any prefix.
+Use the same spelling as your known-working password login, not a sequence
+of phone-number variants. Do not pre-hash the password.
+
+The app has two v4 forms, selected by configuration: only one encrypts the
+account field. The SDK implements that encrypted-account form; 1226 alone
+cannot distinguish an identifier mismatch from a server/profile difference.
+There is no automatic retry with a different identifier or login version.
+
+To help diagnose this **without another login**, compare your existing
+successful and failed runs. Report only the endpoint path, SDK commit,
+whether the account spelling was identical, the identifier category (bare
+phone, prefixed phone, email, or username), HTTP status, numeric business
+code, and whether discovery was reached. Do not share the identifier itself,
+request/response dumps, headers, tokens, password digests, or encrypted fields.
+
 **What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
 (`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.
 Password login returns `rfSessionId`; refresh returns `refreshSessionId`.

@@ -445,6 +445,10 @@ class UserIdResponse(ApiOkResponse, total=False):
     deviceTokenInfo: Any
 
 
+# Java String.trim() used by the mainland Android password-login screen.
+_MAINLAND_ACCOUNT_TRIM = "".join(map(chr, range(0x21)))
+
+
 def _ezviz_password_digest(password: str) -> str:
     """Return the legacy EZVIZ API credential digest."""
 
@@ -847,7 +851,11 @@ class EzvizClient:
         _compat_module_3.validate_login_identity(token or {}, feature_code=self._feature_code)
         self._token_lock = RLock()
         self._on_token_updated = on_token_updated
-        self.account = account
+        self.account = (
+            account.strip(_MAINLAND_ACCOUNT_TRIM)
+            if selected_brand == "ezviz-cn" and account is not None
+            else account
+        )
         self.password = _ezviz_password_digest(password) if password else None
         self._token: ClientToken = cast(
             ClientToken,

@@ -515,6 +515,21 @@ class EzvizLanCameraParamConfig:
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 3)
 
     @property
+    def max_gain_db(self) -> int | None:
+        """Configured gain ceiling in dB, not instantaneous gain."""
+        return _optional_raw_u32_be(self.raw, HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET + 4)
+
+    @property
+    def auto_aperture_level(self) -> int | None:
+        """Stored auto-aperture level, not measured iris position."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 1)
+
+    @property
+    def custom_shutter_setting(self) -> int | None:
+        """Stored custom shutter field in native units, not the auto ceiling."""
+        return _optional_raw_u32_be(self.raw, HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET + 8)
+
+    @property
     def gain_level(self) -> int | None:
         """Configured image gain level, not instantaneous sensor gain or dB."""
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET)
@@ -1186,6 +1201,14 @@ class EzvizLanIpcFrontParameterAbility:
         default_factory=EzvizLanIpcFrontParameterRange
     )
     digital_noise_temporal_level: EzvizLanIpcFrontParameterRange = field(
+        default_factory=EzvizLanIpcFrontParameterRange
+    )
+
+    wdr_mode_range: str | None = None
+    wdr_level_1_range: EzvizLanIpcFrontParameterRange = field(
+        default_factory=EzvizLanIpcFrontParameterRange
+    )
+    hue_level_range: EzvizLanIpcFrontParameterRange = field(
         default_factory=EzvizLanIpcFrontParameterRange
     )
 

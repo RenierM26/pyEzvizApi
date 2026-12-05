@@ -110,6 +110,34 @@ physical transition occurs at either endpoint. It is unrelated to the floodlight
 
 SDK callers can distinguish capability from selection with `client.ipc_front_parameter_ability().timed_day_night_supported` and `client.camera_param_config().timed_day_night_active`. Both can be `None` when the respective data is absent or unrecognized. Neither reports the present optical state.
 
+### Additional verified port-8000 imaging writes
+
+Each setter below checks the camera's advertised options or range, reads the
+full CCD record, changes one field, and verifies the entire readback. Where an
+active mode is required, the setter refuses to switch modes implicitly.
+
+| Control | Python method | Live LC1C trial (then restored) |
+| --- | --- | --- |
+| DNR mode | `set_camera_dnr_mode(value)` | Normal (1) → expert (2); both strengths preserved. Off (0) was advertised but not exercised. |
+| Expert spatial and temporal strength | `set_camera_dnr_spatial_level(value)`, `set_camera_dnr_temporal_level(value)` | Each 50 → 51 independently, only in expert mode. |
+| Auto day/night switch thresholds | `set_camera_day_to_night_threshold(value)`, `set_camera_night_to_day_threshold(value)` | 0 → 1 and 4 → 5, respectively, in auto mode. |
+| Auto day/night filter time | `set_camera_day_night_filter_time(value)` | 3 → 4 native units (advertised 0–120). |
+| WDR strength | `set_camera_wdr_level(value)` | Level 1 changed 50 → 51 with WDR already enabled. Not a WDR mode or contrast change. |
+| Image gain | `set_camera_gain_level(value)` | 100 → 99 under auto exposure. This is configured gain, not a sensor measurement. |
+
+The pure-Python client verified every successful trial against the expected
+152 bytes. After the batch all 152 original bytes matched. This tests storage,
+not the optical effect. The config also exposes `max_gain_db`,
+`auto_aperture_level`, and `custom_shutter_setting` as read-only fields.
+
+**Limits on this firmware:** Backlight region 1 was advertised but a trial
+from mode 0 did not pass verified readback; the original record was confirmed,
+and there is no new backlight setter. Hue read as 50 but had no advertised
+range; brightness and saturation ranges are not substitutes. WDR contrast
+also had no advertised range. ExposureSet advertised native codes 4–14, not a
+list of microsecond values; the separate custom-shutter range does not qualify
+an automatic exposure-ceiling setter.
+
 ## Port 9010: EZVIZ direct-local SDK
 
 These are SDK frame operations, not HTTP endpoints or plaintext XML sent to the port. The frame command selects the handler; an XML `OperationCode` is a device credential, **not** that selector. Never publish it with a capture.

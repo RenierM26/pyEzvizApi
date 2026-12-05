@@ -53,6 +53,8 @@ from pyezvizapi.exceptions import (
 from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
 )
@@ -5206,6 +5208,120 @@ class HcNetSdkPurePythonClient:
             ((HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 1, level, high),),
             allowed_start=tuple(range(low, high + 1)),
             required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET, 1),
+        )
+
+    def _set_advertised_image_byte(
+        self,
+        value: int,
+        offset: int,
+        advertised: str | EzvizLanIpcFrontParameterRange | None,
+        *,
+        required_mode: tuple[int, int] | None = None,
+        restrict: tuple[int, ...] = (),
+    ) -> EzvizLanCameraParamConfig:
+        if isinstance(advertised, str):
+            tokens = [item.strip() for item in advertised.split(",")]
+            options = (
+                tuple(int(t) for t in tokens)
+                if all(
+                    t.isascii() and t.isdecimal() and len(t) <= 3 and int(t) <= 255 for t in tokens
+                )
+                else ()
+            )
+        elif isinstance(advertised, EzvizLanIpcFrontParameterRange) and (
+            0 <= advertised.minimum < advertised.maximum <= 255
+        ):
+            options = tuple(range(advertised.minimum, advertised.maximum + 1))
+        else:
+            options = ()
+        if restrict:
+            options = tuple(n for n in options if n in restrict)
+        if type(value) is not int or value not in options:
+            raise PyEzvizError("Camera did not advertise the requested imaging value")
+        return self._set_camera_param_bytes(
+            ((offset, value, max(options)),),
+            allowed_start=options,
+            required_mode=required_mode,
+        )
+
+    def set_camera_dnr_mode(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set advertised image noise-reduction mode without changing stored strengths."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
+            caps.digital_noise_reduction_enable_range if caps.has_camera_para else None,
+            restrict=(0, 1, 2),
+        )
+
+    def set_camera_dnr_spatial_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set spatial noise reduction only in active expert mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 2,
+            caps.digital_noise_spectral_level if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET, 2),
+        )
+
+    def set_camera_dnr_temporal_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set temporal noise reduction only in active expert mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 3,
+            caps.digital_noise_temporal_level if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET, 2),
+        )
+
+    def set_camera_day_to_night_threshold(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the advertised day-to-night threshold in automatic imaging mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 4,
+            caps.day_to_night_filter_level_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, 2),
+        )
+
+    def set_camera_night_to_day_threshold(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the advertised night-to-day threshold in automatic imaging mode."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 5,
+            caps.night_to_day_filter_level_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, 2),
+        )
+
+    def set_camera_day_night_filter_time(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the native auto day/night filter-time value."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET + 6,
+            caps.day_night_filter_time if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_DAY_NIGHT_OFFSET, 2),
+        )
+
+    def set_camera_wdr_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set level one only when WDR is enabled."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET + 1,
+            caps.wdr_level_1_range if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET, 1),
+        )
+
+    def set_camera_gain_level(self, value: int) -> EzvizLanCameraParamConfig:
+        """Set the advertised image gain level under automatic exposure."""
+        caps = self.ipc_front_parameter_ability()
+        return self._set_advertised_image_byte(
+            value,
+            HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET,
+            caps.gain_level if caps.has_camera_para else None,
+            required_mode=(HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET, 1),
         )
 
     def set_camera_mirror_mode(self, mode: int) -> EzvizLanCameraParamConfig:

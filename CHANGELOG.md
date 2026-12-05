@@ -7,6 +7,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add a read-only direct-local basic-information query for camera identity and firmware.
+
 - Add a capability-checked LAN day/night imaging schedule setter that preserves both thresholds.
 - Add read-only IPC capability discovery, current imaging-mode reads and a verified-readback grouped picture adjustment to the pure-Python HikSDK LAN client.
 

@@ -80,6 +80,28 @@ These are SDK frame operations, not HTTP endpoints or plaintext XML sent to the 
 
 The 9010 tables recovered for basic info, preview and playback contained 1, 3 and 9 rows, respectively. That is not a count of distinct, tested commands. The 8000 service is a different dispatcher; these tables cannot exclude a feature there. On neither port is there a verified route to the persistent manual floodlight state. Cloud switch 303 and the timed alarm should not be presented as interchangeable LAN controls.
 
+### Read identity without opening a preview
+
+With an existing device-matched CAS credential and trusted LAN endpoint, the
+getter opens one command connection. It needs neither a media key nor a stream
+port and does not send a cloud request:
+
+```python
+from pyezvizapi.streaming.local.basic_info import query_basic_info
+
+info = query_basic_info(credentials.endpoint, credentials.device_info)
+print(info.model, info.firmware_version)
+```
+
+If starting from a signed-in cloud client instead, obtain `credentials` with
+`get_local_sdk_stream_credentials_from_client(client, serial, fetch_media_key=False,
+register_p2p_session=False)` from `pyezvizapi.streaming.local.session`.
+That provisioning step uses the cloud; the query itself does not. The getter
+checks the response opcode, sequence, result, checksum and expected serial.
+The trailer is a framing checksum, not proof of sender authenticity. Use a
+trusted endpoint. `channel_summary` preserves the reported `ChanSum` text;
+the LC1C returned `"0"` despite having a working camera.
+
 ### Defence: a CAS write is not a port-9010 getter/setter
 
 In Android 7.6.9.1104, `CASClient_DevDefence` calls

@@ -1,0 +1,87 @@
+"""Credential-free diagnostics keep both input strings and response bodies private."""
+
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from pyezvizapi.cli import mainland_diagnostic as diag
+from tests.conftest import LOGIN_PUBLIC_KEY
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "trim_equal", "kinds"),
+    [
+        (" padded@invalid.test ", "padded@invalid.test", True, ("email_like", "email_like")),
+        ("012345", "+86012345", False, ("digits_only", "phone_plus86")),
+        ("name", "\u00a0name", False, ("other", "other")),
+    ],
+)
+def test_offline_report(monkeypatch, capsys, left, right, trim_equal, kinds):
+    monkeypatch.setattr(diag, "HTTPSConnection", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(diag.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(diag, "getpass", Mock(side_effect=[left, right]))
+    assert diag.main(["--compare-inputs"]) == 0
+    text = capsys.readouterr().out
+    assert left not in text and right not in text
+    result = json.loads(text)
+    assert result["identical_after_android_trim"] is trim_equal
+    assert result["identical_as_entered"] is False
+    assert (result["v3_kind"], result["v4_kind"]) == kinds
+
+
+def test_no_echo_fallback(monkeypatch, capsys):
+    monkeypatch.setattr(diag.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(diag, "getpass", Mock(side_effect=diag.GetPassWarning("private")))
+    assert diag.main(["--compare-inputs"]) == 1
+    assert json.loads(capsys.readouterr().out) == {"status": "hidden_input_unavailable"}
+
+
+@pytest.mark.parametrize(
+    ("http", "body", "status"),
+    [
+        (
+            200,
+            json.dumps({"publicKey": LOGIN_PUBLIC_KEY, "meta": {"code": 200}}).encode(),
+            "rsa_key_received",
+        ),
+        (200, b'{"publicKey":"private","meta":{"code":200}}', "invalid_key"),
+        (200, b'{"message":"private","meta":{"code":1226}}', "key_unavailable"),
+        (200, b"private", "invalid_response"),
+        (200, b"x" * 16385, "oversized_response"),
+        (302, b"private", "http_rejected"),
+    ],
+)
+def test_online_report(monkeypatch, capsys, http, body, status):
+    factory = Mock()
+    conn = factory.return_value
+    response = conn.getresponse.return_value
+    response.status = http
+    response.getheader.side_effect = {"Age": None, "Date": "Thu, 01 Jan 1970 00:00:01 GMT"}.get
+    response.read.return_value = body
+    monkeypatch.setattr(diag, "HTTPSConnection", factory)
+    monkeypatch.setattr(diag, "getpass", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(diag.time, "time", lambda: 7)
+    assert diag.main(["--check-key"]) == (0 if status == "rsa_key_received" else 1)
+    factory.assert_called_once_with("api.ys7.com", timeout=8)
+    conn.request.assert_called_once_with(
+        "GET", "/v3/users/publickey", headers={"Accept": "application/json"}
+    )
+    conn.close.assert_called_once_with()
+    if http == 200:
+        response.read.assert_called_once_with(16385)
+    else:
+        response.read.assert_not_called()
+    output = capsys.readouterr().out
+    assert "private" not in output and LOGIN_PUBLIC_KEY not in output
+    result = json.loads(output)
+    assert result["status"] == status and result["local_minus_http_date_seconds"] == 6
+    if status == "rsa_key_received":
+        assert result["rsa_bits"] > 0
+
+
+@pytest.mark.parametrize(
+    ("date", "age"), [(None, None), ("invalid", None), ("Thu, 01 Jan 1970 00:00:01 GMT", "62")]
+)
+def test_no_clock_claim_without_fresh_date(date, age):
+    assert diag._clock_hint(date, age, 0) is None  # noqa: SLF001

@@ -34,6 +34,14 @@ _PROFILES: dict[Brand, _BrandProfiles] = {
 }
 
 
+_JAVA_TRIM = "".join(map(chr, range(0x21)))
+
+
+def mainland_account_input(account: str) -> str:
+    """Mirror Java String.trim() in the mainland Android password screen."""
+    return account.strip(_JAVA_TRIM)
+
+
 def resolve_brand(token: Mapping[str, object], requested: Brand | None = None) -> Brand:
     """Bind a fresh login to a preset; never relabel an existing token."""
     saved = token.get("brand", "ezviz")

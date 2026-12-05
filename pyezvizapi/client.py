@@ -72,6 +72,7 @@ from pyezvizapi.cloud.identity import (
     channel99_profile,
     has_channel99_login,
     login_api_for_brand,
+    mainland_account_input,
     resolve_brand,
 )
 from pyezvizapi.cloud.login import (
@@ -443,10 +444,6 @@ class UserIdResponse(ApiOkResponse, total=False):
     """User ID response holding device token info used by restricted APIs."""
 
     deviceTokenInfo: Any
-
-
-# Java String.trim() used by the mainland Android password-login screen.
-_MAINLAND_ACCOUNT_TRIM = "".join(map(chr, range(0x21)))
 
 
 def _ezviz_password_digest(password: str) -> str:
@@ -852,7 +849,7 @@ class EzvizClient:
         self._token_lock = RLock()
         self._on_token_updated = on_token_updated
         self.account = (
-            account.strip(_MAINLAND_ACCOUNT_TRIM)
+            mainland_account_input(account)
             if selected_brand == "ezviz-cn" and account is not None
             else account
         )

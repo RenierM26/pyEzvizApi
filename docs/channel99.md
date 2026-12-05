@@ -80,6 +80,30 @@ phone, prefixed phone, email, or username), HTTP status, numeric business
 code, and whether discovery was reached. Do not share the identifier itself,
 request/response dumps, headers, tokens, password digests, or encrypted fields.
 
+From the installed PR revision, these diagnostics make **no login attempts**:
+
+```bash
+python -m pyezvizapi.cli.mainland_diagnostic --compare-inputs
+python -m pyezvizapi.cli.mainland_diagnostic --check-key
+```
+
+Start with `--compare-inputs` in a private terminal. Enter only the two account
+spellings at its hidden prompts, **not passwords**. It works offline; the JSON
+reports input categories and whether the strings match before/after Android
+trimming. It compares what you enter now, not a record of previous requests.
+
+Run the optional `--check-key` on the same machine as the SDK. It sends one
+HTTPS GET to the mainland public-key endpoint, without an account, session,
+device ID, or redirect. It reports numeric status codes, RSA size and the
+approximate difference between the local clock and the HTTP Date header
+(positive means local clock ahead; `null` means no usable comparison).
+If the difference is large, check OS time synchronization independently.
+A successful probe checks the **current public-key endpoint**, not whether the
+login service accepted the key or the timestamp in an earlier attempt.
+If the spellings match and the preflight looks normal, the next useful
+evidence is the form **field names** from the previously working v3 client,
+not another password attempt. Share only the diagnostic JSON, never raw traces.
+
 **What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
 (`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.
 Password login returns `rfSessionId`; refresh returns `refreshSessionId`.

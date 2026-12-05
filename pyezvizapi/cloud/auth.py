@@ -69,7 +69,8 @@ def fetch_login_public_key(session: requests.Session, api_url: str, timeout: flo
     return key
 
 
-def _login_rsa_key(public_key: str) -> rsa.RSAPublicKey:
+def parse_login_public_key(public_key: str) -> rsa.RSAPublicKey:
+    """Parse the login base64 DER key returned by the endpoint and require RSA."""
     try:
         key = serialization.load_der_public_key(
             base64.b64decode(public_key.translate(_BASE64_WHITESPACE_TABLE), validate=True)
@@ -93,12 +94,12 @@ def encrypt_login_password(
 ) -> str:
     """Wrap the digest and epoch seconds as required by Android password login."""
     epoch = int(time.time() if now is None else now)
-    return _encrypt_login_text(_login_rsa_key(public_key), f"{password_digest},{epoch}")
+    return _encrypt_login_text(parse_login_public_key(public_key), f"{password_digest},{epoch}")
 
 
 def mainland_v4_fields(public_key: str, account: str, password_digest: str) -> dict[str, str]:
     """Use the app's encrypted-account v4 branch; neither field falls back to plaintext."""
-    key = _login_rsa_key(public_key)
+    key = parse_login_public_key(public_key)
     return {
         "account": _encrypt_login_text(key, account),
         "encrypted": "1",

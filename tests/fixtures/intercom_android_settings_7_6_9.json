@@ -1,0 +1,18 @@
+[
+  {"key": "device_screen_lightness", "value": 1, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_lightness", "value": "1"}, "body": null},
+  {"key": "device_screen_lightness", "value": 8, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_lightness", "value": "8"}, "body": null},
+  {"key": "device_screen_lightness", "value": 15, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_lightness", "value": "15"}, "body": null},
+  {"key": "device_screen_overtime", "value": 10, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_overtime", "value": "10"}, "body": null},
+  {"key": "device_screen_overtime", "value": 15, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_overtime", "value": "15"}, "body": null},
+  {"key": "device_screen_overtime", "value": 20, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_overtime", "value": "20"}, "body": null},
+  {"key": "device_screen_overtime", "value": 25, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_overtime", "value": "25"}, "body": null},
+  {"key": "device_screen_overtime", "value": 30, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/1/op", "query": {"key": "device_screen_overtime", "value": "30"}, "body": null},
+  {"key": "device_wifi_mode", "value": 0, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/0/op", "query": {"key": "device_wifi_mode", "value": "0"}, "body": null},
+  {"key": "device_wifi_mode", "value": 1, "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/0/op", "query": {"key": "device_wifi_mode", "value": "1"}, "body": null},
+  {"key": "ChimeMusic", "value": "{\"volume\":0,\"doorbell\":0,\"doorbell_enable\":1,\"unrelated\":42}", "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/0/op", "query": {"key": "ChimeMusic", "value": "{\"volume\":0,\"doorbell\":0,\"doorbell_enable\":1,\"unrelated\":42}"}, "body": null},
+  {"key": "ChimeMusic", "value": "{\"volume\":7,\"doorbell\":0,\"doorbell_enable\":1,\"unrelated\":42}", "method": "PUT", "path": "/v3/devconfig/v1/keyValue/TEST/0/op", "query": {"key": "ChimeMusic", "value": "{\"volume\":7,\"doorbell\":0,\"doorbell_enable\":1,\"unrelated\":42}"}, "body": null},
+  {"key": "DND", "value": 0, "method": "PUT", "path": "/v3/alarms/TEST/1/nodisturb", "query": {"enable": "0"}, "body": null},
+  {"key": "DND", "value": 1, "method": "PUT", "path": "/v3/alarms/TEST/1/nodisturb", "query": {"enable": "1"}, "body": null},
+  {"refusal": "kv", "code": 2009, "legacy": 0, "accepted": false},
+  {"refusal": "dnd", "code": 2009, "legacy": 0, "accepted": false}
+]

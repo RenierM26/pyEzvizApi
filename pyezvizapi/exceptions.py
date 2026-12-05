@@ -5,6 +5,14 @@ class PyEzvizError(Exception):
     """Base exception for all Ezviz API related errors."""
 
 
+class EzvizApiError(PyEzvizError):
+    """A cloud response failed its API success check (not an HTTP status)."""
+
+    def __init__(self, message: str, *, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class UnsupportedRtpVideoCodecError(PyEzvizError):
     """Raised when IDMX metadata identifies an unsupported RTP video codec."""
 

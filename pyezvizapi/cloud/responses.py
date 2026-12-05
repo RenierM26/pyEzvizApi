@@ -9,7 +9,7 @@ from typing import Any
 
 import requests
 
-from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.exceptions import EzvizApiError, PyEzvizError
 
 JsonDict = dict[str, Any]
 
@@ -57,10 +57,10 @@ def normalize_json_payload(payload: Any) -> Any:
 
 
 def is_ok(payload: JsonDict) -> bool:
-    """Return True if payload indicates success for both API styles."""
+    """Use the v3 acknowledgement when present; otherwise accept legacy success."""
     meta = payload.get("meta")
-    if isinstance(meta, dict) and meta.get("code") == 200:
-        return True
+    if isinstance(meta, dict) and "code" in meta:
+        return meta["code"] in (200, "200")
     rc = payload.get("resultCode")
     return not isinstance(rc, bool) and rc in (0, "0")
 
@@ -82,27 +82,20 @@ def is_temporary_status(code: int | None) -> bool:
     return code in (408, 425, 429) or (code is not None and 500 <= code < 600)
 
 
-def response_code(payload: JsonDict) -> int | str | None:
+def response_code(payload: Mapping[str, Any]) -> int | str | None:
     """Return a best-effort code from a response for logging.
 
     Prefers modern ``meta.code`` if present; falls back to legacy
     ``resultCode`` or a top-level ``status`` field when available.
     Returns None if no code-like field is found.
     """
-    candidate = meta_code(payload)
-    if candidate is None:
-        candidate = payload.get("resultCode", payload.get("status"))
-    if isinstance(candidate, bool) or not isinstance(candidate, (int, str)):
-        return None
-    if isinstance(candidate, str):
-        if len(candidate) > 12 or not candidate.isascii():
-            return None
-        try:
-            int(candidate)
-        except ValueError:
-            return None
-        return candidate.strip()
-    return candidate if -(10**12) < candidate < 10**12 else None
+    meta = payload.get("meta")
+    if isinstance(meta, Mapping) and "code" in meta:
+        return diagnostic_code(meta["code"])
+    raw = payload.get("resultCode", payload.get("status"))
+    code = diagnostic_code(raw)
+    # Preserve the legacy string form for callers of the diagnostic accessor.
+    return raw if code is not None and isinstance(raw, str) else code
 
 
 def summarize_payload(payload: Any) -> str:
@@ -143,21 +136,25 @@ def body_debug_summary(payload: Any) -> str:
         return type(payload).__name__
 
 
+def diagnostic_code(code: object) -> int | None:
+    """Only bounded numeric wire codes may be shown in public diagnostics."""
+    if isinstance(code, str):
+        digits = code[1:] if code.startswith(("+", "-")) else code
+        if len(code) > 12 or not code.isascii() or not digits.isdecimal():
+            return None
+        code = int(code)
+    return code if type(code) is int and -(10**12) < code < 10**12 else None
+
+
 def response_summary(payload: Any) -> str:
     """Describe a response using numeric codes and shape, never raw values."""
     if not isinstance(payload, Mapping):
         return f"response type={type(payload).__name__}"
-    meta = payload.get("meta")
-    code = meta.get("code") if isinstance(meta, Mapping) else None
-    if code is None:
-        code = payload.get("resultCode", payload.get("status"))
-    if isinstance(code, bool) or not isinstance(code, (int, str)):
-        code = None
-    elif isinstance(code, str):
-        # Restrict both conversion cost and output; error messages are not
-        # a channel for arbitrary server-provided strings or credentials.
-        digits = code[1:] if code.startswith(("+", "-")) else code
-        code = int(code) if len(code) <= 12 and code.isascii() and digits.isdigit() else None
-    if isinstance(code, int) and not -(10**12) < code < 10**12:
-        code = None
-    return f"response code={code}, fields={len(payload)}"
+    return f"response code={diagnostic_code(response_code(payload))}, fields={len(payload)}"
+
+
+def rejection(payload: JsonDict, message: str) -> EzvizApiError:
+    """Expose the vendor code without retaining the decoded response."""
+    return EzvizApiError(
+        f"{message}: {response_summary(payload)}", code=diagnostic_code(response_code(payload))
+    )

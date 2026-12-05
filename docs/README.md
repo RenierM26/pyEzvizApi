@@ -28,7 +28,8 @@ These guides track `main`. For an installed PyPI version, use the docs at its
   [recording, patrol, and privacy](camera-app-controls.md), and
   [audio controls and alarm sound modes](audio-controls.md), and [battery controls](battery-controls.md).
 - **Check LAN controls:** [LC1C command and response inventory](lc1c-lan-commands.md).
-- **Use an intercom:** [Intercom inventory, settings, and events](intercom.md)
+- **Use an intercom or peephole viewer:** [Intercom inventory, settings, and events](intercom.md)
+  and [CP2 screen and Wi-Fi sleep controls](pagelist-state.md#cp2-screen-and-wi-fi-sleep-controls).
 - **Develop cloud Talk:** [Explicit experimental Talk routes](talk-routes.md),
   [cloud Talk foundation](cloud-talk.md)
   and [HPD7 door/gate routing](hpd7-unlock-routing.md).

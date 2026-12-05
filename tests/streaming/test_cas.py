@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import ipaddress
 import ssl
+from types import SimpleNamespace
 from typing import Any
 
 from Crypto.Cipher import AES
@@ -29,7 +30,9 @@ from pyezvizapi.cloud.cas import (
     xor_enc_dec,
 )
 from pyezvizapi.constants import FEATURE_CODE
-from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.exceptions import EzvizApiError, PyEzvizError
+from pyezvizapi.streaming.local.hcnetsdk.api import HcNetSdkLanEndpoint
+from pyezvizapi.streaming.local.session import get_local_sdk_stream_credentials_from_client
 
 DEV_SERIAL_XML = b"<DevSerial>CAM123</DevSerial>"
 CLIENT_SESSION_XML = b'ClientSession="session-id"'
@@ -272,7 +275,8 @@ def test_cas_requires_service_urls_in_token() -> None:
         EzvizCAS({"session_id": "session-id"})
 
 
-def test_cas_get_encryption_parses_xml_response(monkeypatch) -> None:
+def test_cas_get_encryption_parses_xml_response(monkeypatch, caplog) -> None:
+    caplog.set_level("DEBUG", logger="pyezvizapi.cas")
     body = (
         b'<?xml version="1.0" encoding="utf-8"?>'
         b'<Response><Session Key="1234567890abcdef" OperationCode="0123456789" '
@@ -299,6 +303,9 @@ def test_cas_get_encryption_parses_xml_response(monkeypatch) -> None:
     assert device_session.key == "1234567890abcdef"
     assert device_session.operation_code == "0123456789"
     assert device_session.encrypt_type == 2
+    for secret in (device_session.key, device_session.operation_code):
+        assert secret not in caplog.text
+        assert secret not in repr(device_session)
     assert DEV_SERIAL_XML in fake_socket.sent[0]
     assert ANDROID_CLIENT_TYPE_XML in fake_socket.sent[0]
     assert fake_socket.ssl_context is not None
@@ -575,14 +582,93 @@ def test_cas_device_session_infers_aes128_encrypt_type() -> None:
     assert device_session.encrypt_type == 1
 
 
+def test_cas_device_session_preserves_numeric_type_and_opaque_codes() -> None:
+    session = CasDeviceSession.from_response(
+        {
+            "Response": {
+                "Session": {
+                    "@Key": "synthetic-key-12",
+                    "@OperationCode": "0012",
+                    "@encryptType": " 0 ",
+                }
+            }
+        }
+    )
+    assert session.operation_code == "0012"
+    assert session.encrypt_type == 0
+
+
 def test_cas_device_session_rejects_non_session_response() -> None:
     response = {"Response": {"Result": "1052173", "Limit": "-9999"}}
 
     with pytest.raises(
-        PyEzvizError,
+        EzvizApiError,
         match=r"missing Session \(Result=1052173, Limit=-9999\)",
-    ):
+    ) as caught:
         CasDeviceSession.from_response(response)
+    assert caught.value.code == 1052173
+
+
+@pytest.mark.parametrize("value", ["PRIVATE_CANARY", {"@Key": "PRIVATE_CANARY"}, "9" * 512])
+def test_missing_cas_session_does_not_echo_server_data(value: Any) -> None:
+    with pytest.raises(EzvizApiError) as caught:
+        CasDeviceSession.from_response({"Response": {"Result": value, "Limit": value}})
+
+    assert caught.value.code is None
+    assert str(caught.value) == "CAS get-encryption response is missing Session"
+
+
+@pytest.mark.parametrize(
+    "session",
+    [
+        {},
+        {"@OperationCode": "PRIVATE_CANARY"},
+        {"@Key": "PRIVATE_CANARY", "@OperationCode": None},
+        {"@Key": {"#text": "PRIVATE_CANARY"}, "@OperationCode": "123"},
+        {"@Key": "  ", "@OperationCode": "PRIVATE_CANARY"},
+        {"@Key": "PRIVATE_CANARY", "@OperationCode": "01", "@EncryptType": "PRIVATE_CANARY"},
+    ],
+)
+def test_malformed_cas_session_is_rejected_without_echoing_fields(session):
+    with pytest.raises(EzvizApiError) as caught:
+        CasDeviceSession.from_response({"Response": {"Session": session}})
+    assert caught.value.code is None
+    assert "PRIVATE_CANARY" not in repr(caught.value)
+    assert caught.value.__context__ is None
+
+
+def test_hpd7_no_session_stops_explicit_lan_preparation(monkeypatch, caplog):
+    caplog.set_level("DEBUG", logger="pyezvizapi.cas")
+    sock = FakeSocket(
+        _cas_response(
+            b"<Response><Result>1052173</Result><Limit>-9999</Limit>"
+            b"<Message>PRIVATE_CANARY</Message></Response>"
+        )
+    )
+    connections: list[tuple[str, int]] = []
+
+    def connect(address: tuple[str, int]) -> FakeSocket:
+        assert not connections, "An unusable CAS reply must not initiate a second request"
+        connections.append(address)
+        return sock
+
+    monkeypatch.setattr("pyezvizapi.cloud.cas.socket.create_connection", connect)
+    monkeypatch.setattr("pyezvizapi.cloud.cas.ssl.create_default_context", FakeSSLContext)
+    client = SimpleNamespace(
+        export_token=_token,
+        get_cam_key=lambda *_args, **_kwargs: pytest.fail("Media key requested after CAS refusal"),
+    )
+    endpoint = HcNetSdkLanEndpoint(serial="SYNTHETIC", host="192.0.2.1")
+    with pytest.raises(EzvizApiError) as caught:
+        get_local_sdk_stream_credentials_from_client(
+            client, endpoint.serial, endpoint=endpoint, register_p2p_session=False
+        )
+    assert isinstance(caught.value, PyEzvizError)
+    assert caught.value.code == 1052173
+    assert connections == [("cas.example.test", 443)]
+    assert len(sock.sent) == 1
+    assert sock.closed
+    assert "PRIVATE_CANARY" not in caplog.text + repr(caught.value)
 
 
 def test_cas_get_encryption_rejects_empty_xml_body(monkeypatch) -> None:
@@ -641,6 +727,7 @@ def test_probe_local_operation_code_uses_plain_socket(monkeypatch) -> None:
     assert result.port == 9010
     assert result.used_tls is False
     assert result.response == LOCAL_RESPONSE
+    assert LOCAL_RESPONSE.decode() not in repr(result)
     assert DEV_SERIAL_XML in fake_socket.sent[0]
     header = CasFrameHeader.parse(fake_socket.sent[0])
     assert header.command == CAS_COMMAND_GET_OPERATION_CODE
@@ -698,8 +785,9 @@ def test_probe_local_operation_code_reports_connection_reset(monkeypatch) -> Non
     assert fake_socket.closed is True
 
 
-def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch) -> None:
-    fake_socket = FakeSocket(_cas_response(b"ok", command=CAS_COMMAND_VERIFY))
+def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch, caplog) -> None:
+    caplog.set_level("DEBUG", logger="pyezvizapi.cas")
+    fake_socket = FakeSocket(_cas_response(b"synthetic-private-reply", command=CAS_COMMAND_VERIFY))
     connect_calls: list[tuple[str, int]] = []
 
     def fake_create_connection(address: tuple[str, int]) -> FakeSocket:
@@ -723,6 +811,7 @@ def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch) -> None:
     )
 
     assert _cas_client().set_camera_defence_state("CAM123456", enable=0) is True
+    assert "synthetic-private-reply" not in caplog.text
 
     assert connect_calls == [("cas.example.test", 443)]
     assert len(fake_socket.sent) == 1
@@ -756,6 +845,37 @@ def test_set_camera_defence_state_sends_encrypted_payload(monkeypatch) -> None:
     decrypted_body = cipher.decrypt(encrypted_body)
     assert OPERATION_CODE_XML in decrypted_body
     assert fake_socket.closed is True
+
+
+@pytest.mark.parametrize(
+    ("result", "code"), [("1052173", 1052173), ("PRIVATE_CANARY", None), (None, None)]
+)
+def test_explicit_bad_cas_result_cannot_become_a_session(result, code):
+    body = {"Result": result, "Session": {"@Key": "PRIVATE_CANARY", "@OperationCode": "dummy"}}
+    with pytest.raises(EzvizApiError) as caught:
+        CasDeviceSession.from_response({"Response": body})
+    assert caught.value.code == code
+    assert "PRIVATE_CANARY" not in repr(caught.value)
+
+
+def test_cas_session_accepts_explicit_zero_like_session_only_replies():
+    body = {"Result": "0", "Session": {"@Key": "synthetic-key-12", "@OperationCode": "0012"}}
+    assert CasDeviceSession.from_response({"Response": body}).operation_code == "0012"
+
+
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        ({"@EncryptType": "", "@encryptType": "2", "@Algorithm": "AES128"}, 2),
+        ({"@EncryptType": "", "@Algorithm": "AES128"}, 1),
+        ({"@EncryptType": 0, "@encryptType": "2", "@Algorithm": "AES128"}, 0),
+    ],
+)
+def test_cas_empty_preferred_encryption_type_keeps_legacy_fallback(attributes, expected):
+    session = {"@Key": "synthetic-key-12", "@OperationCode": "0012", **attributes}
+    assert (
+        CasDeviceSession.from_response({"Response": {"Session": session}}).encrypt_type == expected
+    )
 
 
 def test_cas_frame_header_rejects_invalid_payload() -> None:

@@ -18,6 +18,7 @@ from pyezvizapi.devices.features import (
     optionals_mapping,
     resolve_channel,
 )
+from pyezvizapi.devices.metadata import device_category
 from pyezvizapi.exceptions import PyEzvizError
 
 if TYPE_CHECKING:
@@ -51,10 +52,7 @@ def volume_config(camera_data: dict[str, Any], key: str) -> dict[str, Any] | Non
 
 def alarm_volume_max(camera_data: dict[str, Any]) -> float:
     """The app's DBScreen ChimeMusic slider is 0-7, not a percentage."""
-    category = camera_data.get("device_category")
-    if category is None and isinstance(infos := camera_data.get("deviceInfos"), Mapping):
-        category = infos.get("deviceCategory")
-    return 7 if category == "DBScreen" else 100
+    return 7 if device_category(camera_data) == "DBScreen" else 100
 
 
 def alarm_volume_config(camera_data: dict[str, Any]) -> dict[str, Any] | None:
@@ -259,10 +257,13 @@ def _write_audio_config(
     camera_data: dict[str, Any],
     key: str,
     config: dict[str, Any],
+    *,
+    channel: int | None = None,
 ) -> dict[str, Any]:
     """Write a complete audio configuration with the app's query-based request."""
+    target = resolve_channel(camera_data) if channel is None else channel
     return client.set_device_key_value(
-        serial, resolve_channel(camera_data), key, json.dumps(config, separators=(",", ":"))
+        serial, target, key, json.dumps(config, separators=(",", ":"))
     )
 
 

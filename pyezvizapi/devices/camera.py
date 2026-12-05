@@ -34,6 +34,8 @@ from pyezvizapi.devices._light_windows import ScheduledLightPlan, ScheduledLight
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.devices.firmware import firmware_status
 from pyezvizapi.devices.intercom_events import intercom_event_type
+from pyezvizapi.devices.metadata import device_category
+from pyezvizapi.devices.observation import do_not_disturb_value, power_state
 from pyezvizapi.devices.payload import local_ip_address, reported_alarm_sound_mode, switch_values
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.models import EzvizChimeMusic, EzvizDeviceChimeInfo, EzvizDeviceRecord
@@ -56,6 +58,12 @@ def _alarm_notify_enabled(value: object) -> bool:
             return False
         return digits.lstrip("0") not in ("", "32")
     return type(value) is int and value not in (0, 32)
+
+
+def _push_enabled(suppressed: object) -> bool:
+    """Invert known wire flags; retain the legacy boolean for absent/unknown data."""
+    state = power_state(suppressed)
+    return not (bool(suppressed) if state is None else state)
 
 
 def _reported_local_rtsp_port(value: object) -> int | None:
@@ -117,6 +125,7 @@ class CameraStatus(TypedDict, total=False):
     last_alarm_type_code: str
     last_alarm_type_name: str
     cam_timezone: Any
+    do_not_disturb: bool | None
     push_notify_alarm: bool
     push_notify_call: bool
     alarm_light_luminance: Any
@@ -431,10 +440,10 @@ class EzvizCamera:
         dev_status = (
             self._record.status if self._record else self.fetch_key(["deviceInfos", "status"])
         )
-        device_category = (
+        category = (
             self._record.device_category
             if self._record
-            else self.fetch_key(["deviceInfos", "deviceCategory"])
+            else device_category(self._device, require_agreement=True)
         )
         device_sub_category = (
             self._record.device_sub_category
@@ -451,7 +460,7 @@ class EzvizCamera:
             "version": version,
             **firmware_status(self.fetch_key(["UPGRADE"]), self.fetch_key(["STATUS"])),
             "status": dev_status,
-            "device_category": device_category,
+            "device_category": category,
             "device_sub_category": device_sub_category,
             "upgrade_percent": self.fetch_key(["STATUS", "upgradeProcess"]),
             "latest_firmware_info": self.fetch_key(["UPGRADE", "upgradePackageInfo"]),
@@ -493,8 +502,8 @@ class EzvizCamera:
             "last_alarm_type_code": self._last_alarm.get("alarmType", "0000"),
             "last_alarm_type_name": self._last_alarm.get("sampleName", "NoAlarm"),
             "cam_timezone": self.fetch_key(["STATUS", "optionals", "timeZone"]),
-            "push_notify_alarm": not bool(self.fetch_key(["NODISTURB", "alarmEnable"])),
-            "push_notify_call": not bool(self.fetch_key(["NODISTURB", "callingEnable"])),
+            "push_notify_alarm": _push_enabled(self.fetch_key(["NODISTURB", "alarmEnable"])),
+            "push_notify_call": _push_enabled(self.fetch_key(["NODISTURB", "callingEnable"])),
             "alarm_light_luminance": self.fetch_key(
                 ["STATUS", "optionals", "Alarm_Light", "luminance"]
             ),
@@ -511,6 +520,9 @@ class EzvizCamera:
             ),
             "resouceid": self.fetch_key(["resourceInfos", 0, "resourceId"]),
         }
+
+        if category in ("BDoorBell", "DBScreen"):
+            data["do_not_disturb"] = do_not_disturb_value(self._device)
 
         # Include all top-level keys from the pagelist/device mapping to allow
         # consumers to access new fields without library updates. We do not

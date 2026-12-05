@@ -82,6 +82,7 @@ if TYPE_CHECKING:
     from pyezvizapi.exceptions import (
         AuthTestResultFailed,
         DeviceException,
+        EzvizApiError,
         EzvizAuthTokenExpired,
         EzvizAuthVerificationCode,
         HTTPError,
@@ -888,6 +889,7 @@ _EXPORTS = {
     "decrypt_ezviz_local_sdk_ecdh_data_packet": "streaming.local.ecdh",
     "derive_ezviz_local_sdk_ecdh_chacha20_key": "streaming.local.ecdh",
     "derive_ezviz_local_sdk_ecdh_shared_secret": "streaming.local.ecdh",
+    "EzvizApiError": "exceptions",
     "EzvizAuthTokenExpired": "exceptions",
     "EzvizAuthVerificationCode": "exceptions",
     "EzvizCAS": "cloud.cas",

@@ -9245,3 +9245,49 @@ def test_camera_frequency_invalid_before_io(monkeypatch, hz):
     monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
     with pytest.raises(PyEzvizError, match="50 or 60"):
         client.set_camera_power_line_frequency(hz)
+
+
+@pytest.mark.parametrize(
+    ("initial", "locked", "options", "should_work"),
+    [
+        (1, True, "1,3", True),
+        (3, False, "1,3", True),
+        (3, True, "1,3", True),
+        (0, True, "0,1,3", False),
+        (2, False, "1,2,3", False),
+        (1, True, "1", False),
+        (1, True, "1,13", False),
+        (1, True, "1,3,bad", False),
+        (1, True, None, False),
+    ],
+)
+def test_camera_white_balance_lock(monkeypatch, initial, locked, options, should_work):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    caps = EzvizLanIpcFrontParameterAbility(has_camera_para=True, white_balance_mode_range=options)
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: caps)
+    raw = bytearray(range(152))
+    raw[:4] = len(raw).to_bytes(4, "big")
+    raw[20] = initial
+    expected = raw[:]
+    expected[20] = 3 if locked else 1
+    writes = []
+
+    def write(template):
+        writes.append(template)
+        raw[:] = template.body_tail
+
+    monkeypatch.setattr(client, "camera_param_config", lambda: ezviz_lan_camera_param_config(raw))
+    monkeypatch.setattr(client, "execute_template", write)
+    if should_work:
+        assert client.set_camera_white_balance_locked(locked).raw == expected
+    else:
+        with pytest.raises(PyEzvizError, match=r"advertise|starting value"):
+            client.set_camera_white_balance_locked(locked)
+    assert len(writes) == int(should_work and initial != expected[20])
+
+
+def test_camera_white_balance_rejects_non_boolean_before_io(monkeypatch):
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("CAM123", "192.0.2.10"), "test")
+    monkeypatch.setattr(client, "ipc_front_parameter_ability", lambda: pytest.fail("unexpected IO"))
+    with pytest.raises(PyEzvizError, match="boolean"):
+        client.set_camera_white_balance_locked(1)  # type: ignore[arg-type]

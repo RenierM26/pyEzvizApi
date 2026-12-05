@@ -45,7 +45,12 @@ print(image.exposure_mode, image.white_balance_mode, image.power_line_frequency_
 
 For a deliberate picture adjustment, use `client.set_camera_video_effects(brightness=50, contrast=50, sharpness=40, saturation=45)` (each an integer from 0 to 100). Unlike four separate setters, this matches the four-field LAN video-effect update modeled by the SDK. It reads a fresh 152-byte default-camera configuration, edits only the four named bytes, issues at most one write, and checks the complete configuration readback. It skips an unchanged record and rejects an unfamiliar starting layout or invalid target value. It does not change hue, night-mode scheduling, or the security floodlight. Prefer the existing single-field method when changing just one level.
 
-Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. Exposure and white balance remain read-only. For anti-flicker, use
+Evidence for this build: the basic CCD GET succeeded on the LC1C; the four-field write shape was cross-checked against Android’s `EZRNLanDevModule.apiGetVideoConfigWithHandle` and `apiSetVideoConfigWithHandle`. The latter reads the current struct, edits the four fields and calls the save helper once. Vendor-header `offsetof` checks put brightness, contrast, sharpness and saturation at bytes 4–7 respectively on the 152-byte record. The new grouped write and readback checks were exercised offline, **not** with a live LC1C write. Exposure remains read-only (this LC1C advertises only automatic exposure).
+For white balance, `client.set_camera_white_balance_locked(True)` locks the
+current balance; `False` selects AWB1. The setter requires advertised modes
+1 and 3 and refuses to replace another mode such as manual. It does not set
+red/blue gain. A live Python-client round trip on the LC1C changed only the
+white-balance mode byte and restored all 152 original configuration bytes. For anti-flicker, use
 `client.set_camera_power_line_frequency(50)` or `(60)`. It requires the device
 to advertise the requested mode and verifies the full CCD record; the value
 returned by `power_line_frequency_hz` is a setting, not a measurement.

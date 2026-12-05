@@ -53,6 +53,7 @@ from pyezvizapi.exceptions import (
 from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
 )
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
@@ -5165,6 +5166,24 @@ class HcNetSdkPurePythonClient:
             raise PyEzvizError("Camera did not advertise the requested power-line frequency")
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET, mode, 1)
 
+    def set_camera_white_balance_locked(self, locked: bool) -> EzvizLanCameraParamConfig:
+        """Switch between AWB1 and locked white balance; leave manual gains alone."""
+        if type(locked) is not bool:
+            raise PyEzvizError("Expected a boolean white-balance lock")
+        mode = 3 if locked else 1
+        caps = self.ipc_front_parameter_ability()
+        options = [item.strip() for item in (caps.white_balance_mode_range or "").split(",")]
+        if (
+            not caps.has_camera_para
+            or not {"1", "3"}.issubset(options)
+            or not all(item.isascii() and item.isdecimal() for item in options)
+        ):
+            raise PyEzvizError("Camera did not advertise both automatic and locked white balance")
+        return self._set_camera_param_bytes(
+            ((HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET, mode, 3),),
+            allowed_start=(1, 3),
+        )
+
     def set_camera_mirror_mode(self, mode: int) -> EzvizLanCameraParamConfig:
         """Set the default camera's native mirror mode (0-3) and read it back."""
         return self._set_camera_param_byte(HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET, mode, 3)
@@ -5175,7 +5194,7 @@ class HcNetSdkPurePythonClient:
         return self._set_camera_param_bytes(((offset, value, maximum),))
 
     def _set_camera_param_bytes(
-        self, changes: tuple[tuple[int, int, int], ...]
+        self, changes: tuple[tuple[int, int, int], ...], *, allowed_start: tuple[int, ...] = ()
     ) -> EzvizLanCameraParamConfig:
         for _, value, maximum in changes:
             if type(value) is not int or not 0 <= value <= maximum:
@@ -5190,7 +5209,9 @@ class HcNetSdkPurePythonClient:
                 raise PyEzvizError("Unsupported camera configuration layout for writes")
             payload = bytearray(before.raw)
             for offset, value, maximum in changes:
-                if before.raw[offset] > maximum:
+                if before.raw[offset] > maximum or (
+                    allowed_start and before.raw[offset] not in allowed_start
+                ):
                     raise PyEzvizError("Device did not report a recognized starting value")
                 payload[offset] = value
             if payload == before.raw:

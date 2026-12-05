@@ -11,6 +11,7 @@ import pytest
 
 from pyezvizapi.streaming.local.alarm_receiver import (
     LanAlarmReceiver,
+    husky_channel_one_motion_records,
     husky_upload_matches_serial,
     husky_upload_section_sizes,
 )
@@ -161,3 +162,25 @@ def test_matches_serial_at_verified_section_offset(first: int, second: int) -> N
 def test_serial_match_requires_full_ascii_serial(serial: str) -> None:
     with pytest.raises(ValueError, match="nine ASCII"):
         husky_upload_matches_serial(b"", serial)
+
+
+@pytest.mark.parametrize("count,expected", [(1, 1), (2, None), (3, 3)])
+def test_channel_one_motion_records(count: int, expected: int | None) -> None:
+    first = 11 + count * 24
+    second = 132 + count * 100
+    raw = bytearray(first + second)
+    raw[:8] = first.to_bytes(4, "little") + b"\xff\0\x02\x3f"
+    raw[first : first + 4] = second.to_bytes(4, "little")
+    raw[first + 12 : first + 17] = b"EZVIZ"
+    for index in range(count):
+        raw[11 + 24 * index] = 3
+        raw[27 + 24 * index] = 2
+        raw[first + 135 + 100 * index] = 3
+        raw[first + 200 + 100 * index] = 1
+    assert husky_channel_one_motion_records(bytes(raw)) == expected
+    for offset in (4, 11, first - 1, first + 12, first + 135, first + 200, len(raw) - 1):
+        other = raw.copy()
+        other[offset] ^= 1
+        assert husky_channel_one_motion_records(bytes(other)) is None
+    assert husky_channel_one_motion_records(bytes(raw[:-1])) is None
+    assert husky_channel_one_motion_records(bytes(raw) + b"x") is None

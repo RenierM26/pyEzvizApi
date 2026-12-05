@@ -149,3 +149,25 @@ def husky_upload_matches_serial(payload: bytes, expected_serial: str) -> bool:
     return payload[second + 12 : second + 17] == _HUSKY_MANUFACTURER and payload[
         second + 44 : second + 53
     ] == expected_serial.encode("ascii")
+
+
+def husky_channel_one_motion_records(payload: bytes) -> int | None:
+    """Count native-confirmed channel-1 motion records, not distinct incidents.
+
+    Return None for unknown shapes, mixed records, or other alarm signatures.
+    No event time, start/end state, sender identity or delivery ID is inferred.
+    """
+    sizes = husky_upload_section_sizes(payload)
+    if sizes not in ((35, 232), (83, 432)):
+        return None
+    first, _ = sizes
+    count = (first - 11) // 24
+    if payload[first + 12 : first + 17] != _HUSKY_MANUFACTURER:
+        return None
+    # Match both complete repeated blocks, not isolated bytes or the TCP size.
+    # These signatures were qualified together against the native alarm listener.
+    short = b"\x03" + bytes(15) + b"\x02" + bytes(7)
+    long = b"\x00\x00\x00\x03" + bytes(64) + b"\x01" + bytes(31)
+    if payload[11:first] != short * count or payload[first + 132 :] != long * count:
+        return None
+    return count

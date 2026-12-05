@@ -116,8 +116,7 @@ A native subscription on Air husky opened and closed successfully but delivered
 no callbacks during a 30-second observation. A
 [listener callback](https://open.hikvision.com/hardware/definitions/NET_DVR_StartListen_V30.html)
 can identify a vendor-decoded event via `lCommand`; its callback structure
-is not a specification for raw TCP. See the receiver trial below for evidence of outbound TCP delivery; no
-individual upload has been identified as a motion event.
+is not a specification for raw TCP. See the receiver trial below for two independently verified channel-1 motion upload layouts.
 
 To configure a receiver you control, start its listener **before** changing
 the camera. Save the original destination; it need not be empty:
@@ -210,8 +209,29 @@ Use `husky_upload_matches_serial(capture.payload, expected_serial)` from
 the same module to check this field without returning or logging the identifier.
 It returns `False` for unsupported layouts (including 391 bytes) and mismatches.
 A match is a comparison of self-reported data, **not** proof of who sent it or
-why. No motion type or start/end flag was established. Tests use synthetic
-data only.
+why. Tests use synthetic data only.
+
+**Recognizing motion without the cloud:** call
+`husky_channel_one_motion_records(capture.payload)` from the same module.
+It returns `1` or `3` for the two verified channel-1 motion signatures, and
+`None` for unrecognized data (including the unverified 391-byte layout).
+Do not interpret `None` as “no motion” or sum the counts as distinct incidents.
+
+The private reference window contained two channel-1 “Motion Detection Alarm”
+entries in the Husky’s unified message list (subtype 2401, alarm type 10002).
+Using `ext.alarmStartTime` as Unix milliseconds, the first LAN receipt followed
+each event start by 3.52 and 3.01 seconds respectively. Each burst contained
+the same five complete uploads: short, long, long, long, short. All uploads
+of each size were byte-identical, even across the two distinct cloud events.
+
+Replaying each distinct upload separately on loopback to the vendor’s passive
+listener produced one or three `COMM_ALARM_V30` callbacks, respectively:
+`dwAlarmType=3` (motion), `byChannel[0]=1`. The Python recognizer matches the
+paired 24-byte and 100-byte records, starting at offsets 11 of the first section
+and 132 of the second. It requires the entire known record signature rather
+than treating an isolated type byte as motion. It does not require the vendor
+SDK, query the cloud, distinguish retries, or decode an event ID, timestamp,
+or motion-end flag.
 
 ### Reboot the whole camera
 

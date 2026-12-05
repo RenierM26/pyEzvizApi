@@ -85,3 +85,70 @@ def test_online_report(monkeypatch, capsys, http, body, status):
 )
 def test_no_clock_claim_without_fresh_date(date, age):
     assert diag._clock_hint(date, age, 0) is None  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "rollout"),
+    [
+        ({"grayConfigInfos": {"302634": {"switchStatus": "0"}}}, "rollout_checked", "zero"),
+        ({"grayConfigInfos": {"302634": {"switchStatus": 2}}}, "rollout_checked", "nonzero"),
+        ({"grayConfigInfos": {"302634": {"switchStatus": "-1"}}}, "rollout_checked", "nonzero"),
+        ({"grayConfigInfos": {}}, "rollout_checked", "absent"),
+        ({"grayConfigInfos": {"123": {"switchStatus": "private"}}}, "rollout_checked", "absent"),
+        ({"grayConfigInfos": []}, "invalid_response", None),
+        ({}, "invalid_response", None),
+        ({"grayConfigInfos": {"302634": None}}, "invalid_response", None),
+        ({"grayConfigInfos": {"302634": {}}}, "invalid_response", None),
+        ({"grayConfigInfos": {"302634": {"switchStatus": "private"}}}, "invalid_response", None),
+        ({"grayConfigInfos": {"302634": {"switchStatus": True}}}, "invalid_response", None),
+        ({"grayConfigInfos": {"302634": {"switchStatus": 2147483648}}}, "invalid_response", None),
+        ({"meta": {"code": 1226}}, "lookup_rejected", None),
+        ({"meta": {}}, "invalid_response", None),
+    ],
+)
+def test_rollout_is_anonymous_and_redacted(monkeypatch, capsys, body, status, rollout):
+    factory = Mock()
+    conn = factory.return_value
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.read.return_value = json.dumps(
+        {"meta": {"code": 200}, "unrelated": "private", **body}
+    ).encode()
+    monkeypatch.setattr(diag, "HTTPSConnection", factory)
+    monkeypatch.setattr(diag, "getpass", Mock(side_effect=AssertionError))
+    assert diag.main(["--check-rollout"]) == (0 if rollout else 1)
+    factory.assert_called_once_with("api.ys7.com", timeout=8)
+    conn.request.assert_called_once_with(
+        "GET",
+        "/v3/configurations/gray/info?grayTypes=302634&userConfig=",
+        headers={"Accept": "application/json"},
+    )
+    conn.close.assert_called_once_with()
+    response.read.assert_called_once_with(16385)
+    output = capsys.readouterr().out
+    assert "private" not in output and "unrelated" not in output
+    report = json.loads(output)
+    assert report["scope"] == "signed_out_empty_user_config"
+    assert report["status"] == status and report.get("rollout") == rollout
+    assert set(report) <= {"scope", "status", "http_status", "business_code", "rollout"}
+
+
+@pytest.mark.parametrize(
+    ("http", "data", "status"),
+    [
+        (302, b"", "http_rejected"),
+        (200, b"{", "invalid_response"),
+        (200, b"x" * 16385, "oversized_response"),
+    ],
+)
+def test_failed_rollout_never_implies_a_default(monkeypatch, capsys, http, data, status):
+    conn = Mock()
+    response = conn.getresponse.return_value
+    response.status = http
+    response.read.return_value = data
+    monkeypatch.setattr(diag, "HTTPSConnection", Mock(return_value=conn))
+    assert diag.main(["--check-rollout"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == status and "rollout" not in report
+    conn.request.assert_called_once()
+    conn.close.assert_called_once_with()

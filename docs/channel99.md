@@ -85,6 +85,7 @@ From the installed PR revision, these diagnostics make **no login attempts**:
 ```bash
 python -m pyezvizapi.cli.mainland_diagnostic --compare-inputs
 python -m pyezvizapi.cli.mainland_diagnostic --check-key
+python -m pyezvizapi.cli.mainland_diagnostic --check-rollout
 ```
 
 Start with `--compare-inputs` in a private terminal. Enter only the two account
@@ -103,6 +104,26 @@ login service accepted the key or the timestamp in an earlier attempt.
 If the spellings match and the preflight looks normal, the next useful
 evidence is the form **field names** from the previously working v3 client,
 not another password attempt. Share only the diagnostic JSON, never raw traces.
+
+**Which v4 login form?** Run `--check-rollout` and share only its single JSON
+line. It makes one unauthenticated GET to `api.ys7.com/v3/configurations/gray/info`
+for `grayTypes=302634` with an empty `userConfig`. This is the setting used by
+the mainland Android app's login configuration loader, not the `/logon` route
+or the separate `grayBizCode` request. The app can request multiple settings
+and reuse a `userConfig` saved after login; the diagnostic requests only this
+setting and uses the fresh-install default. It sends no SDK token, device ID,
+account or password and does not change the SDK's login behavior.
+
+| Diagnostic result | Interpretation for this request |
+| --- | --- |
+| `rollout: zero` | If using v4, the app would wrap the password but not the account field. |
+| `rollout: nonzero` | The app would wrap both fields, as this SDK does. |
+| `rollout: absent` | The request succeeded with no entry for this setting. The traced app defaults to wrapping both fields when processing such a reply. |
+| Error status, no `rollout` | The lookup failed or the reply was not recognized; do not infer a default. |
+
+This checks today's **anonymous** response, not the phone's cached state or
+the reason for an earlier `1226`. Don't send a phone configuration dump or
+retry password login to run this check.
 
 **What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
 (`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.

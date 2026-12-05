@@ -348,6 +348,24 @@ The public LAN setters were tested separately on Air husky: sensitivity
 byte and restoration matched all 1,968 original bytes. This verified stored
 settings, not the motion response or the appearance of the rendered date.
 
+### Motion arming schedule (read-only)
+
+`client.motion_detection_schedule()` reads channel 1's stored local motion
+arming schedule in one authenticated picture GET. Index it as
+`schedule[day_index][slot_index]`; each slot exposes `start_hour`,
+`start_minute`, `stop_hour`, and `stop_minute`. All seven native rows and
+all eight slots per row are returned, without merging duplicates, dropping
+zeroes, or converting an end hour of 24 to midnight on the same day.
+It is neither the notification schedule nor the SD recording plan.
+
+On Air husky all 56 slots contained 00:00–24:00. The public getter matched
+a separate [native V30 motion structure](https://open.hikvision.com/hardware/structures/NET_DVR_MOTION_V30.html)
+read byte for byte. Sixteen asymmetric offline records verified the packed
+ordering at offset `0x578`. The identical live rows do not identify which
+weekday comes first, whether a zero-length slot is unused, or whether the
+device accepts an overnight interval. No setter or weekday labels are
+provided until those meanings are verified.
+
 ### Microphone noise filter (read-only)
 
 `client.audio_input_noise_filter()` returns the configured filter flag on

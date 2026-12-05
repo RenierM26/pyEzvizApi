@@ -57,7 +57,12 @@ from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
 )
-from pyezvizapi.streaming.local.hcnetsdk.motion import EzvizLanMotionConfig, decode_legacy_motion
+from pyezvizapi.streaming.local.hcnetsdk.motion import (
+    EzvizLanMotionConfig,
+    EzvizLanMotionTimeSlot,
+    decode_legacy_motion,
+    decode_legacy_motion_schedule,
+)
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.values import _advertised_image_codes
 from pyezvizapi.streaming.local.hcnetsdk.talk import HcNetSdkTalkSession
 from pyezvizapi.streaming.media.models import (
@@ -5654,6 +5659,14 @@ class HcNetSdkPurePythonClient:
     def motion_detection_config(self) -> EzvizLanMotionConfig:
         """Read the default channel's stored grid and raw flags in one picture GET."""
         return decode_legacy_motion(self.dvr_config(ezviz_lan_pic_config_v30_get_request(1, 1)))
+
+    def motion_detection_schedule(self) -> tuple[tuple[EzvizLanMotionTimeSlot, ...], ...]:
+        """Read channel 1's stored arming intervals, indexed by native day then slot.
+
+        No weekday names or enabled/unused semantics are inferred. This is not
+        the app's notification schedule or the SD recording plan.
+        """
+        return decode_legacy_motion_schedule(self._legacy_picture_raw())
 
     def set_motion_sensitivity(self, level: int) -> None:
         """Set a positive legacy motion sensitivity code; never enable or disable alarms."""

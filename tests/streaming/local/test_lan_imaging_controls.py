@@ -100,7 +100,7 @@ def test_camera_effect_requires_exact_wire_record_even_after_write(monkeypatch, 
     after = before[:4] + b"\x01" + before[5:]
     reads = [before, after + b"extra"] if at_readback else [before + b"extra"]
     monkeypatch.setattr(client, "dvr_config", lambda _: reads.pop(0))
-    writes = []
+    writes: list[hc.HcNetSdkCommandPortControlTemplate] = []
     monkeypatch.setattr(client, "execute_template", writes.append)
     with pytest.raises(PyEzvizError, match="layout"):
         client.set_camera_video_effect("brightness", 1)
@@ -126,7 +126,11 @@ def test_mode_list_byte_syntax(monkeypatch, options, name):
     record[116], record[20], record[108] = 1, 3, 1
     record[72], record[74], record[75] = 3, 7, 19
     reads = []
-    monkeypatch.setattr(client, "dvr_config", lambda req: reads.append(req) or bytes(record))
+    def read(request: hc.HcNetSdkDvrConfigRequest) -> bytes:
+        reads.append(request)
+        return bytes(record)
+
+    monkeypatch.setattr(client, "dvr_config", read)
     monkeypatch.setattr(client, "execute_template", lambda _: pytest.fail("unexpected write"))
     call = {
         "frequency": lambda: client.set_camera_power_line_frequency(60),

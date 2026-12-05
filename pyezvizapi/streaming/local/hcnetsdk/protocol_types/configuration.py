@@ -8,6 +8,7 @@ from pyezvizapi.streaming.local.hcnetsdk.constants import (
     HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_EXPOSURE_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_FREQUENCY_OFFSET,
+    HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_MIRROR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WDR_OFFSET,
     HCNETSDK_CAMERA_PARAM_CFG_WHITE_BALANCE_OFFSET,
@@ -512,6 +513,16 @@ class EzvizLanCameraParamConfig:
     def digital_noise_temporal_level(self) -> int | None:
         """Stored expert-mode temporal strength, not necessarily active."""
         return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_DNR_OFFSET + 3)
+
+    @property
+    def gain_level(self) -> int | None:
+        """Configured image gain level, not instantaneous sensor gain or dB."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET)
+
+    @property
+    def user_gain_level(self) -> int | None:
+        """Stored custom gain level; it need not be active under auto exposure."""
+        return _optional_raw_byte(self.raw, HCNETSDK_CAMERA_PARAM_CFG_GAIN_OFFSET + 1)
 
     @property
     def exposure_mode(self) -> int | None:

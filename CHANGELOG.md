@@ -9,7 +9,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 - Add a direct-local basic-info query for camera identity and firmware on port 9010.
 - Add IPC capability discovery, current imaging-mode reads, grouped picture adjustments,
-  scheduled day/night imaging, and 50/60 Hz anti-flicker control to the port-8000 LAN
+  scheduled day/night imaging, 50/60 Hz anti-flicker control, white-balance lock,
+  normal-mode image noise reduction, and configured gain reads to the port-8000 LAN
   client. See the [LC1C command and evidence guide](docs/lc1c-lan-commands.md).
 
 - Add opt-in Beans View account and channel-99 push support via

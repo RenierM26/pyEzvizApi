@@ -9336,3 +9336,13 @@ def test_normal_dnr_guarded_update(monkeypatch, mode, current, target, ok):
         with pytest.raises(PyEzvizError, match=r"mode|starting value|advertise"):
             client.set_camera_normal_dnr_level(target)
     assert len(writes) == int(ok and current != target)
+
+
+@pytest.mark.parametrize("size", [12, 13, 14, 152])
+def test_camera_gain_fields_respect_declared_size(size):
+    raw = bytearray(152)
+    raw[:4] = size.to_bytes(4, "big")
+    raw[12:14] = bytes([100, 0])
+    image = ezviz_lan_camera_param_config(raw)
+    assert image.gain_level == (100 if size > 12 else None)
+    assert image.user_gain_level == (0 if size > 13 else None)

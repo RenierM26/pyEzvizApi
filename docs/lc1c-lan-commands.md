@@ -43,6 +43,11 @@ image = client.camera_param_config()
 print(image.exposure_mode, image.white_balance_mode, image.power_line_frequency_hz, image.mirror_mode)
 ```
 
+For image gain, read `gain_level` and `user_gain_level` from
+`client.camera_param_config()`. The retained LC1C record reported 100 and 0,
+respectively, under automatic exposure. These are stored native settings, not
+instantaneous sensor gain or measurements in dB. Missing fields return `None`.
+
 For image noise reduction, read `digital_noise_reduction_mode` and
 `digital_noise_reduction_level` on the same configuration. The retained LC1C
 record reported normal mode (1) and level 50. The separate

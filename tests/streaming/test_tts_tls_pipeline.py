@@ -150,7 +150,8 @@ def test_tls_read_failure_preserves_primary_cause_through_failed_stop(
         _record(connection)
         body = b"audio_code_value=1;"
         connection.sendall(_HEADER.pack(2, 1, 0, len(body)) + body)
-        assert finish.wait(3)
+        finished = finish.wait(3)
+        assert finished
 
     with peer(trusted, exchange) as (tcp, _result):
         io = adopt_verified_tts_tls(tcp, _HOST, deadline=deadline(), cancelled=Event())
@@ -168,7 +169,8 @@ def test_tls_read_failure_preserves_primary_cause_through_failed_stop(
             # secondary failure does not erase the primary operation cause.
             assert outcome.reason == "failed" and outcome.local_closed
             assert outcome.stop_attempted and not outcome.stop_write_completed
-            assert talk.close(timeout=1) is outcome
+            repeated_close = talk.close(timeout=1)
+            assert repeated_close is outcome
         finally:
             timer.cancel()
             if cancel:

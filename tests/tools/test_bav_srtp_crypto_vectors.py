@@ -24,10 +24,9 @@ KEY = bytes.fromhex(FIXTURE["synthetic_key_hex"])
 def derive(label: int, length: int) -> bytes:
     """RFC 3711, zero KDR; this fixture uses only 12-byte RTP headers."""
     seed = int.from_bytes(KEY[16:] + b"\0\0", "big") ^ (label << 64)
-    aes = AES.new(KEY[:16], AES.MODE_ECB)
-    return b"".join(
-        aes.encrypt((seed + block).to_bytes(16, "big")) for block in range((length + 15) // 16)
-    )[:length]
+    # Expand the synthetic key with the AES-CM keystream, not ECB data encryption.
+    aes = AES.new(KEY[:16], AES.MODE_CTR, nonce=b"", initial_value=seed)
+    return aes.encrypt(bytes(length))
 
 
 def encrypt(plain: bytes, index: int) -> bytes:

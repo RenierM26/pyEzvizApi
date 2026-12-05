@@ -1,6 +1,7 @@
 """Existing HA consumer owns a listener and routes its typed callbacks; no new domain."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import suppress
 
 from homeassistant.core import HomeAssistant, callback
@@ -26,19 +27,23 @@ def upload(n: int, serial: str) -> bytes:
 
 
 async def test_entry_can_route_two_cameras_and_unload(hass: HomeAssistant) -> None:
-    received: list[LanAlarmEvent] = []
+    received: list[tuple[str, LanAlarmEvent]] = []
     cameras = {"127.0.0.1": "A12345678", "127.0.0.2": "B12345678"}
 
     @callback
     def dispatch(event: LanAlarmEvent) -> None:
         async_dispatcher_send(hass, f"local:{event.device_serial}:{event.channel}", event)
 
-    @callback
-    def observe(event: LanAlarmEvent) -> None:
-        received.append(event)
+    def observer(serial: str) -> Callable[[LanAlarmEvent], None]:
+        @callback
+        def observe(event: LanAlarmEvent) -> None:
+            received.append((serial, event))
+
+        return observe
 
     unregister = [
-        async_dispatcher_connect(hass, f"local:{serial}:1", observe) for serial in cameras.values()
+        async_dispatcher_connect(hass, f"local:{serial}:1", observer(serial))
+        for serial in cameras.values()
     ]
     try:
         async with LanAlarmListener(
@@ -58,18 +63,21 @@ async def test_entry_can_route_two_cameras_and_unload(hass: HomeAssistant) -> No
                 await writer.drain()
                 await asyncio.sleep(0)
                 writer.write(payload[17:])
-                writer.write_eof()
+                # The second camera waits for the receiver instead of sending FIN.
+                if n != 3:
+                    writer.write_eof()
                 assert not await asyncio.wait_for(reader.read(), 3)
                 writer.close()
                 await writer.wait_closed()
             await hass.async_block_till_done()
             assert received == [
-                LanAlarmEvent("A12345678", 1, "motion", 1),
-                LanAlarmEvent("B12345678", 1, "motion", 3),
+                ("A12345678", LanAlarmEvent("A12345678", 1, "motion", 1)),
+                ("B12345678", LanAlarmEvent("B12345678", 1, "motion", 3)),
             ]
-            assert decode_lan_alarm(payload, expected_serial="B12345678") == received[-1]
+            assert decode_lan_alarm(payload, expected_serial="B12345678") == received[-1][1]
             reader, writer = await asyncio.open_connection(*address)
-            writer.write(b"partial")
+            # Unload before the no-FIN timeout must not deliver even a complete upload.
+            writer.write(upload(1, "A12345678"))
             await writer.drain()
         try:
             # Closing a stream with unread bytes may produce a TCP reset instead of EOF.
@@ -82,6 +90,7 @@ async def test_entry_can_route_two_cameras_and_unload(hass: HomeAssistant) -> No
         rebound = await asyncio.start_server(lambda _r, w: w.close(), *address)
         rebound.close()
         await rebound.wait_closed()
+        await hass.async_block_till_done()
         assert len(received) == 2
     finally:
         for unsubscribe in unregister:

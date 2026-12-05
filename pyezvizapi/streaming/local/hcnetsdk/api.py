@@ -64,9 +64,12 @@ from pyezvizapi.streaming.local.hcnetsdk.motion import (
     decode_legacy_motion_schedule,
 )
 from pyezvizapi.streaming.local.hcnetsdk.network import (
+    NETWORK_CONFIG_READ_COMMAND,
+    NETWORK_CONFIG_WRITE_COMMAND,
     EzvizLanAlarmDestination,
     EzvizLanNetworkDiagnostics,
     decode_network_diagnostics,
+    decode_primary_destination,
     encode_primary_destination,
     patch_primary_destination,
 )
@@ -620,7 +623,7 @@ HCNETSDK_DVR_CONFIG_COMMAND_PORT_COMMAND_IDS: Mapping[int, int] = {
     HcNetSdkDvrCommand.GET_WIFI_CFG: 0x20141,
     # Native trace: NET_DVR_GetDVRConfig(login, 1000, -1, NET_DVR_NETCFG_V30)
     # dispatches as an empty 0x110000 command.
-    HcNetSdkDvrCommand.GET_NET_CFG: 0x110000,
+    HcNetSdkDvrCommand.GET_NET_CFG: NETWORK_CONFIG_READ_COMMAND,
     # Native trace: NET_DVR_GetDVRConfig(login, 1004, 1, NET_DVR_RECORD_V30)
     # dispatches as 0x110020 with a channel tail.
     HcNetSdkDvrCommand.GET_RECORD_CFG_V30: 0x110020,
@@ -4975,18 +4978,7 @@ class HcNetSdkPurePythonClient:
                 rsa_key=self.rsa_key,
                 max_frame_bytes=4096,
             )
-            if session.second_response.header.field_8 != 1:
-                raise PyEzvizError("Camera reboot login was not acknowledged")
-            # The shared login parser tolerates non-ASCII bytes for display. Do not
-            # let a lossy or control-character-bearing identifier authorize a reboot.
-            wire_serial = session.second_response.body[4:48].split(b"\x00", 1)[0]
-            if not re.fullmatch(rb"[ -~]+", wire_serial):
-                raise PyEzvizError("Camera reboot refused: malformed login serial")
-            # HikSDK may prefix the nine-character EZVIZ serial with model/build data.
-            if session.serial != serial and not (
-                re.fullmatch(r"[A-Za-z0-9]{9}", serial) and session.serial.endswith(serial)
-            ):
-                raise PyEzvizError("Camera reboot refused: login serial does not match")
+            _impl_requests.require_matching_login(session, serial, "Camera reboot")
             request = HcNetSdkCommandPortControlTemplate(0x30900).to_frame(
                 session_id=session.session_id,
                 auth_seed=session.auth_seed,
@@ -5158,10 +5150,16 @@ class HcNetSdkPurePythonClient:
 
     def alarm_destination(self) -> EzvizLanAlarmDestination:
         """Read the primary IPv4 alarm destination in one LAN read (no subscription)."""
-        config = self.net_config_v30()
-        return EzvizLanAlarmDestination(
-            config.manage_host_ip or None, config.manage_host_port or None
+        return decode_primary_destination(self.dvr_config(ezviz_lan_net_config_v30_request(1)))
+
+    def _read_alarm_destination_record(self) -> bytes:
+        """Use only a record from an acknowledged login to the intended device."""
+        template = hcnetsdk_dvr_config_command_port_template(ezviz_lan_net_config_v30_request(1))
+        result = self.execute_template(template)
+        _impl_requests.require_matching_login(
+            result.login_session, self.endpoint.serial, "Alarm destination change"
         )
+        return result.response.body
 
     def set_alarm_destination(
         self, host_ipv4: str | None, port: int | None, *, confirm: bool = False
@@ -5170,19 +5168,41 @@ class HcNetSdkPurePythonClient:
         if confirm is not True:
             raise PyEzvizError("Alarm destination changes require confirm=True")
         pair = encode_primary_destination(host_ipv4, port)
-        request = ezviz_lan_net_config_v30_request(1)
+        if not self.endpoint.serial or not self.endpoint.serial.strip():
+            raise PyEzvizError("Alarm destination change requires an expected device serial")
         with self._settings_lock:
-            before = self.dvr_config(request)
+            before = self._read_alarm_destination_record()
             expected = patch_primary_destination(before, pair)
             if expected != before:
-                if self.dvr_config(request) != before:
+                if self._read_alarm_destination_record() != before:
                     raise PyEzvizError("Network configuration changed before writing; not sent")
-                # A lost acknowledgment does not justify another full network write.
-                with suppress(OSError, PyEzvizError):
-                    self.execute_template(HcNetSdkCommandPortControlTemplate(0x110001, expected))
-                if self.dvr_config(request) != expected:
-                    raise PyEzvizError("Alarm destination full-record readback did not match")
+                self._write_alarm_destination_record(expected)
         return EzvizLanAlarmDestination(host_ipv4, port)
+
+    def _write_alarm_destination_record(self, expected: bytes) -> None:
+        sent = False
+
+        def mark_sent() -> None:
+            nonlocal sent
+            sent = True
+
+        try:
+            self.execute_template(
+                HcNetSdkCommandPortControlTemplate(NETWORK_CONFIG_WRITE_COMMAND, expected),
+                on_sent=mark_sent,
+            )
+        except (OSError, PyEzvizError):
+            if not sent:
+                raise  # A login or identity refusal is not a lost acknowledgment.
+        # Never replay the write, even if its acknowledgment was lost.
+        try:
+            actual = self._read_alarm_destination_record()
+        except (OSError, PyEzvizError) as err:
+            raise PyEzvizError(
+                "Alarm destination outcome unknown: could not verify the device configuration"
+            ) from err
+        if actual != expected:
+            raise PyEzvizError("Alarm destination full-record readback did not match")
 
     def network_diagnostics(self) -> EzvizLanNetworkDiagnostics:
         """Read DHCP, IPv6 mode, IPv4 DNS servers and HTTP port without exposing PPPoE data."""

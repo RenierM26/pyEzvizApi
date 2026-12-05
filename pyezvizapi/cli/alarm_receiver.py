@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import json
 import sys
 
-from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver
+from pyezvizapi.streaming.local.alarm_receiver import LanAlarmReceiver, validate_capture_timeout
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -17,6 +17,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-bytes", type=int, default=65536, help="capture limit, max 1048576")
     args = parser.parse_args(argv)
     try:
+        validate_capture_timeout(args.timeout)
         with LanAlarmReceiver(
             bind_host=args.bind, port=args.port, expected_peer=args.peer, max_bytes=args.max_bytes
         ) as receiver:

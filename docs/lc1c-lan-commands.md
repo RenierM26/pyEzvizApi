@@ -70,7 +70,7 @@ fields, not the raw network record, which can include PPPoE credentials.
 Air husky (CS-CV310 family) reported DHCP enabled, IPv6 mode 0 and HTTP port
 80. Both IPv4 DNS entries and the other three fields matched independent
 native SDK reads. No addresses or captured device records are included here.
-This is not a network setter or a claim of support on all EZVIZ cameras.
+This diagnostics call does not write settings or imply support on all EZVIZ cameras.
 Neither the vendor SDK nor a cloud connection is required by the getter.
 
 For interface details, use the existing `client.net_config_v30().ethernet`
@@ -133,9 +133,11 @@ client.set_alarm_destination(original.host_ipv4, original.port, confirm=True)
 Passing `None, None` clears the primary IPv4 destination. The setter requires
 explicit confirmation, rejects incomplete or non-restorable pairs and refuses
 populated PPPoE or IPv6-host fields. An unchanged setting sends no write.
-For changes it requires two matching 492-byte reads, edits only the six
-destination bytes and verifies the complete record independently, including
-after an ambiguous acknowledgment. It never retries a write automatically.
+For changes it requires two matching 492-byte reads from the expected camera.
+The write login must also report that serial before the client sends the six-byte
+edit inside the full record. A fresh read verifies the complete result, including
+after a lost acknowledgment. If verification fails, re-read the destination
+before considering another write. It never retries a write automatically.
 Avoid concurrent network configuration changes: the device offers no atomic
 field-only write, and a lost connection may prevent verification.
 

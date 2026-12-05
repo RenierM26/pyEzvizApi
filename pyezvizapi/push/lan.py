@@ -70,6 +70,7 @@ class LanAlarmListener:
             raise ValueError("port must be an integer from 0 to 65535")
         self._port = port
         self._on_event = on_event
+        self._lifecycle = asyncio.Lock()
         self._server: asyncio.Server | None = None
         self._clients: dict[asyncio.Task[None], asyncio.StreamWriter] = {}
 
@@ -86,23 +87,24 @@ class LanAlarmListener:
         await self.close()
 
     async def start(self) -> None:
-        """Bind a specific local IPv4 address. Serialize lifecycle calls."""
-        if self._server is not None:
-            raise RuntimeError("listener already started")
-        self._server = await asyncio.start_server(
-            self._accept,
-            self._host,
-            self._port,
-            family=socket.AF_INET,
-            backlog=4,
-            limit=_MAX_UPLOAD + 1,
-            start_serving=False,
-        )
-        try:
-            await self._server.start_serving()
-        except BaseException:
-            await self.close()
-            raise
+        """Bind a specific local IPv4 address. Concurrent lifecycle calls are serialized."""
+        async with self._lifecycle:
+            if self._server is not None:
+                raise RuntimeError("listener already started")
+            self._server = await asyncio.start_server(
+                self._accept,
+                self._host,
+                self._port,
+                family=socket.AF_INET,
+                backlog=4,
+                limit=_MAX_UPLOAD + 1,
+                start_serving=False,
+            )
+            try:
+                await self._server.start_serving()
+            except BaseException:
+                await self._close()
+                raise
 
     @property
     def address(self) -> tuple[str, int]:
@@ -158,6 +160,10 @@ class LanAlarmListener:
 
     async def close(self) -> None:
         """Stop accepting, cancel pending readers and release the TCP port."""
+        async with self._lifecycle:
+            await self._close()
+
+    async def _close(self) -> None:
         server, self._server = self._server, None
         if server is None:
             return

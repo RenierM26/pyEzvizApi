@@ -7,6 +7,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add an opt-in [LAN alarm listener and decoder](docs/ha-lan-alarm.md) for
+  integrations, plus a metadata-only receiver CLI. The two verified Air husky
+  upload layouts identify channel-one motion, not unique incidents or motion end.
+- Add a getter and explicitly confirmed setter for the camera's primary IPv4
+  alarm destination. Starting a listener does not change this setting.
 - Add pure-Python LAN network diagnostics for DHCP, IPv6 mode, IPv4 DNS
   servers and the configured HTTP port. See the [LAN guide](docs/lc1c-lan-commands.md#read-network-diagnostics-verified-on-air-husky).
 
@@ -68,6 +73,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and consolidate current hardware observations in the Talk route guide.
 
 ### Fixed
+
+- Correct the V30 network interface stride and address fields on the qualified
+  492-byte layout. The legacy `nfs_ip` is empty (no such field in this layout);
+  the retained, potentially sensitive raw configuration is omitted from repr.
 
 - Report camera alarm notifications as off for global defence status 32, matching Android.
 

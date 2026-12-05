@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
-import math
 import socket
 import time
 from typing import Literal, Self
@@ -29,6 +28,12 @@ def _ipv4(value: str) -> IPv4Address:
     if address.is_unspecified or address.is_multicast or int(address) == 0xFFFFFFFF:
         raise ValueError("use a specific unicast IPv4 address")
     return address
+
+
+def validate_capture_timeout(timeout: float) -> None:
+    """Reject invalid total timeouts before opening or waiting on a socket."""
+    if isinstance(timeout, bool) or not 0 < timeout <= _MAX_TIMEOUT:
+        raise ValueError(f"timeout must be positive and at most {_MAX_TIMEOUT:g} seconds")
 
 
 class LanAlarmReceiver:
@@ -83,16 +88,15 @@ class LanAlarmReceiver:
         server = self._server
         if server is None:
             raise RuntimeError("receiver is not listening")
-        if (
-            isinstance(timeout, bool)
-            or not math.isfinite(timeout)
-            or not 0 < timeout <= _MAX_TIMEOUT
-        ):
-            raise ValueError(f"timeout must be positive and at most {_MAX_TIMEOUT:g} seconds")
+        validate_capture_timeout(timeout)
         deadline = time.monotonic() + timeout
         while (remaining := deadline - time.monotonic()) > 0:
             server.settimeout(remaining)
-            conn, (peer, _) = server.accept()
+            try:
+                conn, (peer, _) = server.accept()
+            except (ConnectionAbortedError, ConnectionResetError):
+                # A pending connection disappeared before accept returned a peer.
+                continue
             with conn:
                 if self._peer is None or peer == self._peer:
                     return self._capture(conn, peer, deadline)
@@ -107,7 +111,7 @@ class LanAlarmReceiver:
                 chunk = conn.recv(min(16384, self._max_bytes - len(data)))
             except TimeoutError:
                 break
-            except ConnectionResetError:
+            except (ConnectionAbortedError, ConnectionResetError):
                 reason = "reset"
                 break
             if not chunk:
@@ -139,7 +143,12 @@ def husky_upload_section_sizes(payload: bytes) -> tuple[int, int] | None:
 
 def husky_upload_matches_serial(payload: bytes, expected_serial: str) -> bool:
     """Compare the observed serial field; a match does not authenticate the peer."""
-    if not (len(expected_serial) == 9 and expected_serial.isascii() and expected_serial.isalnum()):
+    if not (
+        isinstance(expected_serial, str)
+        and len(expected_serial) == 9
+        and expected_serial.isascii()
+        and expected_serial.isalnum()
+    ):
         raise ValueError("expected_serial must be nine ASCII letters or digits")
     sizes = husky_upload_section_sizes(payload)
     if sizes is None or sizes not in ((35, 232), (83, 432)):

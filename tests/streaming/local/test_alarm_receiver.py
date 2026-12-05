@@ -55,6 +55,25 @@ def test_no_matching_connection_times_out() -> None:
         rx.receive(timeout=0.05)
 
 
+def test_aborted_pending_connection_does_not_end_receive(monkeypatch: pytest.MonkeyPatch) -> None:
+    accept = socket.socket.accept
+    attempts = 0
+
+    def accept_after_abort(sock: socket.socket) -> tuple[socket.socket, tuple[str, int]]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ConnectionAbortedError
+        return accept(sock)
+
+    monkeypatch.setattr(socket.socket, "accept", accept_after_abort)
+    with LanAlarmReceiver() as rx, connected(rx) as sender:
+        sender.sendall(b"next")
+        sender.shutdown(socket.SHUT_WR)
+        result = rx.receive(timeout=1)
+    assert (result.payload, result.end_reason) == (b"next", "eof")
+
+
 @pytest.mark.parametrize("payload", [b"", b"partial"])
 def test_open_stream_deadline_returns_prefix(payload: bytes) -> None:
     with LanAlarmReceiver() as rx, connected(rx) as sender:
@@ -105,19 +124,22 @@ def test_invalid_port(port: int) -> None:
         LanAlarmReceiver(port=port)
 
 
-@pytest.mark.parametrize("seconds", [-1, 0, True, float("nan"), float("inf"), 301])
+@pytest.mark.parametrize("seconds", [-1, 0, True, float("nan"), float("inf"), 301, 10**1000])
 def test_invalid_timeout(seconds: float) -> None:
     with LanAlarmReceiver() as rx, pytest.raises(ValueError, match="timeout"):
         rx.receive(timeout=seconds)
 
 
-def test_reset_after_accept_preserves_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("disconnect", [ConnectionResetError, ConnectionAbortedError])
+def test_reset_after_accept_preserves_prefix(
+    monkeypatch: pytest.MonkeyPatch, disconnect: type[OSError]
+) -> None:
     def read(size: int) -> bytes:
         assert size > 0
         try:
             return next(chunks)
         except StopIteration:
-            raise ConnectionResetError from None
+            raise disconnect from None
 
     chunks = iter([b"prefix"])
     with LanAlarmReceiver() as rx, connected(rx):
@@ -158,7 +180,9 @@ def test_matches_serial_at_verified_section_offset(first: int, second: int) -> N
     assert not husky_upload_matches_serial(bytes(raw), "A12345678")
 
 
-@pytest.mark.parametrize("serial", ["", "12345678", "1234567890", "A1234567!", "A1234567é"])
+@pytest.mark.parametrize(
+    "serial", ["", "12345678", "1234567890", "A1234567!", "A1234567é", b"A12345678"]
+)
 def test_serial_match_requires_full_ascii_serial(serial: str) -> None:
     with pytest.raises(ValueError, match="nine ASCII"):
         husky_upload_matches_serial(b"", serial)

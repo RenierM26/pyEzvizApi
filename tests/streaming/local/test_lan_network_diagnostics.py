@@ -6,7 +6,11 @@ import pytest
 
 from pyezvizapi import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming.local.hcnetsdk.network import decode_network_diagnostics
+from pyezvizapi.streaming.local.hcnetsdk import api
+from pyezvizapi.streaming.local.hcnetsdk.network import (
+    decode_network_diagnostics,
+    patch_primary_destination,
+)
 from pyezvizapi.streaming.local.hcnetsdk.protocol_types.configuration import (
     HcNetSdkDvrConfigRequest,
 )
@@ -108,14 +112,15 @@ def test_destination_write_and_clear(dest_client, monkeypatch, lost_ack: bool) -
     b = original[:]
     writes: list[bytes] = []
 
-    def send(template):
+    def send(template, *, on_sent):
         assert template.command_id == 0x110001
         b[:] = template.body_tail
         writes.append(bytes(b))
+        on_sent()
         if lost_ack:
             raise TimeoutError
 
-    monkeypatch.setattr(dest_client, "dvr_config", lambda request: bytes(b))
+    monkeypatch.setattr(dest_client, "_read_alarm_destination_record", lambda: bytes(b))
     monkeypatch.setattr(dest_client, "execute_template", send)
     for _ in range(2):
         assert dest_client.set_alarm_destination("192.0.2.42", 0x4321, confirm=True).port == 0x4321
@@ -139,12 +144,15 @@ def test_destination_write_and_clear(dest_client, monkeypatch, lost_ack: bool) -
         ("invalid", 80, True),
         ("255.255.255.255", 80, True),
         ("0.0.0.0", 80, True),
+        ("0.1.2.3", 80, True),
         ("224.0.0.1", 80, True),
         ("127.0.0.1", 80, True),
     ],
 )
 def test_destination_bad_target_no_io(dest_client, monkeypatch, host, port, confirm) -> None:
-    monkeypatch.setattr(dest_client, "dvr_config", lambda _: pytest.fail("unexpected read"))
+    monkeypatch.setattr(
+        dest_client, "_read_alarm_destination_record", lambda: pytest.fail("unexpected read")
+    )
     with pytest.raises(PyEzvizError):
         dest_client.set_alarm_destination(host, port, confirm=confirm)
 
@@ -155,7 +163,7 @@ def test_destination_refuses_unknown_or_nonrestorable_records(
 ) -> None:
     raw = record()
     raw[offset : offset + 1] = b"\x01"
-    monkeypatch.setattr(dest_client, "dvr_config", lambda _: bytes(raw))
+    monkeypatch.setattr(dest_client, "_read_alarm_destination_record", lambda: bytes(raw))
     monkeypatch.setattr(dest_client, "execute_template", lambda _: pytest.fail("unexpected write"))
     with pytest.raises(PyEzvizError):
         dest_client.set_alarm_destination("192.0.2.8", 80, confirm=True)
@@ -168,8 +176,101 @@ def test_destination_verify_full_record(dest_client, monkeypatch, drift) -> None
     changed[300] = 1
     reads = iter([original, bytes(changed) if drift else original, bytes(changed)])
     writes: list[object] = []
-    monkeypatch.setattr(dest_client, "dvr_config", lambda _: next(reads))
-    monkeypatch.setattr(dest_client, "execute_template", writes.append)
+    monkeypatch.setattr(dest_client, "_read_alarm_destination_record", lambda: next(reads))
+    monkeypatch.setattr(dest_client, "execute_template", lambda t, **_: writes.append(t))
     with pytest.raises(PyEzvizError, match=r"changed before|readback"):
         dest_client.set_alarm_destination("192.0.2.8", 80, confirm=True)
     assert len(writes) == (0 if drift else 1)
+
+
+@pytest.mark.parametrize("raw", [bytes(492), bytes(record()) + b"x", b"\x01\xec\0\0" + bytes(488)])
+def test_alarm_destination_read_rejects_unknown_layout(dest_client, monkeypatch, raw) -> None:
+    monkeypatch.setattr(dest_client, "dvr_config", lambda _: raw)
+    with pytest.raises(PyEzvizError, match="layout"):
+        dest_client.alarm_destination()
+
+
+@pytest.mark.parametrize(
+    ("bad_login", "serial", "status", "expected"),
+    [
+        (1, b"HUSKY-C00000002", 1, "serial"),
+        (2, b"HUSKY-C00000002", 1, "serial"),
+        (3, b"HUSKY-C00000002", 1, "serial"),
+        (3, b"HUSKY-\xffC00000001", 1, "serial"),
+        (3, b"HUSKY-C00000001", 23, "login"),
+        (4, b"HUSKY-C00000002", 1, "outcome unknown"),
+        (0, b"", 0, None),
+    ],
+)
+def test_destination_binds_each_login_before_trusting_reads_or_sending_write(
+    monkeypatch, bad_login, serial, status, expected
+) -> None:
+    """Exercise the real template executor and a different login on each exchange."""
+    current = record()
+    logins = 0
+    writes = []
+    selected = []
+
+    class Transport:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def connect(self, **kwargs):
+            pass
+
+        def close(self):
+            pass
+
+        def login(self, **kwargs):
+            nonlocal logins
+            assert kwargs["max_frame_bytes"] == 4096
+            logins += 1
+            candidate, result = (serial, status) if logins == bad_login else (b"HUSKY-C00000001", 1)
+            return api.parse_hcnetsdk_command_port_login_session(
+                api.parse_hcnetsdk_tcp_frame(api.build_hcnetsdk_tcp_frame()),
+                api.parse_hcnetsdk_tcp_frame(
+                    api.build_hcnetsdk_tcp_frame(b"sid0" + candidate + b"\0", field_8=result)
+                ),
+                challenge=b"0123456789abcdef0123456789abcdef",
+            )
+
+        sock = None
+
+        def send_command_frame(self, request, **kwargs):
+            frame = api.parse_hcnetsdk_tcp_frame(request)
+            selected.append(frame.header.field_12)
+            if frame.header.field_12 == 0x110001:
+                current[:] = frame.body[-492:]
+                writes.append(bytes(current))
+
+        def read_tcp_frame(self, **kwargs):
+            assert kwargs["max_frame_bytes"] == 4096
+            body = current if selected[-1] == 0x110000 else b""
+            return api.parse_hcnetsdk_tcp_frame(
+                api.build_hcnetsdk_tcp_frame(bytes(body), field_8=1)
+            )
+
+    monkeypatch.setattr(api, "HcNetSdkCommandPortClient", Transport)
+    client = HcNetSdkPurePythonClient(
+        HcNetSdkLanEndpoint("C00000001", "192.0.2.1"), "test", local_ip="192.0.2.2"
+    )
+    if expected is None:
+        assert client.set_alarm_destination("192.0.2.8", 80, confirm=True).port == 80
+    else:
+        with pytest.raises(PyEzvizError, match=expected):
+            client.set_alarm_destination("192.0.2.8", 80, confirm=True)
+    assert len(writes) == (1 if bad_login in (0, 4) else 0)
+    assert logins == (bad_login or 4)
+
+
+@pytest.mark.parametrize("pair", [bytes(5), bytes(7)])
+def test_destination_patch_cannot_resize_network_record(pair: bytes) -> None:
+    with pytest.raises(PyEzvizError, match="exactly six"):
+        patch_primary_destination(bytes(record()), pair)
+
+
+def test_destination_requires_expected_identity_before_reading(monkeypatch) -> None:
+    client = HcNetSdkPurePythonClient(HcNetSdkLanEndpoint("", "192.0.2.1"), "test")
+    monkeypatch.setattr(client, "_read_alarm_destination_record", lambda: pytest.fail("read"))
+    with pytest.raises(PyEzvizError, match="expected device serial"):
+        client.set_alarm_destination("192.0.2.8", 80, confirm=True)

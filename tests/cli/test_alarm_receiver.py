@@ -33,3 +33,14 @@ def test_reject_wildcard() -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--bind", "0.0.0.0"])
     assert exc.value.code == 2
+
+
+def test_invalid_timeout_never_listens(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(socket, "create_server", lambda *a, **kw: pytest.fail("unexpected bind"))
+    with pytest.raises(SystemExit) as exc:
+        main(["--timeout", "nan"])
+    assert exc.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == "" and "timeout must be positive" in err

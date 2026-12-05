@@ -2,8 +2,8 @@
 
 Use `pyezvizapi.push.lan` from the integration's normal Python dependency.
 There is no custom component, separate install, MQTT broker or cloud account
-in this path. The API is new in this PR: a downstream integration must pin a
-release containing it before enabling the feature.
+in this path. A downstream integration must pin an SDK release containing the
+API before enabling it; upgrading pyEzvizApi alone does not enable LAN push.
 
 ## One listener, multiple cameras
 
@@ -32,11 +32,22 @@ await listener.start()                              # bind errors propagate
 runtime.lan_alarms = listener                       # your entry-owned runtime
 ```
 
-Subscribe using `async_dispatcher_connect` in the existing entity/coordinator.
-Remove the subscription on entity removal. **Await `listener.close()`** on
+For example, the entity for that serial and channel can subscribe during
+`async_added_to_hass` (using the same signal name as the entry):
+
+```python
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+self.async_on_remove(
+    async_dispatcher_connect(self.hass, signal, self._on_lan_alarm)
+)
+```
+
+Make `_on_lan_alarm(event)` a HA `@callback` that updates the entity's
+local activity without scheduling an inventory poll. **Await `listener.close()`** on
 entry unload, shutdown, or rollback if a later setup step fails. Close cancels
-partial reads, releases the port and ends delivery before returning. Serialize
-start/close; an `async with LanAlarmListener(...)` scope is also supported.
+partial reads, releases the port and ends delivery before returning. Overlapping
+start/close calls are serialized; an `async with LanAlarmListener(...)` scope is also supported.
 Callbacks are synchronous and run on the owning event loop: don't block or pass
 an async function. The allowlist is copied at construction; recreate the
 listener on options reload if addresses change.
@@ -62,4 +73,7 @@ upload**, not arbitrary TCP chunks, and filter socket peers yourself.
 - Listening does not subscribe at the camera or redirect it. Separately verify
   and save its existing [alarm destination](lc1c-lan-commands.md#read-the-primary-alarm-destination-air-husky)
   before opting in to a new receiver. Never expose this unauthenticated port to
-  the internet. Use a trusted LAN and restrict access to expected peers.
+  the internet. Use a trusted LAN and restrict access to expected peers. If
+  the operator opts in to changing the destination, the port-8000 configuration
+  client is synchronous: do its reads and confirmed writes off the HA event loop.
+  An occupied port should fail listener setup **before** any camera write.

@@ -5,6 +5,13 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+## v2.9.1 - 2026-12-06
+
+### Fixed
+
+- Preserve the original channel-specific plug switch rows in typed inventory snapshots, including power-loss recovery state. Device-wide relay behavior is unchanged ([#514](https://github.com/RenierM26/pyEzvizApi/pull/514)).
+- Reject stale alarm-destination approvals if the observed configuration has changed before writing.
+
 ## v2.9.0 - 2026-12-05
 
 ### Added

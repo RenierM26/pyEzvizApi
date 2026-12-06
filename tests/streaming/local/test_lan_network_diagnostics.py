@@ -128,7 +128,12 @@ def test_destination_write_and_clear(dest_client, monkeypatch, lost_ack: bool) -
     expected[180:184] = bytes([42, 2, 0, 192])
     expected[208:210] = bytes([0x43, 0x21])
     assert writes == [expected]
-    assert dest_client.set_alarm_destination(None, None, confirm=True).host_ipv4 is None
+    assert (
+        dest_client.set_alarm_destination(
+            None, None, confirm=True, expected_destination=("192.0.2.42", 0x4321)
+        ).host_ipv4
+        is None
+    )
     assert writes == [expected, original]
 
 
@@ -167,6 +172,24 @@ def test_destination_refuses_unknown_or_nonrestorable_records(
     monkeypatch.setattr(dest_client, "execute_template", lambda _: pytest.fail("unexpected write"))
     with pytest.raises(PyEzvizError):
         dest_client.set_alarm_destination("192.0.2.8", 80, confirm=True)
+
+
+@pytest.mark.parametrize(
+    "approved,target",
+    [
+        ((None, None), ("192.0.2.8", 80)),
+        (("192.0.2.8", 80), (None, None)),
+        ((None, None), ("192.0.2.42", 0x4321)),
+    ],
+)
+def test_destination_rejects_stale_approval(dest_client, monkeypatch, approved, target) -> None:
+    raw = record()
+    raw[180:184] = bytes([42, 2, 0, 192])
+    raw[208:210] = bytes([0x43, 0x21])
+    monkeypatch.setattr(dest_client, "_read_alarm_destination_record", lambda: bytes(raw))
+    monkeypatch.setattr(dest_client, "execute_template", lambda *_: pytest.fail("unexpected write"))
+    with pytest.raises(PyEzvizError, match="Alarm destination changed"):
+        dest_client.set_alarm_destination(*target, confirm=True, expected_destination=approved)
 
 
 @pytest.mark.parametrize("drift", [True, False])

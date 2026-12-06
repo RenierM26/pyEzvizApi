@@ -74,6 +74,11 @@ separate alarm-defence `STATUS.globalStatus` is never a connectivity fallback.
 not arbitrary truthiness or guessed scales. Light/plug `is_on` recognizes only
 boolean or integer/string 0/1. A missing property remains unknown.
 
+`PlugState.values["SWITCH"]` preserves the inventory switch data when supplied,
+including channel numbers and original values. Use those rows for channel-specific
+settings such as power-loss recovery; the legacy `switches` map and device-wide
+relay `is_on` are unchanged. Raw rows do not by themselves establish write support.
+
 `DeviceCapabilities.has(name)` reports `True` for an observed property and `None`
 for absence. It does **not** claim absent hardware is unsupported, nor grant
 actuator permission. Observation uses conservative source-property paths, not synthesized wrapper

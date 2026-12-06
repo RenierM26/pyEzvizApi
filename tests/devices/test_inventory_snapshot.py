@@ -364,6 +364,54 @@ def test_typed_plug_preserves_source_power_code_without_changing_legacy(
     assert state.capabilities.has("is_on") is True
 
 
+def test_pagelist_plug_preserves_original_switch_rows(client, monkeypatch):
+    """Keep recovery channel evidence independent of the legacy relay state."""
+    relay = DeviceSwitchType.PLUG.value
+    recover = DeviceSwitchType.OUTLET_RECOVER.value
+    rows = [
+        {"type": relay, "channelNo": 0, "enable": 0},
+        {"type": relay, "channelNo": 1, "enable": 1},
+        {"type": recover, "channelNo": 0, "enable": 1},
+        {"type": recover, "channelNo": 1, "enable": "0"},
+        {"type": recover, "channelNo": 2, "enable": None},
+        {"type": recover, "channelNo": 2, "enable": 1},
+    ]
+    page = {
+        "meta": {"code": 200},
+        "page": {"hasNext": False},
+        "deviceInfos": [
+            {"deviceSerial": serial, "deviceCategory": "Socket", "status": 1, "supportExt": {}}
+            for serial in ("plug", "recovery-only")
+        ],
+        "resourceInfos": [],
+        "SWITCH": {"plug": rows, "recovery-only": [rows[3]]},
+    }
+    request = Mock(return_value=page)
+    monkeypatch.setattr(client, "_request_json", request)
+
+    snapshot = client.poll_devices(DevicePollOptions(include_camera_alarms=False))
+    state = snapshot.devices["plug"]
+    assert isinstance(state, PlugState)
+    assert snapshot.health["plug"].current
+    assert state.is_on is False
+    assert state.values["switches"] == {relay: False, recover: True}
+    data = state.as_dict()
+    assert data["SWITCH"] == rows
+    assert camera_switch_states(data, channel_no=0)[recover] is True
+    assert camera_switch_states(data, channel_no=1)[recover] is False
+    assert camera_switch_states(data, channel_no=2)[recover] is None
+    data["SWITCH"][3]["enable"] = 1
+    assert state.as_dict()["SWITCH"][3]["enable"] == "0"
+
+    recovery_only = snapshot.devices["recovery-only"]
+    assert isinstance(recovery_only, PlugState)
+    assert recovery_only.is_on is None
+    assert recovery_only.values["switches"] == {}
+    assert recovery_only.as_dict()["SWITCH"] == [rows[3]]
+    request.assert_called_once()
+    assert request.call_args.args == ("GET", "/v3/userdevices/v1/resources/pagelist")
+
+
 def test_observed_camera_properties_do_not_inherit_compatibility_defaults(client, monkeypatch):
     raw: dict[str, Any] = {"deviceInfos": {"deviceCategory": "IPC"}}
     monkeypatch.setattr(

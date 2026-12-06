@@ -78,6 +78,10 @@ boolean or integer/string 0/1. A missing property remains unknown.
 including channel numbers and original values. Use those rows for channel-specific
 settings such as power-loss recovery; the legacy `switches` map and device-wide
 relay `is_on` are unchanged. Raw rows do not by themselves establish write support.
+`PlugState.values["resourceInfos"]` preserves the current inventory's per-device
+resource rows, including any reported `shareType`. An empty list or a missing
+share type is not evidence of ownership.
+
 
 `DeviceCapabilities.has(name)` reports `True` for an observed property and `None`
 for absence. It does **not** claim absent hardware is unsupported, nor grant

@@ -412,6 +412,42 @@ def test_pagelist_plug_preserves_original_switch_rows(client, monkeypatch):
     assert request.call_args.args == ("GET", "/v3/userdevices/v1/resources/pagelist")
 
 
+@pytest.mark.parametrize("share_type", [0, 1, 2, "2", None])
+def test_pagelist_plug_preserves_its_own_resource_rows(client, monkeypatch, share_type):
+    """A typed plug poll must not turn shared or unknown ownership into owned."""
+    plug_resource = {"deviceSerial": "plug", "resourceId": "one", "shareType": share_type}
+    other_resource = {"deviceSerial": "other", "resourceId": "two", "shareType": 1}
+    page = {
+        "meta": {"code": 200},
+        "page": {"hasNext": False},
+        "deviceInfos": [
+            {"deviceSerial": serial, "deviceCategory": "Socket", "status": 1, "supportExt": {}}
+            for serial in ("plug", "other", "no-resources")
+        ],
+        "resourceInfos": [plug_resource, other_resource],
+        "SWITCH": {
+            "plug": [
+                {"type": DeviceSwitchType.PLUG.value, "channelNo": 0, "enable": 1},
+                {"type": DeviceSwitchType.OUTLET_RECOVER.value, "channelNo": 1, "enable": 0},
+            ],
+        },
+    }
+    request = Mock(return_value=page)
+    monkeypatch.setattr(client, "_request_json", request)
+
+    snapshot = client.poll_devices(DevicePollOptions(include_camera_alarms=False))
+    state = snapshot.devices["plug"]
+    assert isinstance(state, PlugState) and state.is_on is True
+    assert state.as_dict()["resourceInfos"] == [plug_resource]
+    assert snapshot.devices["other"].as_dict()["resourceInfos"] == [other_resource]
+    assert snapshot.devices["no-resources"].as_dict()["resourceInfos"] == []
+    data = state.as_dict()
+    data["resourceInfos"][0]["shareType"] = 0
+    assert state.as_dict()["resourceInfos"] == [plug_resource]
+    request.assert_called_once()
+    assert request.call_args.args == ("GET", "/v3/userdevices/v1/resources/pagelist")
+
+
 def test_observed_camera_properties_do_not_inherit_compatibility_defaults(client, monkeypatch):
     raw: dict[str, Any] = {"deviceInfos": {"deviceCategory": "IPC"}}
     monkeypatch.setattr(

@@ -5,6 +5,15 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+### Fixed
+
+- Recover international EZVIZ Channel-99 sessions once after supported long-link
+  authentication refusals, retaining saved device keys and avoiding redundant
+  push registration on reconnect.
+- Include the terminal name on saved-session refresh, follow a validated
+  international region handoff once, and handle HTTP and business-code
+  401/403 expiry consistently.
+
 ## v2.9.1 - 2026-12-06
 
 ### Fixed

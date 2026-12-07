@@ -118,12 +118,29 @@ push client. A failed worker cannot silently be restarted, and `stop()` still
 cleans up normally. In Home Assistant, check this method from the integration's
 health/update path and surface the failure; do not block the event loop.
 
-A rejected push registration (HTTP or metadata 401/403) attempts one HTTPS
-refresh through an isolated client and durably saves the rotated token. That
-refresh also completes Beans View registration; the EZVIZ profile retries its
-registration PUT. Permanent registration rejections and redirects stop the
-worker and surface through `raise_if_failed()`. Network outages, rate limits
-and temporary service errors retain the normal reconnect behavior.
+Successful login or refresh already sends the registration payload. EZVIZ and
+Beans View persist the acknowledged \`pushRegisterJson\`, so reconnecting with
+the same registration does not send another PUT. Older saved tokens without
+that marker send one update if they connect without refreshing first.
+A registration refusal (HTTP or metadata 401/403) attempts one HTTPS refresh
+on an isolated transport; successful refresh also records the registration.
+Unrecoverable registration failures surface through \`raise_if_failed()\`.
+Network outages, rate limits and temporary errors use normal reconnect backoff.
+
+For international EZVIZ, explicit LBS authentication statuses \`1\` and \`5\`
+can trigger one fresh handshake: use a session already rotated by polling, or
+refresh it once and save it before dialing again. A second refusal stops the
+worker. A rotation performed during registration is not repeated if the
+initial LBS handshake then rejects it. Recovery keeps the existing device
+ID and never repeats an ambiguous first-device creation. An HTTPS
+[regional handoff](auth/login-recovery.md#saved-session-refresh-and-regional-handoff)
+uses newly discovered LBS endpoints, never the old region's cached address.
+
+EZVIZ Android 7.6.9.1104 evidence: \`UserApi.registPush\` defines the update,
+\`EZPushManager\` compares the cached registration, and \`libezLongLink.so\`
+maps statuses \`1\` and \`5\` to the callback handled by
+\`LonglinkSessionRefreshUtil\`. The SDK follows that decision with bounded
+offline-tested recovery; live delivery after recovery has not been verified.
 
 ## Receiving events
 

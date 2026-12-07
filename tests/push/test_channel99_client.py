@@ -71,6 +71,7 @@ def test_login_uses_existing_host_feature_code_and_registers_channel(monkeypatch
     monkeypatch.setattr(client, "get_service_urls", lambda: {"pushDasDomain": "example.invalid"})
     result = client.enable_channel99()
     assert result["user_id"] == "uid"
+    assert result["push_register_json"] == '[{"channel":99}]'
     expected_code = FEATURE_CODE
     assert result["feature_code"] == expected_code
     assert client._session.headers["featureCode"] == expected_code
@@ -175,7 +176,7 @@ def test_rotated_credentials_saved_before_service_discovery_failure(monkeypatch)
     )
     monkeypatch.setattr(client._session, "put", put)
     monkeypatch.setattr(
-        client, "get_service_urls", Mock(side_effect=ConnectionError("discovery unavailable"))
+        client, "_get_service_urls", Mock(side_effect=ConnectionError("discovery unavailable"))
     )
     with pytest.raises(ConnectionError):
         client.login()
@@ -203,7 +204,7 @@ def test_persistence_failure_aborts_before_service_discovery(monkeypatch):
         ),
     )
     discovery = Mock()
-    monkeypatch.setattr(client, "get_service_urls", discovery)
+    monkeypatch.setattr(client, "_get_service_urls", discovery)
     with pytest.raises(OSError):
         client.login()
     discovery.assert_not_called()
@@ -295,7 +296,7 @@ def test_close_session_preserves_android_profile_for_refresh(monkeypatch):
 
 
 @pytest.mark.parametrize("http_status,meta_code", [(401, None), (200, 403)])
-def test_push_registration_refreshes_expired_session_and_persists_before_retry(
+def test_push_registration_refreshes_expired_session_and_saves_registration_marker(
     monkeypatch, http_status, meta_code
 ):
     saved = token()
@@ -306,56 +307,42 @@ def test_push_registration_refreshes_expired_session_and_persists_before_retry(
     def put(session, url, **kwargs):
         if url.endswith("/v3/push/token"):
             registrations.append(session.headers["sessionId"])
-            if len(registrations) == 1:
-                result = response({"meta": {"code": meta_code}})
-                result.status_code = http_status
-                return result
-            assert snapshots[-1]["session_id"] == "rotated"
-            return response({"meta": {"code": 200}})
+            result = response({"meta": {"code": meta_code}})
+            result.status_code = http_status
+            return result
         assert kwargs["data"]["refreshSessionId"] == "synthetic-refresh"
-        return response({"meta": {"code": 200}, "sessionInfo": {
-            "sessionId": "rotated", "refreshSessionId": "rotated-refresh"
-        }})
+        return response(
+            {
+                "meta": {"code": 200},
+                "sessionInfo": {"sessionId": "rotated", "refreshSessionId": "rotated-refresh"},
+            }
+        )
 
     monkeypatch.setattr(requests.Session, "put", put)
     monkeypatch.setattr("pyezvizapi.push.mqtt.PushWorker.start", lambda self: None)
     client = MQTTClient(saved, requests.Session(), on_token_updated=snapshots.append)
     client.connect()
     prepare_push(client)
-    assert registrations == ["synthetic-session", "rotated"]
+    assert registrations == ["synthetic-session"]
     assert client._session.headers["sessionId"] == "rotated"
     assert saved["push_state"]["device_id"] == "unchanged"
+    assert [snapshot["push_register_json"] for snapshot in snapshots] == ['[{"channel":99}]']
 
 
-def test_second_registration_rejection_after_attempt_refresh_is_fatal(monkeypatch):
-    saved = token()
-    calls = []
-
-    def put(session, url, **kwargs):
-        calls.append(url)
-        if url.endswith("/v3/push/token"):
-            return response({"meta": {"code": 403}})
-        return response({"meta": {"code": 200}, "sessionInfo": {
-            "sessionId": "rotated", "refreshSessionId": "rotated-refresh"
-        }})
-
-    monkeypatch.setattr(requests.Session, "put", put)
+def test_fatal_registration_rejection_never_opens_lbs(monkeypatch):
+    updates = Mock(return_value=response({"meta": {"code": 404}}))
+    monkeypatch.setattr(requests.Session, "put", updates)
     monkeypatch.setattr("pyezvizapi.push.mqtt.PushWorker.start", lambda self: None)
-    monkeypatch.setattr(
-        "pyezvizapi.push.longlink.session.socket.create_connection",
-        Mock(side_effect=AssertionError("Must not open LBS after registration rejection")),
-    )
-    client = MQTTClient(saved, requests.Session(), on_token_updated=lambda snapshot: None)
+    socket = Mock(side_effect=AssertionError("Must not open LBS after registration rejection"))
+    monkeypatch.setattr("socket.create_connection", socket)
+    client = MQTTClient(token(), requests.Session(), on_token_updated=Mock())
     client.connect()
-    connection = push_session(client)
 
-    with pytest.raises(EzvizPushFatalError, match="reauthentication required"):
-        connection.run(Event())
+    with pytest.raises(EzvizPushFatalError, match="registration rejected"):
+        push_session(client).run(Event())
 
-    assert saved["session_id"] == "rotated"
-    assert connection.is_current()
-    assert connection.credentials_input() == "rotated"
-    assert len(calls) == 3
+    assert updates.call_count == 1
+    socket.assert_not_called()
 
 
 def test_external_refresh_during_registration_supersedes_without_second_refresh(monkeypatch):
@@ -569,7 +556,7 @@ def test_migrated_login_discards_old_discovery_and_recovers_after_restart(monkey
         "sessionInfo": {"sessionId": "refreshed", "refreshSessionId": "refreshed-refresh"},
     }))
     discovery = Mock(return_value={"pushDasDomain": "current.invalid", "pushDasPort": 8777})
-    monkeypatch.setattr(resumed, "get_service_urls", discovery)
+    monkeypatch.setattr(resumed, "_get_service_urls", discovery)
     resumed.login()
     discovery.assert_called_once()
     assert snapshots[-1]["service_urls"]["pushDasDomain"] == "current.invalid"
@@ -711,7 +698,7 @@ def test_push_refresh_updates_owner_replacement_http_session(monkeypatch):
     monkeypatch.setattr("pyezvizapi.push.mqtt.PushWorker.start", lambda self: None)
     push.connect()
     prepare_push(push)
-    assert registrations == ["synthetic-session", "rotated"]
+    assert registrations == ["synthetic-session"]
     assert owner._session.headers["sessionId"] == "rotated"
     assert owner.get_mqtt_client() is push
     assert snapshots[-1]["session_id"] == "rotated"
@@ -771,7 +758,7 @@ def test_push_registration_and_refresh_preserve_transport_without_mutating_owner
     client = MQTTClient(token(), supplied, on_token_updated=lambda snapshot: None)
     client.connect()
     prepare_push(client)
-    assert len(calls) == 3
+    assert len(calls) == 2
     assert supplied.cookies.get("worker") is None
     assert "Worker-Only" not in supplied.headers
     assert "clientNo" not in supplied.headers

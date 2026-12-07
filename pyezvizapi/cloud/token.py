@@ -132,7 +132,11 @@ def validate_push_token(token: dict[str, Any], *, feature_code: str | None = Non
 
 
 def validated_push_serial(
-    token: dict[str, Any], profile: Channel99Profile, *, feature_code: str | None = None
+    token: dict[str, Any],
+    profile: Channel99Profile,
+    *,
+    feature_code: str | None = None,
+    require_discovery: bool = True,
 ) -> bytes:
     """Validate saved state before network I/O; return the exact native subserial."""
     if channel99_profile(token) is not profile or token.get("push_profile") != profile.name:
@@ -142,7 +146,8 @@ def validated_push_serial(
     validate_login_identity(token, feature_code=feature_code)
     if not all(token.get(key) for key in ("user_id", "feature_code", "session_id", "api_url")):
         raise PyEzvizError("Channel-99 login metadata is incomplete; migrate the login first")
-    _push_endpoint(token.get("service_urls", {}))
+    if require_discovery or "service_urls" in token:
+        _push_endpoint(token.get("service_urls", {}))
     if ":" in _hostname(token["api_url"]):
         raise PyEzvizError("IPv6 API hosts are not supported")
     if (

@@ -21,11 +21,13 @@ SESSION = bytes(range(16))
 
 
 class Peer:
-    def __init__(self, *, redirect_fails: bool = False, serial: bytes = SERIAL) -> None:
+    def __init__(
+        self, *, redirect_fails: bool = False, serial: bytes = SERIAL, session_token: str = TOKEN
+    ) -> None:
         self.serial = serial
         self.commands: list[int] = []
         self.redirect_fails = redirect_fails
-        self.shared = wire.share_key(hashlib.md5(TOKEN.encode()).hexdigest().encode(), self.serial)
+        self.shared = wire.share_key(hashlib.md5(session_token.encode()).hexdigest().encode(), self.serial)
         self.n1 = 0
 
     def send(self, frame: bytes) -> None:

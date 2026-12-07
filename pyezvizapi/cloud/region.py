@@ -19,6 +19,12 @@ _VENDOR_HOST = re.compile(
 )
 
 
+def vendor_api_host(value: object) -> str | None:
+    """Return a bare, trusted vendor hostname from account routing metadata."""
+    match = _VENDOR_HOST.fullmatch(value) if isinstance(value, str) else None
+    return match[1].lower() if match is not None and len(match[1]) <= 253 else None
+
+
 @dataclass(frozen=True, slots=True)
 class LoginArea:
     """A named area in the EZVIZ login picker."""
@@ -70,8 +76,7 @@ def resolve_login_host(area_id: int) -> str:
 
         if not isinstance(result, dict) or result.get("resultCode") not in ("0", 0):
             raise PyEzvizError("EZVIZ area lookup did not succeed")
-        domain = result.get("areaDomain")
-        match = _VENDOR_HOST.fullmatch(domain) if isinstance(domain, str) else None
-        if match is None or len(match[1]) > 253:
+        host = vendor_api_host(result.get("areaDomain"))
+        if host is None:
             raise PyEzvizError("EZVIZ area lookup returned an invalid API hostname")
-        return match[1].lower()
+        return host

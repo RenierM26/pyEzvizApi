@@ -135,6 +135,9 @@ initial LBS handshake then rejects it. Recovery keeps the existing device
 ID and never repeats an ambiguous first-device creation. An HTTPS
 [regional handoff](auth/login-recovery.md#saved-session-refresh-and-regional-handoff)
 uses newly discovered LBS endpoints, never the old region's cached address.
+If discovery fails after the new session has been saved, a later `connect()`
+can rediscover endpoints with that saved session, even after a process restart.
+Missing discovery is recoverable; malformed saved endpoints still fail validation.
 
 EZVIZ Android 7.6.9.1104 evidence: \`UserApi.registPush\` defines the update,
 \`EZPushManager\` compares the cached registration, and \`libezLongLink.so\`

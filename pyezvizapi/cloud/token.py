@@ -127,7 +127,7 @@ def validate_feature_code(token: dict[str, Any], *, feature_code: str | None = N
 
 
 def validate_push_token(token: dict[str, Any], *, feature_code: str | None = None) -> None:
-    """Validate the saved account's own push profile before starting a worker."""
+    """Require a complete saved push token, including its discovered endpoint."""
     validated_push_serial(token, channel99_profile(token), feature_code=feature_code)
 
 

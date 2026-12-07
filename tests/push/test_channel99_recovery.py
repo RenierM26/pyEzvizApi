@@ -386,6 +386,57 @@ def test_failed_post_handoff_discovery_retries_without_using_old_lbs_or_rotating
     replay.broker.assert_called_once()
 
 
+@pytest.mark.parametrize("restore_from_disk", [False, True], ids=["reconnect", "restore"])
+def test_connect_uses_committed_handoff_credentials_after_discovery_failed(
+    monkeypatch, restore_from_disk
+):
+    saved = {**token(), "push_register_json": MARKER}
+    existing_state(saved)
+    replay = Replay(monkeypatch, saved)
+    replay.http_responses = iter(
+        [
+            lambda _: response(handoff()),
+            lambda _: response(ROTATION),
+            Mock(side_effect=requests.ConnectionError("synthetic discovery outage")),
+        ]
+    )
+    replay.script_lbs((ORIGINAL, (1, 5)))
+    replay.worker._run()
+    replay.push.raise_if_failed()
+    snapshot = replay.snapshots[-1]
+    assert snapshot["api_url"] == DESTINATION
+    assert snapshot["session_id"] == ROTATED
+    assert "service_urls" not in snapshot
+    assert replay.endpoints == [("example.invalid", 8777)]
+    replay.push.stop()
+    if restore_from_disk:
+        resumed = Replay(monkeypatch, json.loads(json.dumps(snapshot)))
+    else:
+        resumed = replay
+        monkeypatch.setattr(
+            "pyezvizapi.push.mqtt.PushWorker.start", lambda worker: worker._stopped.clear()
+        )
+        resumed.push.connect()
+
+    http_before, endpoints_before = len(resumed.http), len(resumed.endpoints)
+    resumed.script_http(
+        (
+            DESTINATION,
+            API_ENDPOINT_SERVER_INFO,
+            {"meta": {"code": 200}, "systemConfigInfo": {"pushDasDomain": "target-lbs.invalid"}},
+        )
+    )
+    resumed.script_lbs((ROTATED, None))
+    resumed.worker._run()
+    resumed.push.raise_if_failed()
+    assert [request.method for request in resumed.http[http_before:]] == ["GET"]
+    assert resumed.http[-1].headers["sessionId"] == ROTATED
+    assert resumed.endpoints[endpoints_before:] == [("target-lbs.invalid", 8666)]
+    assert resumed.snapshots[-2]["service_urls"]["pushDasDomain"] == "target-lbs.invalid"
+    resumed.broker.assert_called_once()
+    assert resumed.broker.call_args.args[0].device_id == DEVICE
+
+
 @pytest.mark.parametrize("previous_marker", [None, '[{"channel":1}]'])
 def test_updates_registration_once_across_reconnect_and_token_restore(monkeypatch, previous_marker):
     saved = token()

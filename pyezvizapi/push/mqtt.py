@@ -176,7 +176,7 @@ class MQTTClient:
                 Must include:
                     - 'username': Ezviz account username (The account aliase or generated one.)
                     - 'session_id': session token for API access
-                    - 'service_urls': channel-99 pushDasDomain/pushDasPort discovery
+                Optional cached 'service_urls' are rediscovered by the worker if absent.
             timeout (int, optional): HTTP request timeout in seconds. Defaults to DEFAULT_TIMEOUT.
             session (requests.Session): Pre-configured requests session for HTTP calls.
             on_message_callback (Callable[[dict[str, Any]], None], optional): Optional callback function
@@ -267,7 +267,11 @@ class MQTTClient:
             raise PyEzvizError("Channel-99 requires on_token_updated to durably save the token")
         token = cast(dict[str, Any], self._token)
         with self._token_lock:
-            validated_push_serial(token, self._profile, feature_code=self._feature_code)
+            # Rotation can persist before discovery succeeds. Permit an absent
+            # cache, but still reject malformed saved endpoints before starting.
+            validated_push_serial(
+                token, self._profile, feature_code=self._feature_code, require_discovery=False
+            )
 
         def save_token(snapshot: dict[str, Any]) -> None:
             assert self._on_token_updated is not None

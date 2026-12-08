@@ -512,6 +512,120 @@ def test_cached_rollout_context_only_in_fixed_origin_query_not_in_report(monkeyp
     assert context not in repr(report)
 
 
+@pytest.mark.parametrize(
+    ("account", "feature", "user", "use_context"),
+    [
+        (" account ", FEATURE, "user", True),
+        ("different", FEATURE, "user", False),
+        ("account", "b3" * 16, "user", False),
+        ("account", FEATURE, "different-user", False),
+    ],
+)
+def test_channel99_migration_selects_login_with_only_matching_rollout_context(
+    monkeypatch, wire, account, feature, user, use_context
+):
+    sent, queue = wire
+    config = "opaque rollout context"
+    lookup = Mock(
+        side_effect=lambda *, timeout, user_config: {
+            "status": "rollout_checked",
+            "rollout": "zero" if user_config == config else "nonzero",
+            "login_api_flag": "zero",
+            "legacy_password_flag": "one",
+        }
+    )
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", lookup)
+    # Capture the binding through an ordinary login.
+    ordinary = EzvizClient("account", "password", brand="ezviz-cn", feature_code=FEATURE)
+    queue.extend([KEY, {**OK, "userConfig": config}, SERVICES])
+    ordinary.login()
+    saved = ordinary.export_token()
+    saved["user_id"] = user
+    lookup.reset_mock()
+    sent.clear()
+
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient(
+        account, "password", token=saved, feature_code=feature, on_token_updated=snapshots.append
+    )
+    if not use_context:
+        queue.append(KEY)
+    queue.extend([OK, SERVICES])
+    client.enable_channel99()
+
+    lookup.assert_called_once()
+    assert lookup.call_args.kwargs["user_config"] == (config if use_context else "")
+    expected_login = (
+        [("POST", "/v3/users/login/v3")]
+        if use_context
+        else [("GET", "/v3/users/publickey"), ("POST", "/v3/users/login/v4")]
+    )
+    assert paths(sent) == [*expected_login, ("GET", "/v3/configurations/system/info")]
+    assert all("sessionId" not in r.headers for r in sent[:-1])
+    assert parse_qs(sent[-2].body)["pushRegisterJson"] == ['[{"channel":"99"}]']
+    assert len(snapshots) == 2
+    assert all("mainland_rollout_context" not in snapshot for snapshot in snapshots)
+
+
+@pytest.mark.parametrize("changed_account", [False, True])
+def test_channel99_migration_keeps_bound_rollout_through_explicit_code_retry(
+    monkeypatch, wire, changed_account
+):
+    sent, queue = wire
+    config = "opaque rollout context"
+    lookup = Mock(return_value={})
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", lookup)
+    ordinary = EzvizClient("account", "password", brand="ezviz-cn", feature_code=FEATURE)
+    queue.extend([KEY, {**OK, "userConfig": config}, SERVICES])
+    ordinary.login()
+    lookup.reset_mock()
+    sent.clear()
+
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient(
+        "account",
+        "password",
+        token=ordinary.export_token(),
+        feature_code=FEATURE,
+        on_token_updated=snapshots.append,
+    )
+    queue.extend([KEY, {"meta": {"code": 6002}}])
+    with pytest.raises(EzvizAuthVerificationCode):
+        client.enable_channel99()
+    assert not snapshots
+    pending = client.export_token()
+    assert pending["session_id"] is None and pending["rf_session_id"] is None
+    assert not {"service_urls", "user_id", "username", "mainland_rollout_context"}.intersection(
+        pending
+    )
+
+    if changed_account:
+        client.account = "different"
+    queue.extend([KEY, OK, SERVICES])
+    client.enable_channel99("001234", mfa_channel=1)
+    assert [call.kwargs["user_config"] for call in lookup.call_args_list] == [
+        config,
+        "" if changed_account else config,
+    ]
+    assert paths(sent) == [
+        ("GET", "/v3/users/publickey"),
+        ("POST", "/v3/users/login/v4"),
+        ("GET", "/v3/users/publickey"),
+        ("POST", "/v3/users/login/v4"),
+        ("GET", "/v3/configurations/system/info"),
+    ]
+    fields = parse_qs(sent[3].body)
+    assert fields["smsCode"] == ["001234"] and fields["pushRegisterJson"] == ['[{"channel":"99"}]']
+    assert all("sessionId" not in r.headers for r in sent[:-1])
+
+    # A later rejected refresh must use only the new login's saved context.
+    queue.extend([(401, {}), KEY, OK, SERVICES])
+    lookup.reset_mock()
+    client.login()
+    lookup.assert_called_once()
+    assert lookup.call_args.kwargs["user_config"] == ""
+
+
 @pytest.mark.parametrize("push", [False, True], ids=["ordinary", "channel99"])
 def test_trusted_terminal_requires_explicit_dispatch_and_human_code(wire, monkeypatch, push):
     conn = Mock()

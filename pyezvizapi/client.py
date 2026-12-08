@@ -852,6 +852,7 @@ class EzvizClient:
         )
         validate_saved_mainland_credentials(token or {})
         self._mainland_approval: MainlandTerminalApproval | None = None
+        self._mainland_migration_rollout: tuple[str, str] | None = None
         self._captcha_state = CaptchaState()
         self._mfa_channel_policy = _MfaChannelPolicy()
         self._feature_code = _resolve_feature_code(feature_code, FEATURE_CODE)
@@ -914,10 +915,14 @@ class EzvizClient:
     def _select_mainland_login_route(self, account: str) -> MainlandLoginRoute:
         if self._login_api == "v3":
             return "v3"
-        rollout = check_rollout(
-            timeout=self._timeout,
-            user_config=saved_rollout_config(self._token, account, self.feature_code),
-        )
+        config = saved_rollout_config(self._token, account, self.feature_code)
+        if self._mainland_migration_rollout is not None:
+            migration_account, migration_config = self._mainland_migration_rollout
+            if account == migration_account:
+                config = migration_config
+            else:
+                self._mainland_migration_rollout = None
+        rollout = check_rollout(timeout=self._timeout, user_config=config)
         return mainland_login_route(rollout, pin_v4=self._login_api == "v4")
 
     def _mainland_login_credentials(
@@ -959,6 +964,7 @@ class EzvizClient:
             cast(dict[str, Any], self._token), result, feature_code=self.feature_code
         )
         mainland = self._token.get("brand") == "ezviz-cn"
+        self._mainland_migration_rollout = None
         if mainland and self.account:
             context = capture_rollout_context(
                 result.get("userConfig"),
@@ -3701,6 +3707,12 @@ class EzvizClient:
                 raise EzvizAuthTokenExpired(
                     "Channel-99 migration requires a fresh credential login"
                 )
+            if self._token.get("brand") == "ezviz-cn":
+                # Validate the old binding before clearing its user ID. Keep
+                # only a same-client hint for login and any explicit code retry.
+                config = saved_rollout_config(self._token, self.account, self.feature_code)
+                self._mainland_migration_rollout = (self.account, config) if config else None
+                self._token.pop("mainland_rollout_context", None)
             self._token["push_profile"] = push.name
             self._token["feature_code"] = self.feature_code
             for key in ("push_state", "push_register_json", "service_urls", "user_id", "username"):
@@ -3778,6 +3790,7 @@ class EzvizClient:
         """Close Ezviz session and remove login session from ezviz servers."""
         with request_budget_lock(self._token_lock):
             self._mainland_approval = None
+            self._mainland_migration_rollout = None
             try:
                 req = budgeted_http_call(
                     self._session,
@@ -4988,6 +5001,7 @@ class EzvizClient:
         with request_budget_lock(self._token_lock):
             self._captcha_state.clear()
             self._mainland_approval = None
+            self._mainland_migration_rollout = None
             if self._session:
                 self._session.close()
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import contextlib
 import json
 import os
 import socket
@@ -230,7 +231,8 @@ class FakePlug:
             info = json.dumps({"SubSerial": SERIAL, "DevType": "CS-T30-10A-EU"}).encode()
             body += _mqtt_string(topic) + _mqtt_string(client.encrypt(self.session_key, info))
         body += _mqtt_string(SERIAL.encode()) + _mqtt_string(b"test")
-        self.writer.write(client.header(1, len(body)) + body)
+        self.connect_frame = client.header(1, len(body)) + body
+        self.writer.write(self.connect_frame)
         command, payload = await _read(self.reader)
         assert command == 0x20
         return payload[1]
@@ -413,7 +415,12 @@ def test_fast_reauthentication_and_reconnect_without_will() -> None:
         await _until(lambda: not server.state(SERIAL).connected)
         await plug.authenticate()
         assert plug.lbs_log == ["full", "refresh"]
-        assert await plug.connect(will=False) == codec.CONNACK_ACCEPTED
+        # Like the CS-T30, a reconnect without the encrypted devinfo Will is
+        # sent back to the LBS; the CONNECT after that authentication carries it.
+        assert await plug.connect(will=False) == codec.CONNACK_REAUTHENTICATE
+        assert not server.state(SERIAL).connected
+        await plug.authenticate()
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
         assert server.state(SERIAL).connected
 
     _run(scenario)
@@ -472,3 +479,119 @@ def test_retransmission_is_reported(caplog: pytest.LogCaptureFixture) -> None:
         await _until(lambda: "retransmitted" in caplog.text)
 
     _run(scenario)
+
+
+async def _raw_connect(server: SelfHostedServer, frame: bytes) -> tuple[int, asyncio.StreamWriter]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", server.das_port)
+    writer.write(frame)
+    command, payload = await _read(reader)
+    assert command == 0x20
+    return payload[1], writer
+
+
+def _connect_without_will(device_id: bytes) -> bytes:
+    body = _mqtt_string(b"MQTT") + bytes([4, 0xC0]) + struct.pack(">H", 30)
+    body += _mqtt_string(device_id) + _mqtt_string(SERIAL.encode()) + _mqtt_string(b"test")
+    return client.header(1, len(body)) + body
+
+
+def test_unproven_or_replayed_connect_cannot_replace_live_session() -> None:
+    """Serial and client ID travel in clear: they must not be enough to hijack the device."""
+
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        await plug.authenticate()
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+        plug.run()
+        assert plug.device_id is not None
+        spoofs = [_connect_without_will(plug.device_id), plug.connect_frame]  # no Will, replay
+        for frame in spoofs:
+            code, writer = await _raw_connect(server, frame)
+            assert code == codec.CONNACK_REAUTHENTICATE
+            writer.write(b"\xc0\x00")  # clear-text PINGREQ must not keep anything alive
+            writer.close()
+        assert server.state(SERIAL).connected
+        await server.set_switch(SERIAL, SWITCH_RELAY, True)  # real link still works
+        assert plug.relay
+
+    _run(scenario)
+
+
+def test_key_rotation_retires_old_connection_without_revoking_new_key() -> None:
+    async def scenario(server: SelfHostedServer, plug: FakePlug, updates: list[str]) -> None:
+        await plug.authenticate()
+        await plug.connect()
+        old_writer, old_key = plug.writer, plug.session_key
+        assert old_writer is not None
+        await plug.authenticate()  # fast re-auth rotates the key while DAS is open
+        assert plug.lbs_log == ["full", "refresh"]
+        assert plug.session_key != old_key
+        assert not server.state(SERIAL).connected
+        # A stale publish under the old key arrives late on the old socket.
+        new_key = plug.session_key
+        plug.session_key = old_key
+        with contextlib.suppress(ConnectionError):
+            await plug.publish("/1100/12355", 5, plug.report())
+        plug.session_key = new_key
+        old_writer.close()
+        await asyncio.sleep(0.05)
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+        plug.run()
+        await server.set_switch(SERIAL, SWITCH_RELAY, True)
+        assert plug.relay
+        assert updates.count(SERIAL) >= 2
+
+    _run(scenario)
+
+
+def test_stop_closes_pending_handshakes_and_refuses_late_sessions() -> None:
+    async def main() -> None:
+        lbs_port, das_port = _free_port(), _free_port()
+        server = SelfHostedServer(
+            {SERIAL: CODE},
+            das_address="127.0.0.1",
+            host="127.0.0.1",
+            lbs_port=lbs_port,
+            das_port=das_port,
+        )
+        await server.start()
+        idle = [await asyncio.open_connection("127.0.0.1", port) for port in (lbs_port, das_port)]
+        await asyncio.sleep(0.05)  # both accepted, neither sent anything
+        await asyncio.wait_for(server.stop(), 2)
+        for reader, writer in idle:
+            assert await asyncio.wait_for(reader.read(), 2) == b""
+            writer.close()
+        # Restarting the same instance works and binds the ports again.
+        await server.start()
+        await server.stop()
+
+    asyncio.run(main())
+
+
+def test_cancelled_start_releases_lbs_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def main() -> None:
+        lbs_port, das_port = _free_port(), _free_port()
+        real_start = asyncio.start_server
+        calls = 0
+
+        async def start_server(*args: object, **kwargs: object) -> asyncio.Server:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise asyncio.CancelledError
+            return await real_start(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(asyncio, "start_server", start_server)
+        server = SelfHostedServer(
+            {SERIAL: CODE},
+            das_address="127.0.0.1",
+            host="127.0.0.1",
+            lbs_port=lbs_port,
+            das_port=das_port,
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await server.start()
+        monkeypatch.setattr(asyncio, "start_server", real_start)
+        await server.start()  # LBS port was released
+        await server.stop()
+
+    asyncio.run(main())

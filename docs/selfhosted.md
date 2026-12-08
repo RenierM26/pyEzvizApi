@@ -50,6 +50,14 @@ device's DAS CONNECT is answered with return code `0x0B` and its fast
 re-authentication with status 4, and the device performs a full
 authentication by itself.
 
+Serial and device ID travel in clear, so they never authorize a DAS session on
+their own. Each LBS authentication issues a key that admits exactly one DAS
+CONNECT, and that CONNECT must carry the `devinfo` Will encrypted with the key.
+CONNECTs without a Will, with an invalid Will or replaying a consumed key are
+answered with `0x0B`, which sends a genuine device back to the LBS; a
+CS-T30 does that and reconnects within a second. A new key retires the
+previous DAS connection, so stale traffic on it cannot revoke the new session.
+
 Device topics handled: `/1100/12355` switch report (`Type` 14 relay, 3 status
 LED), `/1100/12354` network status, `/1100/12319` time query (answered on
 `/<sn>/1100/12320`), `/<sn>/1100/18699` set switch, answered on `/1100/18700`

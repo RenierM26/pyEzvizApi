@@ -69,14 +69,26 @@ class DeviceState:
     last_seen: float | None = None
 
 
+@dataclass(eq=False)
+class _Connection:
+    """One accepted DAS connection and the session key it proved."""
+
+    writer: asyncio.StreamWriter
+    key: bytes
+
+
 @dataclass
 class _Session:
     shared: bytes
     state: DeviceState
     device_id: bytes | None = None
     master: bytes | None = None
+    # Key issued by the latest LBS authentication. It authorizes exactly one
+    # DAS CONNECT (``connect_allowed``), which must prove it by carrying the
+    # encrypted devinfo Will; replays or key-less reconnects get CONNACK 0x0B.
     session_key: bytes | None = None
-    writer: asyncio.StreamWriter | None = None
+    connect_allowed: bool = False
+    connection: _Connection | None = None
     sequence: int = 1000
     pending: dict[int, asyncio.Future[int]] = field(default_factory=dict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -136,30 +148,33 @@ class SelfHostedServer:
         self._on_update = on_update
         self._clock = clock
         self._servers: list[asyncio.Server] = []
+        self._writers: set[asyncio.StreamWriter] = set()
+        self._closing = False
         self._reported_unknown: set[str] = set()
 
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
         """Bind both listeners. Raises ``OSError`` if a port is unavailable."""
+        self._closing = False
         lbs = await asyncio.start_server(self._lbs_client, self.host, self.lbs_port)
         try:
             das = await asyncio.start_server(self._das_client, self.host, self.das_port)
-        except OSError:
+        except BaseException:  # includes cancellation: never leak the LBS port
             lbs.close()
             raise
         self._servers = [lbs, das]
         _LOGGER.info("EZVIZ self-hosted LBS :%s, DAS :%s", self.lbs_port, self.das_port)
 
     async def stop(self) -> None:
-        """Close listeners and every device connection."""
+        """Close listeners and every accepted socket, including pending handshakes."""
+        self._closing = True
         for server in self._servers:
             server.close()
+        for writer in list(self._writers):
+            _close(writer)
         for session in self._sessions.values():
-            if session.writer is not None:
-                _close(session.writer)
-            for future in session.pending.values():
-                future.cancel()
+            self._retire(session)
         for server in self._servers:
             with suppress(Exception):
                 await server.wait_closed()
@@ -179,12 +194,8 @@ class SelfHostedServer:
     def remove_device(self, subserial: str) -> None:
         """Stop serving a device and drop its connection, if any."""
         session = self._sessions.pop(subserial, None)
-        if session is None:
-            return
-        if session.writer is not None:
-            _close(session.writer)
-        for future in session.pending.values():
-            future.cancel()
+        if session is not None:
+            self._retire(session)
 
     def state(self, subserial: str) -> DeviceState:
         """Return the live state object of a configured device."""
@@ -205,9 +216,10 @@ class SelfHostedServer:
         """Set one switch (``SWITCH_RELAY``, ``SWITCH_STATUS_LED``, ...) and wait for the result."""
         session = self._sessions[subserial]
         async with session.lock:
-            writer, key = session.writer, session.session_key
-            if writer is None or key is None or writer.is_closing():
+            connection = session.connection
+            if connection is None or connection.writer.is_closing():
                 raise DeviceNotConnected(subserial)
+            writer, key = connection.writer, connection.key
             session.sequence = session.sequence + 1 if session.sequence < 0x7FFFFFFF else 1000
             sequence = session.sequence
             future: asyncio.Future[int] = asyncio.get_running_loop().create_future()
@@ -235,6 +247,26 @@ class SelfHostedServer:
 
     # ----------------------------------------------------------------- internals
 
+    @staticmethod
+    def _retire(session: _Session) -> None:
+        """Drop the active DAS connection; its handler sees a closed socket."""
+        connection, session.connection = session.connection, None
+        if connection is not None:
+            _close(connection.writer)
+        for future in session.pending.values():
+            if not future.done():
+                future.cancel()
+
+    def _issue_key(self, session: _Session, session_key: bytes) -> None:
+        """Rotate the session key: the old DAS connection can no longer be trusted."""
+        had_connection = session.connection is not None
+        self._retire(session)
+        session.session_key = session_key
+        session.connect_allowed = True
+        if had_connection:
+            session.state.connected = False
+            self._notify(session.state.subserial)
+
     def _notify(self, subserial: str) -> None:
         if self._on_update is not None:
             try:
@@ -244,13 +276,16 @@ class SelfHostedServer:
 
     async def _lbs_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
+        self._writers.add(writer)
         try:
-            await asyncio.wait_for(self._lbs_dialog(reader, writer), HANDSHAKE_TIMEOUT)
+            if not self._closing:
+                await asyncio.wait_for(self._lbs_dialog(reader, writer), HANDSHAKE_TIMEOUT)
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
             _LOGGER.debug("LBS %s closed", peer)
         except (ValueError, UnicodeDecodeError) as err:
             _LOGGER.warning("LBS %s protocol error: %s", peer, err)
         finally:
+            self._writers.discard(writer)
             _close(writer)
 
     async def _lbs_dialog(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -308,7 +343,10 @@ class SelfHostedServer:
         )
         writer.write(frame)
         await writer.drain()
-        session.device_id, session.master, session.session_key = device_id, master, session_key
+        if self._closing or self._sessions.get(subserial) is not session:
+            return None
+        session.device_id, session.master = device_id, master
+        self._issue_key(session, session_key)
         _LOGGER.info("LBS: %s full authentication complete", subserial)
         return session
 
@@ -334,7 +372,9 @@ class SelfHostedServer:
         if first >> 4 != 9:
             raise ValueError(f"Expected refresh confirmation, got {first >> 4}")
         codec.parse_refresh_iii(payload, session.master, random_b)
-        session.session_key = session_key
+        if self._closing or self._sessions.get(refresh.subserial) is not session:
+            return None
+        self._issue_key(session, session_key)
         _LOGGER.info("LBS: %s fast re-authentication complete", refresh.subserial)
         return session
 
@@ -357,19 +397,22 @@ class SelfHostedServer:
 
     async def _das_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
+        self._writers.add(writer)
         session: _Session | None = None
+        connection: _Connection | None = None
         try:
             first, body = await asyncio.wait_for(_read_frame(reader), HANDSHAKE_TIMEOUT)
             if first >> 4 != 1:
                 raise ValueError("Expected CONNECT")
             session = self._das_accept(codec.parse_connect(body))
-            if session is None:
+            if session is None or session.session_key is None:
                 writer.write(codec.connack(codec.CONNACK_REAUTHENTICATE))
                 await writer.drain()
                 return
-            if session.writer is not None and session.writer is not writer:
-                _close(session.writer)
-            session.writer = writer
+            # The CONNECT proved the current key: only now replace the old link.
+            self._retire(session)
+            connection = _Connection(writer, session.session_key)
+            session.connection = connection
             writer.write(codec.connack(codec.CONNACK_ACCEPTED))
             await writer.drain()
             state = session.state
@@ -377,18 +420,16 @@ class SelfHostedServer:
             state.last_seen = self._clock()
             self._notify(state.subserial)
             _LOGGER.info("DAS: %s connected from %s", state.subserial, peer)
-            await self._das_loop(session, reader, writer)
+            await self._das_loop(session, connection, reader)
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
             _LOGGER.debug("DAS %s closed", peer)
         except (ValueError, UnicodeDecodeError) as err:
             _LOGGER.warning("DAS %s protocol error: %s", peer, err)
-            if session is not None and session.writer is writer:
-                # Undecryptable traffic: force a fresh LBS round next time.
-                session.session_key = None
         finally:
+            self._writers.discard(writer)
             _close(writer)
-            if session is not None and session.writer is writer:
-                session.writer = None
+            if session is not None and connection is not None and session.connection is connection:
+                session.connection = None
                 session.state.connected = False
                 for future in session.pending.values():
                     if not future.done():
@@ -397,36 +438,41 @@ class SelfHostedServer:
                 _LOGGER.info("DAS: %s disconnected", session.state.subserial)
 
     def _das_accept(self, packet: codec.ConnectPacket) -> _Session | None:
+        """Return the session only for a CONNECT that proves the current, unused key."""
         session = self._sessions.get(packet.username or "")
-        if session is None or session.session_key is None:
+        if (
+            self._closing
+            or session is None
+            or session.session_key is None
+            or not session.connect_allowed
+            or session.device_id != packet.client_id
+            or packet.will_payload is None
+        ):
             return None
-        if session.device_id != packet.client_id:
+        try:
+            info = json.loads(codec.decrypt(session.session_key, packet.will_payload).rstrip(b"\0"))
+        except ValueError:
             return None
-        if packet.will_payload is not None:
-            try:
-                info = json.loads(
-                    codec.decrypt(session.session_key, packet.will_payload).rstrip(b"\0")
-                )
-            except ValueError:
-                return None
-            if isinstance(info, dict):
-                session.state.info = info
+        if not isinstance(info, dict):
+            return None
+        session.connect_allowed = False  # one CONNECT per key: replays are refused
+        session.state.info = info
         return session
 
     async def _das_loop(
         self,
         session: _Session,
+        connection: _Connection,
         reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
     ) -> None:
         subserial = session.state.subserial
+        writer, key = connection.writer, connection.key
         idle = max(self.keepalive * 2.5, 30)
         last_message_id: int | None = None
         while True:
             first, body = await asyncio.wait_for(_read_frame(reader), idle)
-            key = session.session_key
-            if key is None:
-                raise ValueError("Session key revoked")
+            if session.connection is not connection:
+                return  # retired by a newer connection or key rotation
             session.state.last_seen = self._clock()
             command = first >> 4
             if command == 8:  # SUBSCRIBE

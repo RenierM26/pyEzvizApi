@@ -11,6 +11,36 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   for password login, refresh and Channel-99 registration. Lock-event delivery
   and coexistence with the official phone app still need live validation (#507).
 
+### Fixed
+
+- Stop CLI account commands before login when their token file cannot be read
+  as a nonempty JSON object; an unreadable snapshot is not a fresh login.
+
+- Recover international EZVIZ Channel-99 sessions once after supported long-link
+  authentication refusals, retaining saved device keys and avoiding redundant
+  push registration on reconnect.
+- Include the terminal name on saved-session refresh, follow a validated
+  international region handoff once, and handle HTTP and business-code
+  401/403 expiry consistently.
+
+## v2.9.1 - 2026-12-06
+
+### Fixed
+
+- Preserve the original channel-specific plug switch rows in typed inventory snapshots, including power-loss recovery state. Device-wide relay behavior is unchanged ([#514](https://github.com/RenierM26/pyEzvizApi/pull/514)).
+- Reject stale alarm-destination approvals if the observed configuration has changed before writing.
+
+## v2.9.0 - 2026-12-05
+
+### Added
+
+- Add [cloud PTZ presets and panorama controls](docs/ptz-app-controls.md).
+  Existing movement calls default to channel 1 and accept an explicit channel.
+- Add resource-scoped [AI settings](docs/ai-detection.md), [camera image
+  controls](docs/image-controls.md), and [app-backed camera
+  controls](docs/camera-app-controls.md), including supported motion grids.
+- Add helpers to [upload and manage custom alarm recordings](docs/audio-controls.md).
+  The SDK sends supplied audio without recording or transcoding it.
 - Add [CP2 settings](docs/pagelist-state.md#cp2-screen-and-wi-fi-sleep-controls)
   for screen brightness, timeout and Wi-Fi sleep mode. Only reported settings
   on the selected device are writable; an acknowledgement is not readback.
@@ -71,12 +101,15 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   A CV310 Husky speaker check also passed at the operator's existing 90% volume,
   after accepting its older login layout; a separate incoming recording was
   decoded and operator-confirmed. Concurrent duplex and remote release remain
-  unqualified. Unreleased status labels now report
+  unqualified. Status labels report
   `h9c_profile_cv310_send_receive_checked` and `bc1c_aac_send_receive_checked`,
   not whole-model or secure-media qualification. No automatic volume change.
 
 ### Changed
 
+- Reduce redundant inventory and alarm polling with [scoped device
+  reads](docs/pagelist-api.md) and bounded alarm prefetch.
+- Update the PyCryptodome dependency lock.
 - Share the experimental relay's cancellation-aware unit wait between send
   pacing and final close, without changing its no-replay or deadline policy.
 - Centralize explicit audio-code validation for media assembly, PCM encoding
@@ -86,9 +119,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
-- Stop CLI account commands before login when their token file cannot be read
-  as a nonempty JSON object; an unreadable snapshot is not a fresh login.
-
+- Fix [UnifiedMsg alarm history pagination](docs/unified-message-list.md).
+  When paging manually, pass the last row's raw `time` as `end_time`, not
+  its `msgId`.
 - Do not acknowledge a rejected v3 operation just because the same response
   also contains legacy `resultCode: 0`. Legacy-only responses are unchanged.
 - Read HP7 Do Not Disturb from the alarm suppression flag when the main flag

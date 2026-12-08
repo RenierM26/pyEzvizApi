@@ -379,10 +379,13 @@ def test_audio_code_subclass_is_rejected_without_field_access(
 ) -> None:
     """The exact-type gate must precede arbitrary subclass attribute hooks."""
 
+    unexpected_reads: list[str] = []
+
     class CallbackCode(TtsAudioCode):
         def __getattribute__(self, name: str) -> object:
             if name in {"value", "source"}:
-                raise AssertionError("Audio-code subclass fields must not be read")
+                unexpected_reads.append(name)
+                raise AttributeError(name)
             return super().__getattribute__(name)
 
     _, connection, lease = rig
@@ -399,6 +402,7 @@ def test_audio_code_subclass_is_rejected_without_field_access(
             deadline=12,
             cancelled=Event(),
         )
+    assert not unexpected_reads
     assert lease.entries == 0 and not lease.local_closed
     assert connection.frames == []
 

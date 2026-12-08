@@ -72,13 +72,15 @@ def test_login_refreshes_existing_token(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(client._session, "put", fake_put)
-    monkeypatch.setattr(client, "get_service_urls", lambda: {"pushAddr": "push.example.test"})
+    monkeypatch.setattr(client, "_get_service_urls", lambda: {"pushAddr": "push.example.test"})
 
     token = client.login()
 
     assert captured["data"] == {
         "refreshSessionId": "old-refresh",
         "featureCode": FEATURE_CODE,
+        "cuName": "SGFzc2lv",
+        "checkRedirect": "true",
     }
     assert token["session_id"] == "new-session"
     assert token["rf_session_id"] == "new-refresh"
@@ -111,7 +113,7 @@ def test_login_refresh_uses_existing_service_urls(monkeypatch) -> None:
     monkeypatch.setattr(client._session, "put", fake_put)
     monkeypatch.setattr(
         client,
-        "get_service_urls",
+        "_get_service_urls",
         lambda: pytest.fail("service URLs should not be fetched when already present"),
     )
 
@@ -119,7 +121,8 @@ def test_login_refresh_uses_existing_service_urls(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_login_refresh_expired_without_credentials_raises(monkeypatch, status) -> None:
+@pytest.mark.parametrize("http_status", [False, True])
+def test_login_refresh_expired_without_credentials_raises(monkeypatch, status, http_status) -> None:
     client = EzvizClient(
         token={
             "session_id": "old-session",
@@ -127,13 +130,17 @@ def test_login_refresh_expired_without_credentials_raises(monkeypatch, status) -
             "api_url": "apiieu.ezvizlife.com",
         }
     )
-    monkeypatch.setattr(client._session, "put", lambda **kwargs: _response({"meta": {"code": status}}))
+    refusal = (
+        _response({}, status_code=status) if http_status else _response({"meta": {"code": status}})
+    )
+    monkeypatch.setattr(client._session, "put", lambda **kwargs: refusal)
 
     with pytest.raises(EzvizAuthTokenExpired):
         client.login()
 
 
-def test_login_refresh_fallback_keeps_mfa_code(monkeypatch) -> None:
+@pytest.mark.parametrize("http_status,code", [(200, 401), (200, 403), (401, None), (403, None)])
+def test_login_refresh_fallback_keeps_mfa_code(monkeypatch, http_status, code) -> None:
     client = EzvizClient(
         account="user@example.test",
         password="secret",
@@ -144,7 +151,9 @@ def test_login_refresh_fallback_keeps_mfa_code(monkeypatch) -> None:
         },
     )
     monkeypatch.setattr(
-        client._session, "put", lambda **kwargs: _response({"meta": {"code": 403}})
+        client._session,
+        "put",
+        lambda **kwargs: _response({"meta": {"code": code}}, status_code=http_status),
     )
     captured: dict[str, Any] = {}
 

@@ -142,6 +142,7 @@ ANDROID_PROFILE: Final = Channel99Profile(
     registration=_immutable(_ANDROID_REGISTRATION),
     registration_path="/v3/push/token",
     app_type="ys7",
+    register_on_change=True,
 )
 
 # Mainland EZVIZ's official web-distributed Android build (com.videogo).

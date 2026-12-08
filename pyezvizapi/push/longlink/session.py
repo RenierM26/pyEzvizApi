@@ -12,9 +12,9 @@ from typing import Any
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
-from pyezvizapi.exceptions import EzvizPushFatalError
+from pyezvizapi.exceptions import EzvizPushFatalError, EzvizTokenPersistenceError
 from pyezvizapi.push.longlink import codec as wire
-from pyezvizapi.push.longlink.auth import PushCredentials, authenticate
+from pyezvizapi.push.longlink.auth import LongLinkSessionRejected, PushCredentials, authenticate
 from pyezvizapi.push.longlink.transport import LbsConnection
 from pyezvizapi.push.paho import set_keepalive
 
@@ -34,15 +34,16 @@ class Channel99Session:
 
     def __init__(
         self,
-        endpoint: tuple[str, int],
+        endpoint: tuple[str, int] | None,
         serial: bytes,
         credentials_input: Callable[[], str],
         state: dict[str, Any],
         save: Callable[[dict[str, Any]], None],
         on_message: Callable[[bytes], None],
         *,
-        prepare: Callable[[], None] | None = None,
+        prepare: Callable[[], tuple[str, int] | None] | None = None,
         is_current: Callable[[], bool] | None = None,
+        recover_auth: Callable[[Callable[[], bool]], tuple[str, int] | None] | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.serial = serial
@@ -51,6 +52,7 @@ class Channel99Session:
         self.save = save
         self.on_message = on_message
         self.prepare = prepare
+        self.recover_auth = recover_auth
         self.is_current = is_current or (lambda: True)
         self._lock = Lock()
         self._closed = Event()
@@ -91,38 +93,51 @@ class Channel99Session:
             client.disconnect()
 
     def run(self, stopped: Event) -> None:
-        if stopped.is_set() or self._closed.is_set() or not self.is_current():
+        def cancelled() -> bool:
+            return stopped.is_set() or self._closed.is_set()
+
+        if cancelled() or not self.is_current():
             return
-        if self.prepare is not None:
+        try:
+            endpoint = self.prepare() if self.prepare is not None else self.endpoint
+            if endpoint is None:
+                return
             try:
-                self.prepare()
-            except EzvizPushFatalError:
-                if not self.is_current():
+                credentials = self._negotiate(endpoint, cancelled)
+            except LongLinkSessionRejected:
+                if self.recover_auth is None or cancelled():
+                    raise
+                endpoint = self.recover_auth(cancelled)
+                if endpoint is None:
                     return
-                raise
-        if stopped.is_set() or self._closed.is_set() or not self.is_current():
-            return
-        with LbsConnection(socket.create_connection(self.endpoint, timeout=10)) as lbs:
+                # The rejected socket is closed; a second rejection is fatal.
+                credentials = self._negotiate(endpoint, cancelled)
+        except EzvizTokenPersistenceError:
+            raise
+        except EzvizPushFatalError:
+            if cancelled() or not self.is_current():
+                return
+            raise
+        if credentials is not None:
+            self._run_mqtt(credentials, stopped)
+
+    def _negotiate(
+        self, endpoint: tuple[str, int], cancelled: Callable[[], bool]
+    ) -> PushCredentials | None:
+        if cancelled() or not self.is_current():
+            return None
+        with LbsConnection(socket.create_connection(endpoint, timeout=10)) as lbs:
             with self._lock:
                 self._lbs = lbs
             try:
-                if stopped.is_set() or self._closed.is_set() or not self.is_current():
-                    return
-                try:
-                    credentials = authenticate(
-                        lbs, self.serial, self.credentials_input(), self.state, self.save
-                    )
-                except EzvizPushFatalError:
-                    # A polling refresh can supersede the credential while the
-                    # remote peer is answering. Retry with a fresh factory rather
-                    # than publishing the stale rejection as a permanent failure.
-                    if not self.is_current():
-                        return
-                    raise
+                if cancelled() or not self.is_current():
+                    return None
+                return authenticate(
+                    lbs, self.serial, self.credentials_input(), self.state, self.save
+                )
             finally:
                 with self._lock:
                     self._lbs = None
-        self._run_mqtt(credentials, stopped)
 
     def _run_mqtt(self, credentials: PushCredentials, stopped: Event) -> None:
         """Run one broker attempt, surfacing permanent refusals to the worker."""

@@ -5162,9 +5162,18 @@ class HcNetSdkPurePythonClient:
         return result.response.body
 
     def set_alarm_destination(
-        self, host_ipv4: str | None, port: int | None, *, confirm: bool = False
+        self,
+        host_ipv4: str | None,
+        port: int | None,
+        *,
+        confirm: bool = False,
+        expected_destination: tuple[str | None, int | None] | None = None,
     ) -> EzvizLanAlarmDestination:
-        """Set or clear the primary IPv4 destination. Sends one complete network record."""
+        """Set or clear the primary IPv4 destination from a fresh network record.
+
+        Pass the approved (host, port), or (None, None) to require an empty
+        destination. The camera protocol does not offer atomic compare-and-set.
+        """
         if confirm is not True:
             raise PyEzvizError("Alarm destination changes require confirm=True")
         pair = encode_primary_destination(host_ipv4, port)
@@ -5172,6 +5181,10 @@ class HcNetSdkPurePythonClient:
             raise PyEzvizError("Alarm destination change requires an expected device serial")
         with self._settings_lock:
             before = self._read_alarm_destination_record()
+            if expected_destination is not None:
+                current = decode_primary_destination(before)
+                if (current.host_ipv4, current.port) != expected_destination:
+                    raise PyEzvizError("Alarm destination changed before writing; not sent")
             expected = patch_primary_destination(before, pair)
             if expected != before:
                 if self._read_alarm_destination_record() != before:

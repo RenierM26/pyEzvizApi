@@ -41,6 +41,27 @@ a false-positive or security-fix claim. The new SD caller uses that same native
 block format. Known-byte AAC controls and retained recording wheel decoding
 verify interoperability; neither authenticates ciphertext nor modernizes ECB.
 
+## International Channel-99 recovery (PR #517)
+
+Alert [2991](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/2991)
+reports the MD5 of the HTTPS session token used as input to Channel-99's
+native shared-key derivation in `push/longlink/auth.py::authenticate`.
+The calculation is unchanged from main and matches the wire operation
+already dispositioned in alert
+[158](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/158);
+alert 422 covers the downstream derivation. The disposition is
+**won't fix — vendor protocol constraint**, not a false positive or a
+cryptographic fix. Substituting a different digest breaks the handshake.
+The persisted session fingerprint still uses SHA-256.
+
+Synthetic native vectors in `tests/fixtures/longlink_native.json` cover the
+shared-key and authentication-frame format. The offline replays in
+`tests/push/test_channel99_recovery.py` cover the handshake with rotated
+credentials and reuse of the saved device ID. These tests establish protocol
+compatibility, not modern cryptographic security. Reconsider if the vendor
+supports a stronger protocol or this digest gains a use outside the legacy
+handshake. No query or quality gate is disabled.
+
 ## Ordinary Talk (PR #498)
 
 Alert [2935](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/2935)

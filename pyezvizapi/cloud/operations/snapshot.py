@@ -109,6 +109,12 @@ def _render(
         state_type = PlugState
     values["status"] = connectivity
     if kind == "plug":
+        if "resourceInfos" in raw:
+            # Keep per-device ownership observations for settings permission gates.
+            values["resourceInfos"] = raw["resourceInfos"]
+        if "SWITCH" in raw:
+            # Preserve channel observations, never the synthetic relay row used above.
+            values["SWITCH"] = raw["SWITCH"]
         values["is_on"] = plug_power(raw)[1]
         known_power = power_state(values["is_on"])
         if known_power is not None:

@@ -1,0 +1,506 @@
+"""Asyncio LBS + DAS server that lets EZVIZ devices run without the vendor cloud.
+
+Point the device's LBS name (``litedev.<region>.ezvizlife.com``) at the host
+running :class:`SelfHostedServer` (DNS override or NAT on the router). The
+device then authenticates locally, is redirected to the local DAS and keeps an
+encrypted MQTT session open, over which it pushes switch state and accepts
+switch commands.
+
+No key persistence is required: after a restart the server answers the
+device's first DAS CONNECT with :data:`~.codec.CONNACK_REAUTHENTICATE` and its
+fast re-authentication with :data:`~.codec.REFRESH_REJECT_UNKNOWN_KEY`, which
+makes the device perform a fresh full authentication within seconds.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field
+import json
+import logging
+import os
+import time
+from typing import Any
+
+from . import codec
+
+_LOGGER = logging.getLogger(__name__)
+
+DEFAULT_LBS_PORT = 8666
+DEFAULT_DAS_PORT = 8820
+DEFAULT_KEEPALIVE = 30
+MAX_FRAME = 65536
+HANDSHAKE_TIMEOUT = 10.0
+COMMAND_TIMEOUT = 10.0
+
+# Switch types reported by ``SWITCHENABLE`` on CS-T30 smart plugs.
+SWITCH_RELAY = 14
+SWITCH_STATUS_LED = 3
+
+TOPIC_SWITCH_REPORT = (1100, 12355)
+TOPIC_NET_STATUS = (1100, 12354)
+TOPIC_TIME_QUERY = (1100, 12319)
+TOPIC_SWITCH_RESULT = (1100, 18700)
+
+
+class DeviceNotConnected(ConnectionError):
+    """The device has no active DAS session."""
+
+
+class DeviceCommandError(RuntimeError):
+    """The device answered a command with a non-zero result."""
+
+    def __init__(self, result: int) -> None:
+        self.result = result
+        super().__init__(f"Device rejected command (Result={result})")
+
+
+@dataclass
+class DeviceState:
+    """Public, read-only view of one device (mutated only by the server)."""
+
+    subserial: str
+    connected: bool = False
+    switches: dict[int, bool] = field(default_factory=dict)
+    info: dict[str, Any] = field(default_factory=dict)
+    network: dict[str, str] = field(default_factory=dict)
+    last_seen: float | None = None
+
+
+@dataclass
+class _Session:
+    shared: bytes
+    state: DeviceState
+    device_id: bytes | None = None
+    master: bytes | None = None
+    session_key: bytes | None = None
+    writer: asyncio.StreamWriter | None = None
+    sequence: int = 1000
+    pending: dict[int, asyncio.Future[int]] = field(default_factory=dict)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+async def _read_frame(reader: asyncio.StreamReader) -> tuple[int, bytes]:
+    """Read one MQTT-style frame: type byte, varint length, body."""
+    first = (await reader.readexactly(1))[0]
+    length = 0
+    for index in range(4):
+        digit = (await reader.readexactly(1))[0]
+        length |= (digit & 127) << (7 * index)
+        if not digit & 128:
+            break
+    else:
+        raise ValueError("Malformed remaining length")
+    if length > MAX_FRAME:
+        raise ValueError("Frame exceeds limit")
+    return first, await reader.readexactly(length) if length else b""
+
+
+def _close(writer: asyncio.StreamWriter) -> None:
+    with suppress(Exception):
+        writer.close()
+
+
+class SelfHostedServer:
+    """Serve LBS and DAS for a fixed set of devices identified by their labels.
+
+    ``devices`` maps sub-serial (for example ``Q12345678``) to the 6-letter
+    verification code printed on the device. ``das_address`` is the LAN IP the
+    devices must use to reach this host. ``on_update`` is called (in the event
+    loop) with the sub-serial whenever a device's :class:`DeviceState` changes.
+    """
+
+    def __init__(
+        self,
+        devices: Mapping[str, str],
+        *,
+        das_address: str,
+        host: str | None = None,
+        lbs_port: int = DEFAULT_LBS_PORT,
+        das_port: int = DEFAULT_DAS_PORT,
+        keepalive: int = DEFAULT_KEEPALIVE,
+        on_update: Callable[[str], None] | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._sessions = {
+            serial: _Session(codec.share_key_for(serial, code), DeviceState(serial))
+            for serial, code in devices.items()
+        }
+        self.das_address = das_address
+        self.host = host
+        self.lbs_port = lbs_port
+        self.das_port = das_port
+        self.keepalive = keepalive
+        self._on_update = on_update
+        self._clock = clock
+        self._servers: list[asyncio.Server] = []
+        self._reported_unknown: set[str] = set()
+
+    # ------------------------------------------------------------------ lifecycle
+
+    async def start(self) -> None:
+        """Bind both listeners. Raises ``OSError`` if a port is unavailable."""
+        lbs = await asyncio.start_server(self._lbs_client, self.host, self.lbs_port)
+        try:
+            das = await asyncio.start_server(self._das_client, self.host, self.das_port)
+        except OSError:
+            lbs.close()
+            raise
+        self._servers = [lbs, das]
+        _LOGGER.info("EZVIZ self-hosted LBS :%s, DAS :%s", self.lbs_port, self.das_port)
+
+    async def stop(self) -> None:
+        """Close listeners and every device connection."""
+        for server in self._servers:
+            server.close()
+        for session in self._sessions.values():
+            if session.writer is not None:
+                _close(session.writer)
+            for future in session.pending.values():
+                future.cancel()
+        for server in self._servers:
+            with suppress(Exception):
+                await server.wait_closed()
+        self._servers = []
+
+    # ----------------------------------------------------------------- public API
+
+    def add_device(self, subserial: str, verification_code: str) -> DeviceState:
+        """Serve one more device; replaces the keys of an existing one."""
+        self.remove_device(subserial)
+        session = _Session(
+            codec.share_key_for(subserial, verification_code), DeviceState(subserial)
+        )
+        self._sessions[subserial] = session
+        return session.state
+
+    def remove_device(self, subserial: str) -> None:
+        """Stop serving a device and drop its connection, if any."""
+        session = self._sessions.pop(subserial, None)
+        if session is None:
+            return
+        if session.writer is not None:
+            _close(session.writer)
+        for future in session.pending.values():
+            future.cancel()
+
+    def state(self, subserial: str) -> DeviceState:
+        """Return the live state object of a configured device."""
+        return self._sessions[subserial].state
+
+    @property
+    def subserials(self) -> list[str]:
+        return list(self._sessions)
+
+    async def set_switch(
+        self,
+        subserial: str,
+        switch_type: int,
+        enabled: bool,
+        *,
+        timeout: float = COMMAND_TIMEOUT,
+    ) -> None:
+        """Set one switch (``SWITCH_RELAY``, ``SWITCH_STATUS_LED``, ...) and wait for the result."""
+        session = self._sessions[subserial]
+        async with session.lock:
+            writer, key = session.writer, session.session_key
+            if writer is None or key is None or writer.is_closing():
+                raise DeviceNotConnected(subserial)
+            session.sequence = session.sequence + 1 if session.sequence < 0x7FFFFFFF else 1000
+            sequence = session.sequence
+            future: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+            session.pending[sequence] = future
+            try:
+                writer.write(
+                    codec.encode_publish(
+                        f"/{subserial}/1100/18699",
+                        key,
+                        sequence,
+                        codec.switch_request(subserial, switch_type, enabled),
+                    )
+                )
+                await writer.drain()
+                result = await asyncio.wait_for(future, timeout)
+            finally:
+                session.pending.pop(sequence, None)
+        if result != 0:
+            raise DeviceCommandError(result)
+        # The device pushes the new state right after; apply it now so callers
+        # see a consistent value even if that push is delayed.
+        if session.state.switches.get(switch_type) != enabled:
+            session.state.switches[switch_type] = enabled
+            self._notify(subserial)
+
+    # ----------------------------------------------------------------- internals
+
+    def _notify(self, subserial: str) -> None:
+        if self._on_update is not None:
+            try:
+                self._on_update(subserial)
+            except Exception:
+                _LOGGER.exception("on_update callback failed")
+
+    async def _lbs_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        peer = writer.get_extra_info("peername")
+        try:
+            await asyncio.wait_for(self._lbs_dialog(reader, writer), HANDSHAKE_TIMEOUT)
+        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
+            _LOGGER.debug("LBS %s closed", peer)
+        except (ValueError, UnicodeDecodeError) as err:
+            _LOGGER.warning("LBS %s protocol error: %s", peer, err)
+        finally:
+            _close(writer)
+
+    async def _lbs_dialog(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        session: _Session | None = None
+        while True:
+            first, payload = await _read_frame(reader)
+            command = first >> 4
+            if command == 1:
+                session = await self._full_auth(reader, writer, payload)
+            elif command == 7:
+                session = await self._refresh(reader, writer, payload)
+            elif command == 10:
+                if session is None or session.session_key is None:
+                    raise ValueError("DAS lookup before authentication")
+                codec.das_redirect_request(payload, session.session_key)
+                writer.write(
+                    codec.das_redirect_response(
+                        session.session_key, self.das_address, self.das_port
+                    )
+                )
+                await writer.drain()
+                _LOGGER.debug(
+                    "LBS: %s redirected to %s:%s",
+                    session.state.subserial,
+                    self.das_address,
+                    self.das_port,
+                )
+                return
+            else:
+                raise ValueError(f"Unexpected LBS command {command}")
+            if session is None:
+                return
+
+    async def _full_auth(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
+    ) -> _Session | None:
+        request = codec.parse_full_auth_i(payload)
+        session = self._sessions.get(request.subserial)
+        if session is None or not request.verify(session.shared):
+            self._report_refused(request.subserial, "unknown device or bad signature")
+            return None
+        subserial = request.subserial
+        random_2 = os.urandom(1)[0]
+        writer.write(codec.full_auth_ii(subserial, session.shared, request.random_1, random_2))
+        await writer.drain()
+        first, payload = await _read_frame(reader)
+        if first >> 4 != 4:
+            raise ValueError(f"Expected AUTH-III, got command {first >> 4}")
+        random_3 = codec.parse_full_auth_iii(payload, subserial, session.shared, random_2)
+        randoms = bytes([request.random_1, random_2, random_3, os.urandom(1)[0]])
+        device_id = session.device_id or codec.new_device_id()
+        session_key = codec.new_session_key()
+        frame, master = codec.full_auth_iv(
+            subserial, session.shared, randoms, device_id, session_key
+        )
+        writer.write(frame)
+        await writer.drain()
+        session.device_id, session.master, session.session_key = device_id, master, session_key
+        _LOGGER.info("LBS: %s full authentication complete", subserial)
+        return session
+
+    async def _refresh(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
+    ) -> _Session | None:
+        refresh = codec.parse_refresh_i(payload)
+        session = self._sessions.get(refresh.subserial)
+        if session is None:
+            self._report_refused(refresh.subserial, "unknown device")
+            return None
+        random_a = self._refresh_challenge(session, refresh)
+        if random_a is None or session.master is None:
+            _LOGGER.info("LBS: %s has unknown keys, requesting full auth", refresh.subserial)
+            writer.write(codec.refresh_reject())
+            await writer.drain()
+            return None
+        random_b = os.urandom(1)[0]
+        session_key = codec.new_session_key()
+        writer.write(codec.refresh_ii(session.master, random_a, random_b, session_key))
+        await writer.drain()
+        first, payload = await _read_frame(reader)
+        if first >> 4 != 9:
+            raise ValueError(f"Expected refresh confirmation, got {first >> 4}")
+        codec.parse_refresh_iii(payload, session.master, random_b)
+        session.session_key = session_key
+        _LOGGER.info("LBS: %s fast re-authentication complete", refresh.subserial)
+        return session
+
+    def _report_refused(self, subserial: str, reason: str) -> None:
+        # Other EZVIZ devices redirected by a DNS override retry every few
+        # seconds; warn once per serial so they do not flood the log.
+        log = _LOGGER.debug if subserial in self._reported_unknown else _LOGGER.warning
+        self._reported_unknown.add(subserial)
+        log("LBS: refused %s (%s)", subserial, reason)
+
+    @staticmethod
+    def _refresh_challenge(session: _Session, refresh: codec.RefreshRequest) -> int | None:
+        if session.master is None or session.device_id != refresh.device_id:
+            return None
+        try:
+            plain = codec.decrypt(session.master, refresh.encrypted_random)
+        except ValueError:
+            return None
+        return plain[0] if len(plain) == 1 else None
+
+    async def _das_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        peer = writer.get_extra_info("peername")
+        session: _Session | None = None
+        try:
+            first, body = await asyncio.wait_for(_read_frame(reader), HANDSHAKE_TIMEOUT)
+            if first >> 4 != 1:
+                raise ValueError("Expected CONNECT")
+            session = self._das_accept(codec.parse_connect(body))
+            if session is None:
+                writer.write(codec.connack(codec.CONNACK_REAUTHENTICATE))
+                await writer.drain()
+                return
+            if session.writer is not None and session.writer is not writer:
+                _close(session.writer)
+            session.writer = writer
+            writer.write(codec.connack(codec.CONNACK_ACCEPTED))
+            await writer.drain()
+            state = session.state
+            state.connected = True
+            state.last_seen = self._clock()
+            self._notify(state.subserial)
+            _LOGGER.info("DAS: %s connected from %s", state.subserial, peer)
+            await self._das_loop(session, reader, writer)
+        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
+            _LOGGER.debug("DAS %s closed", peer)
+        except (ValueError, UnicodeDecodeError) as err:
+            _LOGGER.warning("DAS %s protocol error: %s", peer, err)
+            if session is not None and session.writer is writer:
+                # Undecryptable traffic: force a fresh LBS round next time.
+                session.session_key = None
+        finally:
+            _close(writer)
+            if session is not None and session.writer is writer:
+                session.writer = None
+                session.state.connected = False
+                for future in session.pending.values():
+                    if not future.done():
+                        future.set_exception(DeviceNotConnected(session.state.subserial))
+                self._notify(session.state.subserial)
+                _LOGGER.info("DAS: %s disconnected", session.state.subserial)
+
+    def _das_accept(self, packet: codec.ConnectPacket) -> _Session | None:
+        session = self._sessions.get(packet.username or "")
+        if session is None or session.session_key is None:
+            return None
+        if session.device_id != packet.client_id:
+            return None
+        if packet.will_payload is not None:
+            try:
+                info = json.loads(
+                    codec.decrypt(session.session_key, packet.will_payload).rstrip(b"\0")
+                )
+            except ValueError:
+                return None
+            if isinstance(info, dict):
+                session.state.info = info
+        return session
+
+    async def _das_loop(
+        self,
+        session: _Session,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        subserial = session.state.subserial
+        idle = max(self.keepalive * 2.5, 30)
+        last_message_id: int | None = None
+        while True:
+            first, body = await asyncio.wait_for(_read_frame(reader), idle)
+            key = session.session_key
+            if key is None:
+                raise ValueError("Session key revoked")
+            session.state.last_seen = self._clock()
+            command = first >> 4
+            if command == 8:  # SUBSCRIBE
+                message_id = int.from_bytes(body[:2], "big")
+                writer.write(codec.suback(message_id))
+                writer.write(
+                    codec.encode_publish(
+                        f"/{subserial}/1000/1",
+                        key,
+                        0,
+                        json.dumps({"KeepAlive": {"Interval": self.keepalive}}),
+                        version="2.0",
+                    )
+                )
+            elif command == 3:  # PUBLISH
+                publish = codec.decode_publish(first, body, key)
+                _LOGGER.debug(
+                    "DAS: %s <- %s seq=%s mid=%s dup=%s",
+                    subserial,
+                    publish.topic,
+                    publish.sequence,
+                    publish.message_id,
+                    bool(first & 0x08),
+                )
+                if publish.message_id is not None:
+                    if first & 0x08 or publish.message_id == last_message_id:
+                        _LOGGER.warning(
+                            "DAS: %s retransmitted %s (mid=%s): acknowledgement not accepted?",
+                            subserial,
+                            publish.topic,
+                            publish.message_id,
+                        )
+                    last_message_id = publish.message_id
+                    writer.write(codec.puback(publish.message_id))
+                self._handle_publish(session, publish, writer, key)
+            elif command == 12:  # PINGREQ
+                writer.write(codec.pingresp())
+            elif command == 14:  # DISCONNECT
+                return
+            else:
+                _LOGGER.debug("DAS: %s ignoring packet type %#x", subserial, first)
+            await writer.drain()
+
+    def _handle_publish(
+        self,
+        session: _Session,
+        publish: codec.DevicePublish,
+        writer: asyncio.StreamWriter,
+        key: bytes,
+    ) -> None:
+        subserial = session.state.subserial
+        topic = publish.command
+        if topic == TOPIC_SWITCH_REPORT:
+            changes = codec.parse_switch_report(publish.body)
+            if any(session.state.switches.get(k) != v for k, v in changes.items()):
+                session.state.switches.update(changes)
+                self._notify(subserial)
+        elif topic == TOPIC_SWITCH_RESULT:
+            future = session.pending.get(publish.sequence) if publish.sequence is not None else None
+            if future is not None and not future.done():
+                future.set_result(codec.parse_result(publish.body))
+        elif topic == TOPIC_TIME_QUERY:
+            writer.write(
+                codec.encode_publish(
+                    f"/{subserial}/1100/12320",
+                    key,
+                    publish.sequence or 0,
+                    codec.time_sync_response(int(self._clock())),
+                )
+            )
+        elif topic == TOPIC_NET_STATUS:
+            network = codec.parse_attributes(publish.body, "Adapter")
+            if network != session.state.network:
+                session.state.network = network
+                self._notify(subserial)
+        else:
+            _LOGGER.debug("DAS: %s %s %r", subserial, publish.topic, publish.body[:200])

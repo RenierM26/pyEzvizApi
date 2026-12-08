@@ -16,6 +16,7 @@ for new code and test hooks. See [HA compatibility](ha-compatibility.md) and
 | Device status and feature routing | `devices/camera.py; devices/factory.py; devices/features.py` |
 | Public client operations | `client.py → cloud/operations/{inventory,devices,controls,settings,intercom,recordings,capture}.py` |
 | MQTT and channel-99 push | `push/mqtt.py; push/longlink/` |
+| Cloud-free device server (LBS/DAS) | `selfhosted/` |
 | CLI flags and command dispatch | `cli/arguments.py; cli/main.py; cli/commands/` |
 | Cloud stream negotiation/framing | `streaming/cloud/bootstrap.py; streaming/cloud/protocol.py` |
 | Explicit experimental Talk routes and local/relay ownership | `streaming/talk.py` ([contract](talk-routes.md)); `streaming/local/hcnetsdk/talk.py`; private `streaming/cloud/_tts*` helpers |

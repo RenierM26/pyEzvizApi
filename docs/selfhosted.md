@@ -51,12 +51,15 @@ re-authentication with status 4, and the device performs a full
 authentication by itself.
 
 Serial and device ID travel in clear, so they never authorize a DAS session on
-their own. Each LBS authentication issues a key that admits exactly one DAS
-CONNECT, and that CONNECT must carry the `devinfo` Will encrypted with the key.
-CONNECTs without a Will, with an invalid Will or replaying a consumed key are
-answered with `0x0B`, which sends a genuine device back to the LBS; a
-CS-T30 does that and reconnects within a second. A new key retires the
-previous DAS connection, so stale traffic on it cannot revoke the new session.
+their own. Each LBS authentication issues a single-use key (a few recent ones
+are kept), and the next DAS CONNECT must carry the `devinfo` Will encrypted with
+one of them. CONNECTs without a Will, with an invalid Will or replaying a
+consumed key are answered with `0x0B`, which sends a genuine device back to the
+LBS; a CS-T30 does that and reconnects within a second. Issuing a key never
+touches the live DAS connection, which keeps the key it proved: only a proven
+CONNECT replaces it, so a replayed or lucky LBS exchange cannot drop the device.
+Commands pending on a replaced or stopped connection fail with
+`DeviceNotConnected`, and `stop()` reports devices as disconnected.
 
 Device topics handled: `/1100/12355` switch report (`Type` 14 relay, 3 status
 LED), `/1100/12354` network status, `/1100/12319` time query (answered on

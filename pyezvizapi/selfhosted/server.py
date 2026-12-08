@@ -32,6 +32,9 @@ DEFAULT_LBS_PORT = 8666
 DEFAULT_DAS_PORT = 8820
 DEFAULT_KEEPALIVE = 30
 MAX_FRAME = 65536
+# Unused LBS keys kept per device: a replayed authentication that happens to
+# succeed cannot displace the key the genuine device has just negotiated.
+MAX_PENDING_KEYS = 4
 HANDSHAKE_TIMEOUT = 10.0
 COMMAND_TIMEOUT = 10.0
 
@@ -83,11 +86,11 @@ class _Session:
     state: DeviceState
     device_id: bytes | None = None
     master: bytes | None = None
-    # Key issued by the latest LBS authentication. It authorizes exactly one
-    # DAS CONNECT (``connect_allowed``), which must prove it by carrying the
-    # encrypted devinfo Will; replays or key-less reconnects get CONNACK 0x0B.
-    session_key: bytes | None = None
-    connect_allowed: bool = False
+    # Keys issued by recent LBS authentications and not yet used. Each admits
+    # exactly one DAS CONNECT, which must prove it by carrying the encrypted
+    # devinfo Will; replays or key-less reconnects get CONNACK 0x0B. Issuing a
+    # key never touches the live connection, which keeps its own proven key.
+    pending_keys: list[bytes] = field(default_factory=list)
     connection: _Connection | None = None
     sequence: int = 1000
     pending: dict[int, asyncio.Future[int]] = field(default_factory=dict)
@@ -247,25 +250,29 @@ class SelfHostedServer:
 
     # ----------------------------------------------------------------- internals
 
-    @staticmethod
-    def _retire(session: _Session) -> None:
-        """Drop the active DAS connection; its handler sees a closed socket."""
+    def _retire(self, session: _Session, *, publish: bool = True) -> None:
+        """Drop the active DAS connection and fail its pending commands.
+
+        Its handler then sees a closed socket and leaves the session alone.
+        ``publish`` reports the disconnection (skipped when a proven connection
+        replaces it at once).
+        """
         connection, session.connection = session.connection, None
         if connection is not None:
             _close(connection.writer)
         for future in session.pending.values():
             if not future.done():
-                future.cancel()
-
-    def _issue_key(self, session: _Session, session_key: bytes) -> None:
-        """Rotate the session key: the old DAS connection can no longer be trusted."""
-        had_connection = session.connection is not None
-        self._retire(session)
-        session.session_key = session_key
-        session.connect_allowed = True
-        if had_connection:
+                future.set_exception(DeviceNotConnected(session.state.subserial))
+        if connection is not None and session.state.connected:
             session.state.connected = False
-            self._notify(session.state.subserial)
+            if publish:
+                self._notify(session.state.subserial)
+
+    @staticmethod
+    def _issue_key(session: _Session, session_key: bytes) -> None:
+        """Offer a new single-use key for the next DAS CONNECT; the live link stays."""
+        session.pending_keys.append(session_key)
+        del session.pending_keys[:-MAX_PENDING_KEYS]
 
     def _notify(self, subserial: str) -> None:
         if self._on_update is not None:
@@ -298,14 +305,11 @@ class SelfHostedServer:
             elif command == 7:
                 session = await self._refresh(reader, writer, payload)
             elif command == 10:
-                if session is None or session.session_key is None:
+                if session is None or not session.pending_keys:
                     raise ValueError("DAS lookup before authentication")
-                codec.das_redirect_request(payload, session.session_key)
-                writer.write(
-                    codec.das_redirect_response(
-                        session.session_key, self.das_address, self.das_port
-                    )
-                )
+                key = session.pending_keys[-1]  # issued on this connection
+                codec.das_redirect_request(payload, key)
+                writer.write(codec.das_redirect_response(key, self.das_address, self.das_port))
                 await writer.drain()
                 _LOGGER.debug(
                     "LBS: %s redirected to %s:%s",
@@ -404,14 +408,15 @@ class SelfHostedServer:
             first, body = await asyncio.wait_for(_read_frame(reader), HANDSHAKE_TIMEOUT)
             if first >> 4 != 1:
                 raise ValueError("Expected CONNECT")
-            session = self._das_accept(codec.parse_connect(body))
-            if session is None or session.session_key is None:
+            accepted = self._das_accept(codec.parse_connect(body))
+            if accepted is None:
                 writer.write(codec.connack(codec.CONNACK_REAUTHENTICATE))
                 await writer.drain()
                 return
-            # The CONNECT proved the current key: only now replace the old link.
-            self._retire(session)
-            connection = _Connection(writer, session.session_key)
+            session, key = accepted
+            # The CONNECT proved a fresh key: only now replace the old link.
+            self._retire(session, publish=False)
+            connection = _Connection(writer, key)
             session.connection = connection
             writer.write(codec.connack(codec.CONNACK_ACCEPTED))
             await writer.drain()
@@ -437,27 +442,28 @@ class SelfHostedServer:
                 self._notify(session.state.subserial)
                 _LOGGER.info("DAS: %s disconnected", session.state.subserial)
 
-    def _das_accept(self, packet: codec.ConnectPacket) -> _Session | None:
-        """Return the session only for a CONNECT that proves the current, unused key."""
+    def _das_accept(self, packet: codec.ConnectPacket) -> tuple[_Session, bytes] | None:
+        """Return the session and key for a CONNECT that proves an unused key."""
         session = self._sessions.get(packet.username or "")
         if (
             self._closing
             or session is None
-            or session.session_key is None
-            or not session.connect_allowed
             or session.device_id != packet.client_id
             or packet.will_payload is None
         ):
             return None
-        try:
-            info = json.loads(codec.decrypt(session.session_key, packet.will_payload).rstrip(b"\0"))
-        except ValueError:
-            return None
-        if not isinstance(info, dict):
-            return None
-        session.connect_allowed = False  # one CONNECT per key: replays are refused
-        session.state.info = info
-        return session
+        for key in reversed(session.pending_keys):
+            try:
+                info = json.loads(codec.decrypt(key, packet.will_payload).rstrip(b"\0"))
+            except ValueError:
+                continue
+            if not isinstance(info, dict):
+                continue
+            # One CONNECT per key, and older keys are superseded: replays fail.
+            session.pending_keys.clear()
+            session.state.info = info
+            return session, key
+        return None
 
     async def _das_loop(
         self,

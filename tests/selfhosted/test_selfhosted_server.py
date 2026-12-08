@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-import contextlib
 import json
 import os
 import socket
@@ -516,29 +515,80 @@ def test_unproven_or_replayed_connect_cannot_replace_live_session() -> None:
     _run(scenario)
 
 
-def test_key_rotation_retires_old_connection_without_revoking_new_key() -> None:
+def test_key_rotation_keeps_live_link_until_new_key_is_proven() -> None:
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        await plug.authenticate()
+        await plug.connect()
+        old_reader, old_key = plug.reader, plug.session_key
+        assert old_reader is not None
+        await plug.authenticate()  # fast re-auth issues a new key while DAS is open
+        assert plug.lbs_log == ["full", "refresh"]
+        new_key = plug.session_key
+        assert new_key != old_key
+        state = server.state(SERIAL)
+        assert state.connected  # an unproven key never retires the live link
+        # Traffic under the old key on the old link is still served normally.
+        plug.session_key, plug.relay = old_key, True
+        await plug.publish("/1100/12355", 5, plug.report())
+        await _until(lambda: state.switches.get(SWITCH_RELAY) is True)
+        # Proving the new key replaces the old link.
+        plug.session_key = new_key
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+        # Old link: the PUBACK for the stale publish, then the server closes it.
+        assert await old_reader.read() == codec.puback(plug.mid)
+        assert state.connected
+        plug.run()
+        await server.set_switch(SERIAL, SWITCH_RELAY, False)
+        assert plug.relay is False
+
+    _run(scenario)
+
+
+def test_replayed_lbs_authentication_cannot_drop_or_displace_session() -> None:
+    """A replayed refresh that guesses random_b gets a key it cannot use."""
+
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        await plug.authenticate()
+        await plug.connect()
+        plug.run()
+        replayer = FakePlug(plug.lbs_port)
+        replayer.device_id, replayer.master = plug.device_id, plug.master
+        await replayer.authenticate()  # stands in for a lucky replay
+        assert server.state(SERIAL).connected
+        await server.set_switch(SERIAL, SWITCH_RELAY, True)
+        assert plug.relay
+        # The genuine device re-authenticates; a replay right after must not
+        # displace the key it is about to prove.
+        await plug.close()
+        await plug.authenticate()
+        await replayer.authenticate()
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+
+    _run(scenario)
+
+
+def test_pending_command_fails_with_device_not_connected() -> None:
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        await plug.authenticate()
+        await plug.connect()  # the plug never answers commands here
+        command = asyncio.ensure_future(server.set_switch(SERIAL, SWITCH_RELAY, True))
+        await asyncio.sleep(0.05)
+        server.remove_device(SERIAL)
+        with pytest.raises(DeviceNotConnected):
+            await command
+
+    _run(scenario)
+
+
+def test_stop_publishes_disconnected_state() -> None:
     async def scenario(server: SelfHostedServer, plug: FakePlug, updates: list[str]) -> None:
         await plug.authenticate()
         await plug.connect()
-        old_writer, old_key = plug.writer, plug.session_key
-        assert old_writer is not None
-        await plug.authenticate()  # fast re-auth rotates the key while DAS is open
-        assert plug.lbs_log == ["full", "refresh"]
-        assert plug.session_key != old_key
+        assert server.state(SERIAL).connected
+        updates.clear()
+        await server.stop()
         assert not server.state(SERIAL).connected
-        # A stale publish under the old key arrives late on the old socket.
-        new_key = plug.session_key
-        plug.session_key = old_key
-        with contextlib.suppress(ConnectionError):
-            await plug.publish("/1100/12355", 5, plug.report())
-        plug.session_key = new_key
-        old_writer.close()
-        await asyncio.sleep(0.05)
-        assert await plug.connect() == codec.CONNACK_ACCEPTED
-        plug.run()
-        await server.set_switch(SERIAL, SWITCH_RELAY, True)
-        assert plug.relay
-        assert updates.count(SERIAL) >= 2
+        assert updates == [SERIAL]
 
     _run(scenario)
 

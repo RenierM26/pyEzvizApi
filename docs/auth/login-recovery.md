@@ -27,6 +27,31 @@ fields, with at most two redirects per password attempt. Codes, credentials,
 key rejection and lockouts are not automatically retried. Raw `1226` indicates
 incorrect account/password; it does not identify why a server rejected them.
 
+## Saved-session refresh and regional handoff
+
+Refresh sends the same encoded terminal name (\`cuName\`) as password login.
+For a saved international EZVIZ session on a vendor API host, the request
+includes \`checkRedirect=true\`. A business-code \`1100\` response can supply
+\`loginArea.apiDomain\` and \`fromRegion\`. The SDK sends at most one follow-up
+refresh to a different trusted EZVIZ hostname over HTTPS, passing \`fromRegion\`.
+It never follows HTTP redirects or forwards the refresh token to an arbitrary
+host. Accounts configured on custom origins and Beans View do not opt into
+this regional handoff.
+
+On success, the SDK saves the destination and the new credential pair before
+rediscovering services. It discards discovery from the old region; if the new
+discovery call fails, the rotated credentials remain current. Failure to
+complete the handoff does not change the source token or retry a password.
+An initial HTTP or business-code 401/403 falls back to password login only if
+both account and password are available; otherwise it raises
+\`EzvizAuthTokenExpired\`.
+
+The form and two-hop sequence were traced in EZVIZ Android 7.6.9.1104
+(\`UserApi.refreshSessionV3WithRedirect\`, \`RefreshSessionUtil\`, and
+\`RedirectHandler\`). The SDK does not reproduce the app's repeated target
+attempts or UI/analytics actions. The handoff is tested offline, not confirmed
+with a live migrating account.
+
 ## MFA challenge, request, submission and resend
 
 `login` and `enable_channel99` accept these keyword-only options:

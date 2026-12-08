@@ -1478,12 +1478,17 @@ class EzvizClient:
             return True
 
     def get_service_urls(self) -> Any:
-        """Get Ezviz service urls."""
+        """Get EZVIZ service URLs, refreshing expired credentials if needed."""
+        return self._get_service_urls(retry_401=True)
+
+    def _get_service_urls(self, *, retry_401: bool = False) -> JsonDict:
         if not self._token.get("session_id"):
             raise PyEzvizError("No Login token present!")
 
         try:
-            json_output = self._request_json("GET", API_ENDPOINT_SERVER_INFO)
+            json_output = self._request_json(
+                "GET", API_ENDPOINT_SERVER_INFO, retry_401=retry_401, allow_redirects=False
+            )
         except requests.ConnectionError as err:  # pragma: no cover - keep behavior
             raise InvalidURL("A Invalid URL or Proxy error occurred") from err
         if not self._meta_ok(json_output):
@@ -3554,9 +3559,10 @@ class EzvizClient:
                 refresh_credentials(
                     self._session,
                     cast(dict[str, Any], self._token),
-                    bounded_request_timeout(self._timeout),
+                    self._timeout,
                     self._notify_token_updated,
-                    self.get_service_urls,
+                    # Discovery must not refresh the just-issued credential.
+                    self._get_service_urls,
                     feature_code=self.feature_code,
                 )
             except EzvizAuthTokenExpired:

@@ -15,6 +15,18 @@ from typing import Any, Protocol
 from pyezvizapi.exceptions import EzvizPushFatalError
 from pyezvizapi.push.longlink import codec as wire
 
+# libezLongLink's connection loop reports these as session-authentication failure.
+_SESSION_REJECTIONS = frozenset({1, 5})
+
+
+class LongLinkSessionRejected(EzvizPushFatalError):
+    """An explicit session rejection before any ambiguous device creation."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(
+            f"Push authentication rejected (status {status}); reauthentication required"
+        )
+
 
 class Exchange(Protocol):
     def exchange(self, frame: bytes) -> tuple[int, bytes]:
@@ -68,6 +80,8 @@ def authenticate(
                     save(dict(state))
                     # Retry on a fresh connection, never on this failed socket.
                     raise
+                if error.status in _SESSION_REJECTIONS:
+                    raise LongLinkSessionRejected(error.status) from error
                 raise EzvizPushFatalError(
                     f"Cached push credentials rejected (status {error.status}); recovery required"
                 ) from error
@@ -102,6 +116,8 @@ def authenticate(
                 payload, serial, shared, bytes([n1, n2, n3])
             )
     except wire.AuthenticationRejected as error:
+        if error.status in _SESSION_REJECTIONS and state.get("phase") != "creation_pending":
+            raise LongLinkSessionRejected(error.status) from error
         raise EzvizPushFatalError(
             f"Push authentication rejected (status {error.status}); reauthentication required"
         ) from error

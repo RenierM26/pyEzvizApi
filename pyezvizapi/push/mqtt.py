@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 import logging
 from threading import RLock
 from typing import Any, TypedDict, cast
@@ -45,7 +46,7 @@ from pyezvizapi.exceptions import (
     HTTPError,
     PyEzvizError,
 )
-from pyezvizapi.push.longlink.profile import profile_for_token, synchronize_http_headers
+from pyezvizapi.push.longlink.profile import synchronize_http_headers
 from pyezvizapi.push.longlink.session import Channel99Session
 from pyezvizapi.push.longlink.worker import PushWorker
 from pyezvizapi.push.notifications import EXT_FIELD_NAMES, EXT_INT_FIELDS, decode_notification
@@ -100,6 +101,38 @@ def _registration_accepted(response: requests.Response) -> bool:
     raise EzvizPushFatalError("Channel-99 registration rejected")
 
 
+@dataclass(repr=False)
+class _Channel99Attempt:
+    """Identity and rotating credential binding, accessed under the token lock."""
+
+    identity: tuple[object, ...]
+    region: str
+    session_id: str
+    refreshed: bool = False
+
+    @staticmethod
+    def identity_for(token: dict[str, Any]) -> tuple[object, ...]:
+        return (
+            token.get("brand", "ezviz"),
+            token.get("push_profile"),
+            token.get("user_id"),
+            token.get("feature_code"),
+        )
+
+    def current(self, token: dict[str, Any]) -> bool:
+        return (
+            self.identity_for(token) == self.identity
+            and token.get("api_url") == self.region
+            and token.get("session_id") == self.session_id
+        )
+
+    def adopt(self, token: dict[str, Any], *, refreshed: bool = False) -> None:
+        if self.identity_for(token) != self.identity:
+            raise PyEzvizError("Push credentials changed; reconnect required")
+        self.region, self.session_id = token["api_url"], token["session_id"]
+        self.refreshed |= refreshed
+
+
 class MQTTClient:
     """MQTT client for Ezviz push notifications.
 
@@ -143,7 +176,7 @@ class MQTTClient:
                 Must include:
                     - 'username': Ezviz account username (The account aliase or generated one.)
                     - 'session_id': session token for API access
-                    - 'service_urls': channel-99 pushDasDomain/pushDasPort discovery
+                Optional cached 'service_urls' are rediscovered by the worker if absent.
             timeout (int, optional): HTTP request timeout in seconds. Defaults to DEFAULT_TIMEOUT.
             session (requests.Session): Pre-configured requests session for HTTP calls.
             on_message_callback (Callable[[dict[str, Any]], None], optional): Optional callback function
@@ -160,7 +193,6 @@ class MQTTClient:
             PyEzvizError: If the provided token is missing required fields.
         """
         self._profile = channel99_profile(token or {})
-        self._brand = (token or {}).get("brand", "ezviz")
         if not token or not token.get("username"):
             raise PyEzvizError(
                 "Ezviz internal username is required. Ensure EzvizClient.login() was called first."
@@ -235,7 +267,11 @@ class MQTTClient:
             raise PyEzvizError("Channel-99 requires on_token_updated to durably save the token")
         token = cast(dict[str, Any], self._token)
         with self._token_lock:
-            validated_push_serial(token, self._profile, feature_code=self._feature_code)
+            # Rotation can persist before discovery succeeds. Permit an absent
+            # cache, but still reject malformed saved endpoints before starting.
+            validated_push_serial(
+                token, self._profile, feature_code=self._feature_code, require_discovery=False
+            )
 
         def save_token(snapshot: dict[str, Any]) -> None:
             assert self._on_token_updated is not None
@@ -246,97 +282,115 @@ class MQTTClient:
                     "Failed to persist channel-99 credentials"
                 ) from error
 
-        def new_session() -> Channel99Session:
-            # Logins may replace discovery or the user; bind each attempt to one
-            # identity and HTTPS credential. An obsolete attempt must neither
-            # overwrite current state nor turn a stale rejection into a fatal error.
-            with self._token_lock:
-                serial = validated_push_serial(
-                    token, self._profile, feature_code=self._feature_code
-                )
-                user_id = token["user_id"]
-                session_id = cast(str, token["session_id"])
-                state = deepcopy(token.get("push_state", {}))
-                if not isinstance(state, dict):
-                    raise PyEzvizError("Invalid saved push state")
-
-                def same_identity() -> bool:
-                    return (
-                        token.get("brand", "ezviz") == self._brand
-                        and token.get("push_profile") == self._profile.name
-                        and token.get("user_id") == user_id
-                        and token.get("feature_code") == self._feature_code
-                    )
-
-                def current() -> bool:
-                    with self._token_lock:
-                        return same_identity() and token.get("session_id") == session_id
-
-                def adopt_session(rotated_session_id: str) -> None:
-                    """Keep this attempt current after its own HTTPS refresh."""
-                    nonlocal session_id
-                    with self._token_lock:
-                        if not same_identity() or token.get("session_id") != rotated_session_id:
-                            raise PyEzvizError("Push credentials changed; reconnect required")
-                        session_id = rotated_session_id
-
-                def credentials_input() -> str:
-                    with self._token_lock:
-                        if not current():
-                            raise PyEzvizError("Push credentials changed; reconnect required")
-                        return session_id
-
-                def save(snapshot: dict[str, Any]) -> None:
-                    with self._token_lock:
-                        if not current():
-                            raise PyEzvizError("Push credentials changed; reconnect required")
-                        # Stage a detached snapshot: a failed pre-allocation save
-                        # must not poison the shared token with creation_pending.
-                        # After allocation, the previously committed pending guard
-                        # remains in place if saving the returned device keys fails.
-                        committed_state = deepcopy(snapshot)
-                        candidate = deepcopy(dict(token))
-                        candidate["push_state"] = deepcopy(committed_state)
-                        save_token(candidate)
-                        if not current():
-                            raise PyEzvizError("Push credentials changed; reconnect required")
-                        token["push_state"] = committed_state
-
-                return Channel99Session(
-                    _push_endpoint(token.get("service_urls", {})),
-                    serial,
-                    credentials_input,
-                    state,
-                    save,
-                    self._handle_payload,
-                    prepare=lambda: self._prepare_channel99(
-                        token, save_token, current, adopt_session
-                    ),
-                    is_current=current,
-                )
-
         if self._push_worker is None:
-            self._push_worker = PushWorker(new_session)
+            self._push_worker = PushWorker(lambda: self._new_channel99_session(token, save_token))
         self._push_worker.start()
+
+    def _new_channel99_session(
+        self, token: dict[str, Any], save_token: Callable[[dict[str, Any]], None]
+    ) -> Channel99Session:
+        # A previous refresh may have committed a new region before discovery
+        # failed. Validate identity now, then retry missing discovery in run().
+        with self._token_lock:
+            serial = validated_push_serial(
+                token, self._profile, feature_code=self._feature_code, require_discovery=False
+            )
+            attempt = _Channel99Attempt(
+                _Channel99Attempt.identity_for(token), token["api_url"], token["session_id"]
+            )
+            state = deepcopy(token.get("push_state", {}))
+            endpoint = _push_endpoint(token["service_urls"]) if "service_urls" in token else None
+
+        def current() -> bool:
+            with self._token_lock:
+                return attempt.current(token)
+
+        def prepare() -> tuple[str, int] | None:
+            self._prepare_channel99(
+                token, save_token, current, lambda: attempt.adopt(token, refreshed=True)
+            )
+            with self._token_lock:
+                return self._channel99_endpoint(token, save_token) if current() else None
+
+        def credentials_input() -> str:
+            with self._token_lock:
+                if not current():
+                    raise PyEzvizError("Push credentials changed; reconnect required")
+                return attempt.session_id
+
+        def save(snapshot: dict[str, Any]) -> None:
+            with self._token_lock:
+                if not current():
+                    raise PyEzvizError("Push credentials changed; reconnect required")
+                # A failed pre-allocation save must not poison the shared token.
+                # A failed post-allocation save must leave creation_pending intact.
+                committed_state = deepcopy(snapshot)
+                candidate = deepcopy(token)
+                candidate["push_state"] = deepcopy(committed_state)
+                save_token(candidate)
+                if not current():
+                    raise PyEzvizError("Push credentials changed; reconnect required")
+                token["push_state"] = committed_state
+
+        def recover_auth(cancelled: Callable[[], bool]) -> tuple[str, int] | None:
+            return self._recover_channel99_auth(token, attempt, save_token, cancelled)
+
+        return Channel99Session(
+            endpoint,
+            serial,
+            credentials_input,
+            state,
+            save,
+            self._handle_payload,
+            prepare=prepare,
+            is_current=current,
+            recover_auth=recover_auth if self._profile is ANDROID_PROFILE else None,
+        )
+
+    def _recover_channel99_auth(
+        self,
+        token: dict[str, Any],
+        attempt: _Channel99Attempt,
+        save_token: Callable[[dict[str, Any]], None],
+        cancelled: Callable[[], bool],
+    ) -> tuple[str, int] | None:
+        with self._token_lock:
+            if cancelled() or attempt.identity_for(token) != attempt.identity:
+                return None
+            if not attempt.current(token):
+                if not token.get("session_id"):
+                    return None
+                # Polling already supplied new credentials for the same push
+                # identity. Use them without another HTTP refresh.
+                validated_push_serial(
+                    token, self._profile, feature_code=self._feature_code, require_discovery=False
+                )
+                attempt.adopt(token)
+            elif attempt.refreshed:
+                raise EzvizPushFatalError(
+                    "Channel-99 session rejected after refresh; reauthentication required"
+                )
+            else:
+                self._refresh_channel99(
+                    self._channel99_http_session(token),
+                    token,
+                    save_token,
+                    lambda: attempt.adopt(token, refreshed=True),
+                )
+            return None if cancelled() else self._channel99_endpoint(token, save_token)
 
     def _prepare_channel99(
         self,
         token: dict[str, Any],
         save_token: Callable[[dict[str, Any]], None],
         is_current: Callable[[], bool] | None = None,
-        adopt_session: Callable[[str], None] | None = None,
+        adopt_session: Callable[[], None] | None = None,
     ) -> None:
         """Register push, refreshing rejected HTTPS credentials once per attempt."""
-        # Isolate requests state from the owner's concurrent polling requests.
         with self._token_lock:
-            session = isolated_session(self._session)
-            synchronize_http_headers(
-                session.headers,
-                self._profile,
-                token["session_id"],
-                scope="profile",
-                feature_code=self._feature_code,
-            )
+            if is_current is not None and not is_current():
+                return
+            session = self._channel99_http_session(token)
         for attempt in range(2):
             with self._token_lock:
                 if is_current is not None and not is_current():
@@ -360,52 +414,91 @@ class MQTTClient:
                             if is_current is None or is_current():
                                 token["push_register_json"] = marker
                 return
-            if attempt or not token.get("rf_session_id"):
-                raise EzvizPushFatalError("Channel-99 session expired; reauthentication required")
-            try:
-                with self._token_lock:
-                    # Polling may have rotated the credential while registration
-                    # was in flight. Leave that superseded attempt to the worker
-                    # rather than refreshing the replacement credential again.
-                    if is_current is not None and not is_current():
-                        return
-
-                    def notify() -> None:
-                        # Keep the polling transport current even if persistence fails.
-                        synchronize_http_headers(
-                            self._session.headers,
-                            profile_for_token(token),
-                            token["session_id"],
-                            scope="session",
-                        )
-                        if adopt_session is not None:
-                            adopt_session(cast(str, token["session_id"]))
-                        save_token(deepcopy(token))
-
-                    refresh_credentials(
-                        session,
-                        token,
-                        self._timeout,
-                        notify,
-                        lambda: discover_services(session, token, self._timeout),
-                        feature_code=self._feature_code,
-                    )
-            except (EzvizAuthTokenExpired, RefreshRejected) as error:
-                raise EzvizPushFatalError(
-                    "Channel-99 session expired; reauthentication required"
-                ) from error
-            except HTTPError as error:
-                cause = error.__cause__
-                if (
-                    isinstance(cause, requests.HTTPError)
-                    and cause.response is not None
-                    and 400 <= cause.response.status_code < 500
-                    and not is_temporary_status(cause.response.status_code)
-                ):
+            with self._token_lock:
+                # A polling login may have rotated the credential while the
+                # update was in flight. Do not refresh the replacement again.
+                if is_current is not None and not is_current():
+                    return
+                if attempt:
                     raise EzvizPushFatalError(
-                        "Channel-99 refresh rejected; reauthentication required"
-                    ) from error
-                raise
+                        "Channel-99 session expired; reauthentication required"
+                    )
+                self._refresh_channel99(session, token, save_token, adopt_session)
+
+    def _channel99_http_session(self, token: dict[str, Any]) -> requests.Session:
+        """Borrow HTTP transport without changing the polling request state."""
+        session = isolated_session(self._session)
+        synchronize_http_headers(
+            session.headers,
+            self._profile,
+            token["session_id"],
+            scope="profile",
+            feature_code=self._feature_code,
+        )
+        return session
+
+    def _channel99_endpoint(
+        self, token: dict[str, Any], save_token: Callable[[dict[str, Any]], None]
+    ) -> tuple[str, int]:
+        if "service_urls" in token:
+            return _push_endpoint(token["service_urls"])
+        # A handoff commits credentials before discovery. Retry a failed
+        # discovery with those credentials, never the previous region's LBS.
+        urls = discover_services(self._channel99_http_session(token), token, self._timeout)
+        endpoint = _push_endpoint(urls)
+        save_token({**deepcopy(token), "service_urls": deepcopy(urls)})
+        token["service_urls"] = urls
+        return endpoint
+
+    def _refresh_channel99(
+        self,
+        session: requests.Session,
+        token: dict[str, Any],
+        save_token: Callable[[dict[str, Any]], None],
+        adopt_session: Callable[[], None] | None,
+    ) -> None:
+        """Refresh under the token lock without a password-login fallback."""
+        if not token.get("rf_session_id"):
+            raise EzvizPushFatalError("Channel-99 session expired; reauthentication required")
+        rotated = False
+
+        def notify() -> None:
+            nonlocal rotated
+            # Keep polling headers current even if persistence fails.
+            synchronize_http_headers(
+                self._session.headers, self._profile, token["session_id"], scope="session"
+            )
+            if adopt_session is not None:
+                adopt_session()
+            rotated = True
+            save_token(deepcopy(token))
+
+        def discover() -> dict[str, Any]:
+            urls = discover_services(session, token, self._timeout)
+            _push_endpoint(urls)
+            return urls
+
+        try:
+            refresh_credentials(
+                session, token, self._timeout, notify, discover, feature_code=self._feature_code
+            )
+        except (EzvizAuthTokenExpired, RefreshRejected) as error:
+            raise EzvizPushFatalError(
+                "Channel-99 session expired; reauthentication required"
+            ) from error
+        except HTTPError as error:
+            cause = error.__cause__
+            if (
+                not rotated
+                and isinstance(cause, requests.HTTPError)
+                and cause.response is not None
+                and 400 <= cause.response.status_code < 500
+                and not is_temporary_status(cause.response.status_code)
+            ):
+                raise EzvizPushFatalError(
+                    "Channel-99 refresh rejected; reauthentication required"
+                ) from error
+            raise
 
     # ------------------------------------------------------------------
     # MQTT callbacks

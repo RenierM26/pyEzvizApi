@@ -63,7 +63,7 @@ For accounts on `api.ys7.com`, construct `EzvizClient(account, password,
 brand="ezviz-cn")`; setting `url=` alone does not select the mainland
 login protocol. Use a separate private token store. The saved token restores
 the brand, not a legacy password-version override. See [mainland login and
-push](channel99.md#mainland-china-accounts) for v4/v3 selection and terminal
+push](channel99.md#mainland-china-accounts) for rollout-based route selection and trusted-device
 verification limits.
 
 ### Beans View accounts

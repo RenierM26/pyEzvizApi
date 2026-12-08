@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument(
         "--check-rollout",
         action="store_true",
-        help="check the public v4 account-form rollout only; no login",
+        help="check the signed-out login rollout flags only; no login",
     )
     args = parser.parse_args(argv)
     if args.check_key:

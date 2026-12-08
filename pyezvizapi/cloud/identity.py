@@ -20,6 +20,7 @@ from pyezvizapi.exceptions import EzvizPushFatalError, PyEzvizError
 
 Brand = Literal["ezviz", "beansview", "ezviz-cn"]
 LoginApi = Literal["v3", "v4", "v5", "v6"]
+_SelectedLoginApi = Literal["auto", "v3", "v4", "v5", "v6"]
 
 
 class _BrandProfiles(NamedTuple):
@@ -69,12 +70,12 @@ def resolve_brand(token: Mapping[str, object], requested: Brand | None = None) -
     return brand
 
 
-def login_api_for_brand(brand: Brand, requested: LoginApi | None) -> LoginApi:
+def login_api_for_brand(brand: Brand, requested: LoginApi | None) -> _SelectedLoginApi:
     """Never infer a weaker password route from a network or verification failure."""
     if brand == "ezviz-cn":
         if requested is not None and requested not in ("v3", "v4"):
             raise PyEzvizError("Mainland login_api must be v4 or explicitly v3")
-        return requested or "v4"
+        return requested or "auto"
     if requested is not None and requested not in ("v5", "v6"):
         raise PyEzvizError("login_api must be v5 or v6")
     return requested or "v6"

@@ -160,14 +160,21 @@ def validate_saved_mainland_credentials(token: Mapping[str, object]) -> None:
                 raise PyEzvizError("Invalid saved mainland credential fields")
 
 
-def mainland_terminal_challenge() -> EzvizAuthVerificationCode:
+def mainland_terminal_challenge(*, trusted_device: bool = False) -> EzvizAuthVerificationCode:
     # Terminal verification may involve a temporary accessToken, terminal list or SMS
     # flow. None is a login credential. Never infer a recipient from the account name.
+    message = (
+        "Mainland terminal verification required. The SDK can explicitly request a "
+        "trusted-device code for this attempt; the owner must read and enter it."
+        if trusted_device
+        else "Mainland terminal verification required. Use the official app for verification; "
+        "if you already have a login code, retry with its matching MFA channel."
+    )
     return EzvizAuthVerificationCode(
-        "Mainland terminal verification required. Use the official app for verification; "
-        "if you already have a login code, retry with its matching MFA channel.",
+        message,
         code=6002,
         reason="security_verification_required",
+        available_channels=(4,) if trusted_device else (),
     )
 
 
@@ -233,12 +240,15 @@ def _request_refresh(
     *,
     refresh_header: str | None = None,
 ) -> dict[str, Any]:
+    options: dict[str, Any] = (
+        {"headers": {"refreshSession": refresh_header}} if refresh_header is not None else {}
+    )
     response = budgeted_http_call(
         session,
         "put",
         url=f"https://{host}{API_ENDPOINT_REFRESH_SESSION_ID}",
         data=data,
-        **({"headers": {"refreshSession": refresh_header}} if refresh_header is not None else {}),
+        **options,
         allow_redirects=False,
         timeout=bounded_request_timeout(timeout),
     )

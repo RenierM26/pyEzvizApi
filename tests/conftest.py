@@ -30,7 +30,7 @@ def offline_login_public_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(
         "pyezvizapi.client.fetch_login_public_key", lambda *args, **kwargs: LOGIN_PUBLIC_KEY
     )
-    monkeypatch.setattr("pyezvizapi.client.check_rollout", lambda **_: {"rollout": "absent"})
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", lambda **_: {"status": "rollout_checked", "rollout": "absent"})
     yield
 
 

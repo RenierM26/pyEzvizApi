@@ -29,7 +29,7 @@ def add_account_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--login-api",
         choices=("v3", "v4", "v5", "v6"),
-        help="Password login version (ezviz-cn: v4 or explicit legacy v3; others: v6 or v5)",
+        help="Password login version (ezviz-cn: rollout by default, or pin v4/v3; others: v6 or v5)",
     )
 
 

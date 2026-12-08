@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 from typing import Any
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
@@ -368,11 +369,13 @@ def test_v4_automatically_selects_one_form(monkeypatch, wire, response, wrapped)
         client.enable_channel99()
     assert exc.value.code == 1226
     factory.assert_called_once_with(HOST, timeout=2)
-    conn.request.assert_called_once_with(
-        "GET",
-        "/v3/configurations/gray/info?grayTypes=302634&userConfig=",
-        headers={"Accept": "application/json"},
-    )
+    conn.request.assert_called_once()
+    method, target = conn.request.call_args.args
+    assert (method, urlsplit(target).path) == ("GET", "/v3/configurations/gray/info")
+    assert parse_qs(urlsplit(target).query, keep_blank_values=True) == {
+        "grayTypes": ["304,340,302634"],
+        "userConfig": [""],
+    }
     conn.close.assert_called_once_with()
     assert paths(sent) == [("GET", "/v3/users/publickey"), ("POST", "/v3/users/login/v4")]
     form = parse_qs(sent[-1].body)
@@ -384,3 +387,319 @@ def test_v4_automatically_selects_one_form(monkeypatch, wire, response, wrapped)
     digest, epoch = decrypt_login_password(form["password"][0]).split(",")
     assert digest == DIGEST and epoch.isdigit()
     assert "pushRegisterJson" in form
+
+
+@pytest.mark.parametrize(
+    ("flags", "pin", "version", "wrapped"),
+    [
+        ({"302634": 0, "304": 1, "340": 1}, None, "v2", False),
+        ({"302634": 0, "304": 0, "340": 1}, None, "v3", False),
+        ({"302634": 0, "340": 1}, None, "v3", False),
+        ({"302634": 0, "304": 0, "340": 2}, None, "v4", False),
+        ({"302634": 0, "304": 1, "340": 1}, "v4", "v4", False),
+        ({"302634": 1, "304": 1, "340": 1}, None, "v4", True),
+        ({"304": 1, "340": 1}, None, "v4", True),
+        ({"302634": 0, "304": False, "340": 1}, None, "v4", True),
+        ({"302634": 0, "304": 0, "340": "unknown"}, None, "v4", True),
+    ],
+)
+def test_mainland_route_precedence_from_one_batch(monkeypatch, wire, flags, pin, version, wrapped):
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", mainland_preflight.check_rollout)
+    conn = Mock()
+    conn.getresponse.return_value.status = 200
+    conn.getresponse.return_value.read.return_value = json.dumps(
+        {
+            "meta": {"code": 200},
+            "grayConfigInfos": {k: {"switchStatus": v} for k, v in flags.items()},
+        }
+    ).encode()
+    monkeypatch.setattr(mainland_preflight, "HTTPSConnection", Mock(return_value=conn))
+
+    sent, queue = wire
+    queue.extend(([KEY] if version == "v4" else []) + [{"meta": {"code": 1226}}])
+    client = EzvizClient("account", "password", brand="ezviz-cn", login_api=pin)
+    with pytest.raises(EzvizLoginError, match="does not identify") as caught:
+        client.login()
+    assert caught.value.code == 1226 and caught.value.reason == "incorrect_credentials"
+    assert paths(sent) == (
+        ([("GET", "/v3/users/publickey")] if version == "v4" else [])
+        + [("POST", f"/v3/users/login/{version}")]
+    )
+    form = parse_qs(sent[-1].body)
+    if wrapped:
+        assert decrypt_login_password(form["account"][0]) == "account"
+        assert form["encrypted"] == ["1"]
+    else:
+        assert form["account"] == ["account"] and "encrypted" not in form
+    if version == "v4":
+        assert decrypt_login_password(form["password"][0]).split(",")[0] == DIGEST
+    else:
+        assert form["password"] == [DIGEST]
+    conn.request.assert_called_once()
+    assert not any(queue)
+
+
+@pytest.mark.parametrize(
+    ("login_account", "feature", "user", "expected"),
+    [
+        (" account ", FEATURE, "user", "opaque +/=&? context"),
+        ("other", FEATURE, "user", ""),
+        ("account", "b3" * 16, "user", ""),
+        ("account", FEATURE, "other-user", ""),
+    ],
+)
+def test_rollout_context_is_persisted_only_for_the_matching_account_and_identity(
+    monkeypatch,
+    wire,
+    login_account,
+    feature,
+    user,
+    expected,
+):
+    sent, queue = wire
+    lookup = Mock(return_value={"status": "rollout_checked", "rollout": "absent"})
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", lookup)
+    stored: list[dict[str, Any]] = []
+    client = EzvizClient(
+        "account",
+        "password",
+        brand="ezviz-cn",
+        feature_code=FEATURE,
+        on_token_updated=stored.append,
+    )
+    queue.extend([KEY, {**OK, "userConfig": "opaque +/=&? context"}, SERVICES])
+    client.login()
+    assert stored[0]["mainland_rollout_context"]["value"] == "opaque +/=&? context"
+    assert "service_urls" not in stored[0]
+    assert lookup.call_args.kwargs["user_config"] == ""
+
+    saved = json.loads(json.dumps(stored[-1]))
+    saved["user_id"] = user
+    lookup.reset_mock()
+    # A rejected refresh triggers one caller-authorized password login. A newly
+    # successful response without userConfig must not retain the old cache.
+    queue.extend([(401, {}), KEY, OK, SERVICES])
+    restarted = EzvizClient(login_account, "password", token=saved, feature_code=feature)
+    restarted.login()
+    lookup.assert_called_once()
+    assert lookup.call_args.kwargs["user_config"] == expected
+    assert "mainland_rollout_context" not in restarted.export_token()
+    assert paths(sent)[3:] == [
+        ("PUT", "/v3/apigateway/login"),
+        ("GET", "/v3/users/publickey"),
+        ("POST", "/v3/users/login/v4"),
+        ("GET", "/v3/configurations/system/info"),
+    ]
+
+
+def test_cached_rollout_context_only_in_fixed_origin_query_not_in_report(monkeypatch):
+    factory = Mock()
+    conn = factory.return_value
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.read.return_value = b'{"meta":{"code":200},"grayConfigInfos":{}}'
+    monkeypatch.setattr(mainland_preflight, "HTTPSConnection", factory)
+    context = "do not print this+/&%="
+    report = mainland_preflight.check_rollout(user_config=context)
+    factory.assert_called_once_with(HOST, timeout=8)
+    method, target = conn.request.call_args.args
+    assert method == "GET"
+    assert parse_qs(urlsplit(target).query) == {
+        "grayTypes": ["304,340,302634"],
+        "userConfig": [context],
+    }
+    assert report["scope"] == "saved_sdk_user_config"
+    assert context not in repr(report)
+
+
+@pytest.mark.parametrize("push", [False, True], ids=["ordinary", "channel99"])
+def test_trusted_terminal_requires_explicit_dispatch_and_human_code(wire, monkeypatch, push):
+    conn = Mock()
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.read.return_value = b'{"meta":{"code":200,"message":"private"}}'
+    factory = Mock(return_value=conn)
+    monkeypatch.setattr(mainland_preflight, "HTTPSConnection", factory)
+    rollout = Mock(
+        return_value={
+            "status": "rollout_checked",
+            "rollout": "zero",
+            "login_api_flag": "zero",
+            "legacy_password_flag": "one",
+        }
+    )
+    monkeypatch.setattr("pyezvizapi.client.check_rollout", rollout)
+    sent, queue = wire
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient(
+        "account",
+        "password",
+        brand="ezviz-cn",
+        feature_code=FEATURE,
+        on_token_updated=snapshots.append,
+    )
+    challenge_token = "temporary+/=&%?token"
+    queue.append(
+        {
+            **OK,
+            "meta": {"code": 6002},
+            "accessToken": challenge_token,
+            "terminalData": {"phone": "private", "tempId": "do-not-use-this"},
+        }
+    )
+    with pytest.raises(EzvizAuthVerificationCode) as refused:
+        (client.enable_channel99 if push else client.login)()
+    assert refused.value.code == 6002 and refused.value.available_channels == (4,)
+    assert not refused.value.code_sent and challenge_token not in repr(refused.value)
+    factory.assert_not_called()
+    assert not snapshots
+    assert not client.export_token()["session_id"]
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.complete_mainland_terminal_login("001234")
+
+    client.request_mainland_terminal_code()
+    factory.assert_called_once()
+    assert factory.call_args.args == (HOST,)
+    conn.set_debuglevel.assert_called_once_with(0)
+    conn.request.assert_called_once()
+    method, path = conn.request.call_args.args
+    assert (method, urlsplit(path).path) == ("GET", "/v3/terminals/send/creditcode")
+    assert parse_qs(urlsplit(path).query) == {"accessToken": [challenge_token]}
+    headers = conn.request.call_args.kwargs["headers"]
+    assert headers["featureCode"] == FEATURE
+    assert "sessionId" not in headers and "Authorization" not in headers
+    assert not snapshots
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.request_mainland_terminal_code()
+    assert len(sent) == 1
+    queue.extend([OK, SERVICES])
+    token = client.complete_mainland_terminal_login("001234")
+    assert token["session_id"] == "first"
+    assert paths(sent) == [
+        ("POST", "/v3/users/login/v3"),
+        ("POST", "/v3/users/login/v3"),
+        ("GET", "/v3/configurations/system/info"),
+    ]
+    field_before, field_after = (parse_qs(r.body, keep_blank_values=True) for r in sent[:2])
+    assert field_before["msgType"] == ["1"]
+    assert field_after == {
+        **field_before,
+        "msgType": ["4"],
+        "bizType": ["TERMINAL_BIND"],
+        "smsCode": ["001234"],
+    }
+    assert ("pushRegisterJson" in field_after) is push
+    assert challenge_token not in repr(snapshots)
+    rollout.assert_called_once()
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.complete_mainland_terminal_login("001234")
+    assert len(sent) == 3
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "transport_error"),
+    [
+        (307, b'{"meta":{"code":200}}', None),
+        (200, b'{"meta":{"code":1041,"message":"temporary-secret"}}', None),
+        (200, b'{"meta":{"code":200,"code":403}}', None),
+        (None, b"", TimeoutError("temporary-secret")),
+    ],
+)
+def test_trusted_terminal_dispatch_fails_closed_and_does_not_resend(
+    wire,
+    monkeypatch,
+    status,
+    body,
+    transport_error,
+):
+    conn = Mock()
+    conn.getresponse.return_value.status = status
+    conn.getresponse.return_value.read.return_value = body
+    conn.request.side_effect = transport_error
+    factory = Mock(return_value=conn)
+    monkeypatch.setattr(mainland_preflight, "HTTPSConnection", factory)
+    sent, queue = wire
+    client = EzvizClient("account", "password", brand="ezviz-cn", login_api="v3")
+    queue.append({"meta": {"code": 6002}, "accessToken": "temporary-secret"})
+    with pytest.raises(EzvizAuthVerificationCode):
+        client.login()
+
+    with pytest.raises(EzvizLoginError, match="not confirmed") as caught:
+        client.request_mainland_terminal_code()
+    assert "temporary-secret" not in repr(caught.value) and caught.value.__cause__ is None
+    if status == 307:
+        conn.getresponse.return_value.read.assert_not_called()
+    conn.close.assert_called_once_with()
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.request_mainland_terminal_code()
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.complete_mainland_terminal_login("001234")
+    factory.assert_called_once()
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("change", ["account", "close", "expiry", "invalid_token", "refresh_only"])
+def test_trusted_terminal_requires_corresponding_current_password_challenge(
+    wire,
+    monkeypatch,
+    change,
+):
+    factory = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(mainland_preflight, "HTTPSConnection", factory)
+    sent, queue = wire
+    if change == "refresh_only":
+        client = EzvizClient(
+            "account",
+            "password",
+            login_api="v3",
+            token={
+                "brand": "ezviz-cn",
+                "api_url": HOST,
+                "session_id": "old",
+                "rf_session_id": "rf",
+            },
+        )
+    else:
+        client = EzvizClient("account", "password", brand="ezviz-cn", login_api="v3")
+    token = "temporary\nsecret" if change == "invalid_token" else "temporary-secret"
+    queue.append({"meta": {"code": 6002}, "accessToken": token})
+    with pytest.raises(EzvizAuthVerificationCode) as caught:
+        client.login()
+    if change in ("invalid_token", "refresh_only"):
+        assert caught.value.available_channels == ()
+    elif change == "account":
+        client.account = "different"
+    elif change == "close":
+        client.close_session()
+    else:
+        expired = time.monotonic() + 360
+        monkeypatch.setattr(time, "monotonic", lambda: expired)
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.request_mainland_terminal_code()
+    assert len(sent) == 1
+    factory.assert_not_called()
+
+
+def test_trusted_terminal_failed_code_does_not_silently_request_or_resubmit(wire, monkeypatch):
+    dispatch = Mock()
+    monkeypatch.setattr("pyezvizapi.client.send_trusted_terminal_request", dispatch)
+    sent, queue = wire
+    queue.extend(
+        [
+            {"meta": {"code": 6002}, "accessToken": "first-challenge"},
+            {"meta": {"code": 6002}, "accessToken": "another-challenge"},
+        ]
+    )
+    client = EzvizClient("account", "password", brand="ezviz-cn", login_api="v3")
+    with pytest.raises(EzvizAuthVerificationCode):
+        client.login()
+    client.request_mainland_terminal_code()
+    with pytest.raises(EzvizAuthVerificationCode) as refused:
+        client.complete_mainland_terminal_login("001234")
+    assert refused.value.available_channels == ()
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.complete_mainland_terminal_login("001234")
+    with pytest.raises(EzvizLoginError, match="No matching"):
+        client.request_mainland_terminal_code()
+    dispatch.assert_called_once()
+    assert len(sent) == 2

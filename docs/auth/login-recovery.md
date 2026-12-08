@@ -10,7 +10,8 @@ installation identity requirements.
 
 This guide covers international EZVIZ and Beans View. For a mainland China
 account, use the [mainland profile](../channel99.md#mainland-china-accounts):
-it pins the host, defaults to v4 and does not request verification codes.
+it pins the host, selects the password form before submitting credentials,
+and requires an explicit request for trusted-device verification.
 
 The international default password path fetches the region's X.509 RSA key at
 `GET /v3/users/publickey` and posts PKCS#1 v1.5 encrypted `MD5(password),epoch`

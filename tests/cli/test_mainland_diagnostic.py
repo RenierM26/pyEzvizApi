@@ -2,6 +2,7 @@
 
 import json
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -93,7 +94,7 @@ def test_no_clock_claim_without_fresh_date(date, age):
     [
         ({"grayConfigInfos": {"302634": {"switchStatus": "0"}}}, "rollout_checked", "zero"),
         ({"grayConfigInfos": {"302634": {"switchStatus": 2}}}, "rollout_checked", "nonzero"),
-        ({"grayConfigInfos": {"302634": {"switchStatus": "-1"}}}, "rollout_checked", "nonzero"),
+        ({"grayConfigInfos": {"302634": {"switchStatus": "-1"}}}, "invalid_response", None),
         ({"grayConfigInfos": {}}, "rollout_checked", "absent"),
         ({"grayConfigInfos": {"123": {"switchStatus": "private"}}}, "rollout_checked", "absent"),
         ({"grayConfigInfos": []}, "invalid_response", None),
@@ -119,10 +120,17 @@ def test_rollout_is_anonymous_and_redacted(monkeypatch, capsys, body, status, ro
     monkeypatch.setattr(diag, "getpass", Mock(side_effect=AssertionError))
     assert diag.main(["--check-rollout"]) == (0 if rollout else 1)
     factory.assert_called_once_with("api.ys7.com", timeout=8)
-    conn.request.assert_called_once_with(
-        "GET",
-        "/v3/configurations/gray/info?grayTypes=302634&userConfig=",
-        headers={"Accept": "application/json"},
+    conn.request.assert_called_once()
+    method, path = conn.request.call_args.args
+    assert method == "GET" and urlsplit(path).path == "/v3/configurations/gray/info"
+    assert parse_qs(urlsplit(path).query, keep_blank_values=True) == {
+        "grayTypes": ["304,340,302634"],
+        "userConfig": [""],
+    }
+    headers = conn.request.call_args.kwargs["headers"]
+    assert headers["appId"] == "ys7" and headers["clientNo"] == "web_site"
+    assert not {"sessionid", "cookie", "authorization", "featurecode"} & set(
+        map(str.lower, headers)
     )
     conn.close.assert_called_once_with()
     response.read.assert_called_once_with(16385)
@@ -131,7 +139,21 @@ def test_rollout_is_anonymous_and_redacted(monkeypatch, capsys, body, status, ro
     report = json.loads(output)
     assert report["scope"] == "signed_out_empty_user_config"
     assert report["status"] == status and report.get("rollout") == rollout
-    assert set(report) <= {"scope", "status", "http_status", "business_code", "rollout"}
+    assert report["sdk_route"] == (
+        "v4_password_only" if rollout == "zero" else "v4_encrypted_account"
+    )
+    if status == "rollout_checked":
+        assert report["login_api_flag"] == report["legacy_password_flag"] == "absent"
+    assert set(report) <= {
+        "scope",
+        "status",
+        "http_status",
+        "business_code",
+        "rollout",
+        "login_api_flag",
+        "legacy_password_flag",
+        "sdk_route",
+    }
 
 
 @pytest.mark.parametrize(
@@ -142,7 +164,9 @@ def test_rollout_is_anonymous_and_redacted(monkeypatch, capsys, body, status, ro
         (200, b"x" * 16385, "oversized_response"),
     ],
 )
-def test_failed_rollout_never_implies_a_default(monkeypatch, capsys, http, data, status):
+def test_failed_rollout_distinguishes_sdk_default_from_an_observation(
+    monkeypatch, capsys, http, data, status
+):
     conn = Mock()
     response = conn.getresponse.return_value
     response.status = http
@@ -151,5 +175,6 @@ def test_failed_rollout_never_implies_a_default(monkeypatch, capsys, http, data,
     assert diag.main(["--check-rollout"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == status and "rollout" not in report
+    assert report["sdk_route"] == "v4_encrypted_account"
     conn.request.assert_called_once()
     conn.close.assert_called_once_with()

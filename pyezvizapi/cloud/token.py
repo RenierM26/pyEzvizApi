@@ -56,6 +56,7 @@ class ClientToken(TypedDict):
     push_state: NotRequired[dict[str, Any]]
     user_id: NotRequired[str]
     service_urls: NotRequired[dict[str, Any]]
+    mainland_rollout_context: NotRequired[dict[str, str]]
 
 
 def _hostname(value: Any) -> str:

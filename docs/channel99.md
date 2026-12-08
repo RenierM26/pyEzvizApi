@@ -46,22 +46,50 @@ before `client.close_session()`. Use a separate token store, not a token or
 push keys copied from the phone or an international account. A saved mainland
 token restores its own profile. Regular HTTP login does **not** opt into push.
 
-**Login versions.** The profile uses HTTPS and v4 password login by default;
-before submitting credentials, it automatically checks the account-form rollout.
-Only an explicit zero from the mainland configuration service selects the form
-without extra RSA wrapping of the account name (still sent over HTTPS). All
-other results, including an unavailable service, keep the account wrapped.
-Both forms RSA-wrap the timestamped password digest; neither is retried in
-response to a login error. For an account
-known to use the older v3 route (as reported in [#507](https://github.com/RenierM26/pyEzvizApi/issues/507)),
-pass `login_api="v3"` or `--login-api v3` explicitly. V3 sends the password
-digest over HTTPS without v4's additional RSA wrapping. No HTTP error selects
-a weaker login or a different host. If a terminal challenge is returned,
-it is **not** a successful login. The SDK does not automatically send
-mainland verification codes or implement the app's trusted-terminal approval
-workflow. The SDK refuses mainland login redirects rather than sending
-credentials to another host. Do not try to bypass a challenge by changing
-the login version.
+**Login versions.** Before a password submission, the SDK reads the three
+login flags from the app's configuration batch. It chooses one request:
+
+| Flags returned by the server | Default SDK request |
+| --- | --- |
+| `302634` nonzero or absent, or lookup unavailable/malformed | v4, RSA-wrapped account and timestamped password digest |
+| `302634=0` and `304` nonzero | v2, account and password digest over HTTPS |
+| `302634=0`, `304` zero or absent, and `340=1` | v3, account and password digest over HTTPS |
+| `302634=0`, `304` zero or absent, and `340` not 1 or absent | v4, RSA-wrapped timestamped password digest, account over HTTPS |
+
+`login_api="v4"` / `--login-api v4` pins the version but still checks whether
+v4 wraps the account. For the previously working v3 route reported in
+[#507](https://github.com/RenierM26/pyEzvizApi/issues/507),
+`login_api="v3"` / `--login-api v3` skips rollout and key lookup.
+The SDK does not reproduce the app's local failed-login counter, replay
+credentials after a key error, or switch versions after any login refusal.
+The login requests stay on `api.ys7.com`; mainland login redirects are refused.
+This is based on `GrayConfigHelper` and `UserOperationRemoteDataSource` in the
+app version noted below.
+
+After a successful mainland password login, the SDK can save the server's
+opaque `userConfig` in its existing private token snapshot. It reuses it for
+a matching account, user ID and installation only. Refresh does not look up
+the password-login flags. The SDK cannot read the phone's saved configuration;
+do not copy it from the phone or share its value.
+
+**Trusted-device verification (Python API).** A business code `6002` is not
+a session. When a password login returns a usable trusted-device challenge,
+`EzvizAuthVerificationCode.available_channels` contains `4`. After explicit
+owner confirmation, call `client.request_mainland_terminal_code()` on the
+same client. The owner obtains the code on their trusted EZVIZ device and
+enters it privately; pass the digit string (including leading zeros) to
+`client.complete_mainland_terminal_login(code)`. If the attempt began with
+`enable_channel99()`, successful completion keeps that push profile. Otherwise
+it completes an ordinary login.
+
+The SDK holds the temporary challenge only in memory for up to five minutes
+and clears it on a new login, close or logout. It makes one code request and
+one code submission per challenge. It doesn't automatically deliver or resend
+a code, and a refresh-only challenge cannot start this flow. This follows the
+app's trusted-device choice in `VerifyTerminalViewModel`, not its SMS flow.
+Use the official app to request other mainland verification methods; the CLI
+cannot request a trusted-device code interactively. Do not change the login
+version to evade a challenge.
 
 **If mainland v4 returns HTTP 200 with business code 1226:** the server
 answered the password-login request but did not grant a session. Discovery
@@ -109,25 +137,23 @@ If the spellings match and the preflight looks normal, the next useful
 evidence is the form **field names** from the previously working v3 client,
 not another password attempt. Share only the diagnostic JSON, never raw traces.
 
-**Which v4 login form?** Run `--check-rollout` and share only its single JSON
-line. It makes one unauthenticated GET to `api.ys7.com/v3/configurations/gray/info`
-for `grayTypes=302634` with an empty `userConfig`. This is the setting used by
-the mainland Android app's login configuration loader, not the `/logon` route
-or the separate `grayBizCode` request. The app can request multiple settings
-and reuse a `userConfig` saved after login; the diagnostic requests only this
-setting and uses the fresh-install default. It sends no SDK token, device ID,
-account or password and can be run separately without submitting credentials.
+**What can the rollout diagnostic tell you?** `--check-rollout` makes one
+HTTPS GET to `api.ys7.com/v3/configurations/gray/info` for the login-only
+subset `grayTypes=304,340,302634`, with an empty `userConfig`. It does not use
+`/logon` or `grayBizCode`. It sends no account, password, session, or
+installation ID. Share only the JSON line.
 
-| Diagnostic result | Interpretation for this request |
-| --- | --- |
-| `rollout: zero` | If using v4, the app would wrap the password but not the account field. |
-| `rollout: nonzero` | Both the app and SDK wrap both fields. |
-| `rollout: absent` | The request succeeded with no entry for this setting. The traced app defaults to wrapping both fields when processing such a reply. |
-| Error status, no `rollout` | The lookup failed or the reply was not recognized; do not infer a default. |
+- `rollout` describes flag 302634: `zero`, `nonzero`, or `absent`.
+- `login_api_flag` and `legacy_password_flag` describe 304 and 340:
+  `zero`, `one`, `nonzero` (another nonzero value), or `absent`.
+- `sdk_route` is the request the default SDK would choose with **that
+  anonymous response**, including the encrypted-v4 default if lookup failed.
+  A missing flag is not a zero. Inspect `status` before interpreting the flags.
 
-This checks today's **anonymous** response, not the phone's cached state or
-the reason for an earlier `1226`. Don't send a phone configuration dump or
-retry password login to run this check.
+This cannot tell which form a particular signed-in or previously signed-in
+phone chose, or why a prior `1226` occurred. The app requests a larger batch and
+may already have a different `userConfig` or cached settings. No additional
+login or private app configuration is needed to run the diagnostic.
 
 **What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
 (`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.
@@ -139,8 +165,10 @@ Mainland and international apps both use the native `ys7` namespace:
 the SDK isolates saved credentials, not the MQTT topic format.
 
 **What still needs a live test.** These request and response contracts are
-tested offline. A successful login, discovery, or worker start does not prove
-that a lock delivers events. On your own mainland account, check registration
+tested offline. Server acceptance of route selection and trusted-device
+approval, and delivery to a mainland account, are not yet verified. A
+successful login, discovery, or worker start does not prove that a lock
+delivers events. On your own mainland account, check registration
 and an accepted subscription, then trigger one doorbell press and one package
 event. Note whether the SDK and the official phone app each receive them,
 with the app foregrounded and backgrounded. Restart from the token file and

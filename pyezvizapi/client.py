@@ -51,7 +51,10 @@ from pyezvizapi.cloud.auth import (
     encrypt_login_password,
     fetch_login_public_key,
     install_login_credentials,
+    mainland_terminal_challenge,
+    mainland_v4_fields,
     refresh_credentials,
+    validate_saved_mainland_credentials,
 )
 from pyezvizapi.cloud.challenges import (
     CaptchaChallenge,
@@ -63,7 +66,24 @@ from pyezvizapi.cloud.challenges import (
     PHONE_CHANNELS,
     parse_channels,
 )
-from pyezvizapi.cloud.identity import Brand, channel99_profile, has_channel99_login, resolve_brand
+from pyezvizapi.cloud.identity import (
+    Brand,
+    LoginApi,
+    channel99_profile,
+    has_channel99_login,
+    login_api_for_brand,
+    mainland_account_input,
+    resolve_brand,
+)
+from pyezvizapi.cloud.mainland_preflight import (
+    MainlandLoginRoute,
+    capture_rollout_context,
+    check_rollout,
+    mainland_login_route,
+    saved_rollout_config,
+    send_trusted_terminal_request,
+)
+from pyezvizapi.cloud.mainland_terminal import MainlandTerminalApproval, terminal_state_error
 from pyezvizapi.cloud.login import (
     LoginVerification,
     _MfaChannelPolicy,
@@ -799,13 +819,13 @@ class EzvizClient:
         self,
         account: str | None = None,
         password: str | None = None,
-        url: str = "apiieu.ezvizlife.com",
+        url: str | None = None,
         timeout: int = DEFAULT_TIMEOUT,
         token: JsonDict | None = None,
         *,
         on_token_updated: Callable[[dict[str, Any]], None] | None = None,
         feature_code: str | None = None,
-        login_api: Literal["v5", "v6"] = "v6",
+        login_api: LoginApi | None = None,
         brand: Brand | None = None,
     ) -> None:
         """Initialize the client, optionally with an application-persisted identity.
@@ -814,21 +834,36 @@ class EzvizClient:
         When omitted the historical MAC-derived identity is retained. Applications
         must persist their chosen identity before first login and provide it again
         with saved credentials; tokens never implicitly override this selection.
-        Use ``brand="beansview"`` for a new Beans View account login. Saved
+        Use ``brand="beansview"`` for Beans View or ``brand="ezviz-cn"`` for mainland EZVIZ. Saved
         tokens remember their brand; unmarked tokens keep their EZVIZ identity.
         """
-        if login_api not in ("v5", "v6"):
-            raise PyEzvizError("login_api must be v5 or v6")
         selected_brand = resolve_brand(token or {}, brand)
-        self._login_api = login_api
-        self._login_verification = LoginVerification()
+        self._login_api = login_api_for_brand(selected_brand, login_api)
+        if selected_brand == "ezviz-cn" and url not in (None, _compat_module_8.MAINLAND_API_HOST):
+            raise PyEzvizError("Mainland credentials require api.ys7.com")
+        if url is None:
+            url = (
+                _compat_module_8.MAINLAND_API_HOST
+                if selected_brand == "ezviz-cn"
+                else "apiieu.ezvizlife.com"
+            )
+        self._login_verification = (
+            LoginVerification(channel=1) if selected_brand == "ezviz-cn" else LoginVerification()
+        )
+        validate_saved_mainland_credentials(token or {})
+        self._mainland_approval: MainlandTerminalApproval | None = None
+        self._mainland_migration_rollout: tuple[str, str] | None = None
         self._captcha_state = CaptchaState()
         self._mfa_channel_policy = _MfaChannelPolicy()
         self._feature_code = _resolve_feature_code(feature_code, FEATURE_CODE)
         _compat_module_3.validate_login_identity(token or {}, feature_code=self._feature_code)
         self._token_lock = RLock()
         self._on_token_updated = on_token_updated
-        self.account = account
+        self.account = (
+            mainland_account_input(account)
+            if selected_brand == "ezviz-cn" and account is not None
+            else account
+        )
         self.password = _ezviz_password_digest(password) if password else None
         self._token: ClientToken = cast(
             ClientToken,
@@ -840,7 +875,7 @@ class EzvizClient:
                 "api_url": url,
             },
         )
-        if selected_brand == "beansview":
+        if selected_brand != "ezviz":
             self._token = {**self._token, "brand": selected_brand}
         self._session = requests.session()
         synchronize_http_headers(
@@ -877,14 +912,127 @@ class EzvizClient:
             if self._on_token_updated is not None:
                 self._on_token_updated(deepcopy(dict(self._token)))
 
-    def _login_credentials(self) -> tuple[str, str | None]:
-        """Use v6 by default; legacy v5 is explicit, never a network-error fallback."""
-        if self._login_api == "v5" or not self.password:
-            return API_ENDPOINT_LOGIN, self.password
+    def _select_mainland_login_route(self, account: str) -> MainlandLoginRoute:
+        if self._login_api == "v3":
+            return "v3"
+        config = saved_rollout_config(self._token, account, self.feature_code)
+        if self._mainland_migration_rollout is not None:
+            migration_account, migration_config = self._mainland_migration_rollout
+            if account == migration_account:
+                config = migration_config
+            else:
+                self._mainland_migration_rollout = None
+        rollout = check_rollout(timeout=self._timeout, user_config=config)
+        return mainland_login_route(rollout, pin_v4=self._login_api == "v4")
+
+    def _mainland_login_credentials(
+        self, route: MainlandLoginRoute | None
+    ) -> tuple[str, dict[str, str]]:
+        if not self.account or not self.password:
+            raise PyEzvizError("Mainland password login requires an account and password")
+        route = route or self._select_mainland_login_route(self.account)
+        if route in ("v2", "v3"):
+            endpoint = (
+                _compat_module_4.API_ENDPOINT_MAINLAND_LOGIN_V2
+                if route == "v2"
+                else _compat_module_4.API_ENDPOINT_MAINLAND_LOGIN_V3
+            )
+            return endpoint, {"account": self.account, "password": self.password}
         public_key = fetch_login_public_key(
             self._session, self._token["api_url"], bounded_request_timeout(self._timeout)
         )
-        return API_ENDPOINT_LOGIN_V6, encrypt_login_password(public_key, self.password)
+        return _compat_module_4.API_ENDPOINT_MAINLAND_LOGIN_V4, mainland_v4_fields(
+            public_key,
+            self.account,
+            self.password,
+            encrypt_account=route == "v4_encrypted_account",
+        )
+
+    def _login_credentials(self) -> tuple[str, dict[str, str | None]]:
+        """Prepare one international credential form."""
+        fields = {"account": self.account, "password": self.password}
+        if self._login_api == "v5" or not self.password:
+            return API_ENDPOINT_LOGIN, fields
+        public_key = fetch_login_public_key(
+            self._session, self._token["api_url"], bounded_request_timeout(self._timeout)
+        )
+        fields["password"] = encrypt_login_password(public_key, self.password)
+        return API_ENDPOINT_LOGIN_V6, fields
+
+    def _commit_login(self, result: JsonDict) -> JsonDict:
+        session_id = install_login_credentials(
+            cast(dict[str, Any], self._token), result, feature_code=self.feature_code
+        )
+        mainland = self._token.get("brand") == "ezviz-cn"
+        self._mainland_migration_rollout = None
+        if mainland and self.account:
+            context = capture_rollout_context(
+                result.get("userConfig"),
+                account=self.account,
+                feature_code=self.feature_code,
+                user_id=self._token.get("user_id"),
+            )
+            if context is None:
+                self._token.pop("mainland_rollout_context", None)
+            else:
+                self._token["mainland_rollout_context"] = context
+        self._login_verification = LoginVerification(channel=self._login_verification.channel)
+        self._captcha_state.clear()
+        synchronize_http_headers(
+            self._session.headers,
+            profile_for_token(self._token),
+            session_id,
+            scope="session",
+            feature_code=self.feature_code,
+        )
+        self._notify_token_updated()
+        # Mainland discovery must not refresh the credential that was just issued.
+        self._token["service_urls"] = (
+            self._get_service_urls() if mainland else self.get_service_urls()
+        )
+        self._notify_token_updated()
+        return cast(JsonDict, self._token)
+
+    def _login_mainland(
+        self,
+        smscode: str | None,
+        *,
+        image_code: str | None = None,
+        trusted_route: MainlandLoginRoute | None = None,
+    ) -> JsonDict:
+        self._mainland_approval = None
+        if not self.account or not self.password:
+            raise PyEzvizError("Mainland password login requires an account and password")
+        route = trusted_route or self._select_mainland_login_route(self.account)
+        result = self._post_login(
+            smscode,
+            image_code=image_code,
+            mainland_route=route,
+            trusted_terminal=trusted_route is not None,
+        )
+        code = self._meta_code(result)
+        if code == 200:
+            return self._commit_login(result)
+        if code in (1100, 1302):
+            raise EzvizLoginError(
+                "Mainland login region redirect refused.",
+                reason="region_redirect_refused",
+                code=code,
+            )
+        if code == 1226:
+            raise EzvizLoginError(
+                "Mainland login rejected the account credentials (1226). "
+                "This response does not identify the login form the service expects.",
+                reason="incorrect_credentials",
+                code=code,
+            )
+        if code == 6002:
+            if smscode is None:
+                self._mainland_approval = MainlandTerminalApproval.from_refusal(
+                    result, account=self.account, password_digest=self.password, route=route
+                )
+            raise mainland_terminal_challenge(trusted_device=self._mainland_approval is not None)
+        raise self._login_error(result)
 
     def _login(
         self,
@@ -893,9 +1041,11 @@ class EzvizClient:
         request_mfa: bool = True,
         image_code: str | None = None,
     ) -> JsonDict:
-        """Try the initial region and at most two regional redirects; never recurse."""
+        """Try the initial region and at most two international redirects; never recurse."""
         smscode = verification_code(smscode)
         self._normalize_auth_region()
+        if self._token.get("brand") == "ezviz-cn":
+            return self._login_mainland(smscode, image_code=image_code)
 
         for redirects in range(3):
             json_result = (
@@ -905,27 +1055,7 @@ class EzvizClient:
             )
             code = self._meta_code(json_result)
             if code == 200:
-                session_id = install_login_credentials(
-                    cast(dict[str, Any], self._token), json_result, feature_code=self.feature_code
-                )
-                self._login_verification = LoginVerification(
-                    channel=self._login_verification.channel,
-                )
-                self._captcha_state.clear()
-                synchronize_http_headers(
-                    self._session.headers,
-                    profile_for_token(self._token),
-                    session_id,
-                    scope="session",
-                    feature_code=self.feature_code,
-                )
-                self._notify_token_updated()
-
-                self._token["service_urls"] = self.get_service_urls()
-                self._notify_token_updated()
-
-                return cast(dict[Any, Any], self._token)
-
+                return self._commit_login(json_result)
             if code == 1100:
                 if redirects == 2:
                     break
@@ -950,19 +1080,35 @@ class EzvizClient:
             "Login region redirect limit reached", reason="region_redirect_limit", code=1100
         )
 
-    def _post_login(self, smscode: str | None, *, image_code: str | None = None) -> JsonDict:
+    def _post_login(
+        self,
+        smscode: str | None,
+        *,
+        image_code: str | None = None,
+        mainland_route: MainlandLoginRoute | None = None,
+        trusted_terminal: bool = False,
+    ) -> JsonDict:
         """Construct one regional credential request, including a freshly fetched key."""
-        endpoint, password = self._login_credentials()
+        credentials: Mapping[str, str | None]
+        if self._token.get("brand") == "ezviz-cn":
+            endpoint, credentials = self._mainland_login_credentials(mainland_route)
+        else:
+            endpoint, credentials = self._login_credentials()
+        # LoginRequestInfo defaults to SMS (1) on mainland, even before a code.
+        initial_msg_type = "1" if self._token.get("brand") == "ezviz-cn" else "0"
         payload = {
-            "account": self.account,
-            "password": password,
+            **credentials,
             "featureCode": self.feature_code,
-            "msgType": str(self._login_verification.login_channel) if smscode is not None else "0",
+            "msgType": initial_msg_type,
             "bizType": "TERMINAL_BIND" if smscode is not None else "",
             "cuName": _compat_module_8.TERMINAL_NAME_B64,
             "smsCode": smscode,
         }
 
+        if smscode is not None:
+            payload["msgType"] = (
+                "4" if trusted_terminal else str(self._login_verification.login_channel)
+            )
         if image_code is not None:
             payload["imageCode"] = image_code
         payload.update(profile_for_token(self._token).registration)
@@ -984,6 +1130,8 @@ class EzvizClient:
         except requests.HTTPError as err:
             raise HTTPError from err
 
+        if 300 <= req.status_code < 400:
+            raise EzvizLoginError("Login HTTP redirect refused.", reason="region_redirect_refused")
         return self._parse_json(req)
 
     def _handle_login_challenge(
@@ -1317,6 +1465,8 @@ class EzvizClient:
 
     def get_mfa_channels(self, country_code: str) -> tuple[MfaChannel, ...]:
         """Explicitly discover TERMINAL_BIND options for a telephone country code."""
+        if self._token.get("brand") == "ezviz-cn":
+            raise PyEzvizError("Mainland terminal verification channel discovery is not supported")
         if (
             not isinstance(country_code, str)
             or not country_code.isascii()
@@ -1375,6 +1525,7 @@ class EzvizClient:
         migrate: bool = False,
     ) -> tuple[str | None, str | None]:
         """Shared entry checks; only fresh web-to-Android migration replaces identity."""
+        self._mainland_approval = None
         code = verification_code(sms_code)
         self._select_mfa(mfa_channel, mfa_account)
         image_code = self._captcha_state.consume(
@@ -1423,6 +1574,47 @@ class EzvizClient:
         with request_budget_lock(self._token_lock):
             self._captcha_state.clear()
 
+    def _pending_mainland_approval(self, *, requested: bool) -> MainlandTerminalApproval:
+        approval = self._mainland_approval
+        if approval is None or (approval.access_token is None) != requested:
+            raise terminal_state_error()
+        if self._token.get("brand") != "ezviz-cn" or not approval.matches(
+            self.account, self.password
+        ):
+            self._mainland_approval = None
+            raise terminal_state_error()
+        return approval
+
+    def request_mainland_terminal_code(self) -> None:
+        """Explicitly request a code on a trusted device for this client's 6002 challenge.
+
+        Call only on the account owner's instruction. No automatic delivery,
+        resend, or fallback is performed, even if the outcome is uncertain.
+        """
+        with (
+            request_deadline(time.monotonic() + self._timeout),
+            request_budget_lock(self._token_lock),
+        ):
+            approval = self._pending_mainland_approval(requested=False)
+            assert approval.access_token is not None
+            self._mainland_approval = None
+            send_trusted_terminal_request(
+                approval.access_token, feature_code=self.feature_code, timeout=self._timeout
+            )
+            self._mainland_approval = approval.code_requested()
+
+    def complete_mainland_terminal_login(self, code: str) -> JsonDict:
+        """Submit the code supplied by the owner, once, using the original login form."""
+        code_value = verification_code(code)
+        if code_value is None or len(code_value) < 6:
+            raise PyEzvizError("Trusted-device code must have at least six digits")
+        with (
+            request_deadline(time.monotonic() + self._timeout),
+            request_budget_lock(self._token_lock),
+        ):
+            approval = self._pending_mainland_approval(requested=True)
+            return self._login_mainland(code_value, trusted_route=approval.route)
+
     def send_mfa_code(
         self,
         *,
@@ -1432,6 +1624,8 @@ class EzvizClient:
         captcha_code: str | None = None,
     ) -> bool:
         """Explicit request/resend using selected contact, never a guessed SMS recipient."""
+        if self._token.get("brand") == "ezviz-cn":
+            raise mainland_terminal_challenge()
         with (
             request_deadline(time.monotonic() + self._timeout),
             request_budget_lock(self._token_lock),
@@ -1494,7 +1688,9 @@ class EzvizClient:
         if not self._meta_ok(json_output):
             raise PyEzvizError(f"Error getting Service URLs: {self._response_summary(json_output)}")
 
-        service_urls = _api_response.object_section(json_output, "systemConfigInfo")
+        service_urls = _api_response.object_section(
+            json_output, "systemConfigInfo", required=self._token.get("brand") == "ezviz-cn"
+        )
         service_urls["sysConf"] = str(service_urls.get("sysConf", "")).split("|")
         return service_urls
 
@@ -3511,6 +3707,12 @@ class EzvizClient:
                 raise EzvizAuthTokenExpired(
                     "Channel-99 migration requires a fresh credential login"
                 )
+            if self._token.get("brand") == "ezviz-cn":
+                # Validate the old binding before clearing its user ID. Keep
+                # only a same-client hint for login and any explicit code retry.
+                config = saved_rollout_config(self._token, self.account, self.feature_code)
+                self._mainland_migration_rollout = (self.account, config) if config else None
+                self._token.pop("mainland_rollout_context", None)
             self._token["push_profile"] = push.name
             self._token["feature_code"] = self.feature_code
             for key in ("push_state", "push_register_json", "service_urls", "user_id", "username"):
@@ -3544,7 +3746,11 @@ class EzvizClient:
             sms_code, image_code = self._authentication_preflight(
                 sms_code, mfa_channel, mfa_account, captcha, captcha_code
             )
-            if image_code is not None:
+            # A mainland refresh cannot carry a verification code. An explicit
+            # answer must go to credential login, not repeat the same refresh.
+            if image_code is not None or (
+                sms_code is not None and self._token.get("brand") == "ezviz-cn"
+            ):
                 return self._login(sms_code, request_mfa=request_mfa, image_code=image_code)
             return self._login_or_refresh(sms_code, request_mfa=request_mfa)
 
@@ -3583,17 +3789,23 @@ class EzvizClient:
     def logout(self) -> bool:
         """Close Ezviz session and remove login session from ezviz servers."""
         with request_budget_lock(self._token_lock):
+            self._mainland_approval = None
+            self._mainland_migration_rollout = None
             try:
                 req = budgeted_http_call(
                     self._session,
                     "delete",
                     url=f"https://{self._token['api_url']}{API_ENDPOINT_LOGOUT}",
                     timeout=bounded_request_timeout(self._timeout),
+                    allow_redirects=False,
                 )
+                if 300 <= req.status_code < 400:
+                    raise PyEzvizError("Unexpected redirect during logout")
                 req.raise_for_status()
 
             except requests.HTTPError as err:
                 if err.response.status_code == 401:
+                    self._token.pop("mainland_rollout_context", None)
                     _LOGGER.warning(
                         "Http_warning: serial=%s code=%s msg=%s",
                         "unknown",
@@ -3606,8 +3818,10 @@ class EzvizClient:
             json_result = self._parse_json(req)
 
             self.close_session()
-
-            return bool(json_result["meta"]["code"] == 200)
+            accepted = bool(json_result["meta"]["code"] == 200)
+            if accepted:
+                self._token.pop("mainland_rollout_context", None)
+            return accepted
 
     def set_camera_defence_old(self, serial: str, enable: int) -> bool:
         """Enable/Disable motion detection on camera."""
@@ -4786,6 +5000,8 @@ class EzvizClient:
         """Clear current session."""
         with request_budget_lock(self._token_lock):
             self._captcha_state.clear()
+            self._mainland_approval = None
+            self._mainland_migration_rollout = None
             if self._session:
                 self._session.close()
 

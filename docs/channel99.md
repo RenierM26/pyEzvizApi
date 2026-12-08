@@ -12,6 +12,172 @@ old registration endpoint. Existing polling/API operations remain available.
 The pinned `ha-ezviz` consumer has not implemented these prerequisites; see
 [HA consumer status](home-assistant.md). CLI migration does not migrate HA storage.
 
+## Mainland China accounts
+
+For accounts on `api.ys7.com`, select **`ezviz-cn`** on the first login.
+Specifying a region alone does not select this profile. For example, run the
+standalone listener from a **private directory**; it prompts for missing
+credentials and logs received messages both to the terminal and to
+`mqtt_messages.jsonl`. Keep both private: events can identify people and devices.
+
+```bash
+python -m pyezvizapi.cli.mqtt_listener --brand ezviz-cn --token-file mainland-push.json
+```
+
+Stop with Ctrl+C. To test a restart without supplying account credentials:
+
+```bash
+pyezvizapi --token-file mainland-push.json mqtt
+```
+
+For Python consumers, use the same [durable token callback and shutdown
+procedure](#migrating-a-login) as other accounts:
+
+```python
+client = EzvizClient(account, password, brand="ezviz-cn", on_token_updated=save_token)
+client.enable_channel99()
+listener = client.get_mqtt_client(on_message_callback=on_event)
+listener.connect()
+```
+
+Here `save_token` must synchronously persist the **entire** snapshot in private
+storage and `on_event` is your callback. On shutdown, call `listener.stop()`
+before `client.close_session()`. Use a separate token store, not a token or
+push keys copied from the phone or an international account. A saved mainland
+token restores its own profile. Regular HTTP login does **not** opt into push.
+
+**Login versions.** Before a password submission, the SDK reads the three
+login flags from the app's configuration batch. It chooses one request:
+
+| Flags returned by the server | Default SDK request |
+| --- | --- |
+| `302634` nonzero or absent, or lookup unavailable/malformed | v4, RSA-wrapped account and timestamped password digest |
+| `302634=0` and `304` nonzero | v2, account and password digest over HTTPS |
+| `302634=0`, `304` zero or absent, and `340=1` | v3, account and password digest over HTTPS |
+| `302634=0`, `304` zero or absent, and `340` not 1 or absent | v4, RSA-wrapped timestamped password digest, account over HTTPS |
+
+`login_api="v4"` / `--login-api v4` pins the version but still checks whether
+v4 wraps the account. For the previously working v3 route reported in
+[#507](https://github.com/RenierM26/pyEzvizApi/issues/507),
+`login_api="v3"` / `--login-api v3` skips rollout and key lookup.
+The SDK does not reproduce the app's local failed-login counter, replay
+credentials after a key error, or switch versions after any login refusal.
+The login requests stay on `api.ys7.com`; mainland login redirects are refused.
+This is based on `GrayConfigHelper` and `UserOperationRemoteDataSource` in the
+app version noted below.
+
+After a successful mainland password login, the SDK can save the server's
+opaque `userConfig` in its existing private token snapshot. It reuses it for
+a matching account, user ID and installation only. Refresh does not look up
+the password-login flags. The SDK cannot read the phone's saved configuration;
+do not copy it from the phone or share its value.
+
+**Trusted-device verification (Python API).** A business code `6002` is not
+a session. When a password login returns a usable trusted-device challenge,
+`EzvizAuthVerificationCode.available_channels` contains `4`. After explicit
+owner confirmation, call `client.request_mainland_terminal_code()` on the
+same client. The owner obtains the code on their trusted EZVIZ device and
+enters it privately; pass the digit string (including leading zeros) to
+`client.complete_mainland_terminal_login(code)`. If the attempt began with
+`enable_channel99()`, successful completion keeps that push profile. Otherwise
+it completes an ordinary login.
+
+The SDK holds the temporary challenge only in memory for up to five minutes
+and clears it on a new login, close or logout. It makes one code request and
+one code submission per challenge. It doesn't automatically deliver or resend
+a code, and a refresh-only challenge cannot start this flow. This follows the
+app's trusted-device choice in `VerifyTerminalViewModel`, not its SMS flow.
+Use the official app to request other mainland verification methods; the CLI
+cannot request a trusted-device code interactively. Do not change the login
+version to evade a challenge.
+
+**If mainland v4 returns HTTP 200 with business code 1226:** the server
+answered the password-login request but did not grant a session. Discovery
+and Channel-99 subscription have not been tested by that request. The
+mainland Android password screen handles this code on the account-name
+field; it does not tell you to add or remove `+86`. It trims the account
+entry but otherwise passes it through unchanged, including any prefix.
+Use the same spelling as your known-working password login, not a sequence
+of phone-number variants. Do not pre-hash the password.
+
+The app has two v4 forms, selected by configuration: only one encrypts the
+account field. The SDK selects the form before login; 1226 alone
+cannot distinguish an identifier mismatch from a server/profile difference.
+There is no automatic retry with a different identifier or login version.
+
+To help diagnose this **without another login**, compare your existing
+successful and failed runs. Report only the endpoint path, SDK commit,
+whether the account spelling was identical, the identifier category (bare
+phone, prefixed phone, email, or username), HTTP status, numeric business
+code, and whether discovery was reached. Do not share the identifier itself,
+request/response dumps, headers, tokens, password digests, or encrypted fields.
+
+From the installed PR revision, these diagnostics make **no login attempts**:
+
+```bash
+python -m pyezvizapi.cli.mainland_diagnostic --compare-inputs
+python -m pyezvizapi.cli.mainland_diagnostic --check-key
+python -m pyezvizapi.cli.mainland_diagnostic --check-rollout
+```
+
+Start with `--compare-inputs` in a private terminal. Enter only the two account
+spellings at its hidden prompts, **not passwords**. It works offline; the JSON
+reports input categories and whether the strings match before/after Android
+trimming. It compares what you enter now, not a record of previous requests.
+
+Run the optional `--check-key` on the same machine as the SDK. It sends one
+HTTPS GET to the mainland public-key endpoint, without an account, session,
+device ID, or redirect. It reports numeric status codes, RSA size and the
+approximate difference between the local clock and the HTTP Date header
+(positive means local clock ahead; `null` means no usable comparison).
+If the difference is large, check OS time synchronization independently.
+A successful probe checks the **current public-key endpoint**, not whether the
+login service accepted the key or the timestamp in an earlier attempt.
+If the spellings match and the preflight looks normal, the next useful
+evidence is the form **field names** from the previously working v3 client,
+not another password attempt. Share only the diagnostic JSON, never raw traces.
+
+**What can the rollout diagnostic tell you?** `--check-rollout` makes one
+HTTPS GET to `api.ys7.com/v3/configurations/gray/info` for the login-only
+subset `grayTypes=304,340,302634`, with an empty `userConfig`. It does not use
+`/logon` or `grayBizCode`. It sends no account, password, session, or
+installation ID. Share only the JSON line.
+
+- `rollout` describes flag 302634: `zero`, `nonzero`, or `absent`.
+- `login_api_flag` and `legacy_password_flag` describe 304 and 340:
+  `zero`, `one`, `nonzero` (another nonzero value), or `absent`.
+- `sdk_route` is the request the default SDK would choose with **that
+  anonymous response**, including the encrypted-v4 default if lookup failed.
+  A missing flag is not a zero. Inspect `status` before interpreting the flags.
+
+This cannot tell which form a particular signed-in or previously signed-in
+phone chose, or why a prior `1226` occurred. The app requests a larger batch and
+may already have a different `userConfig` or cached settings. No additional
+login or private app configuration is needed to run the diagnostic.
+
+**What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
+(`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.
+Password login returns `rfSessionId`; refresh returns `refreshSessionId`.
+When push is enabled, the SDK sends the fallback string-valued channel
+`[{"channel":"99"}]` in the form body. A separate registration update
+uses `PUT /v3/push/token` with that same form field, not query parameters.
+Mainland and international apps both use the native `ys7` namespace:
+the SDK isolates saved credentials, not the MQTT topic format.
+
+**What still needs a live test.** These request and response contracts are
+tested offline. Server acceptance of route selection and trusted-device
+approval, and delivery to a mainland account, are not yet verified. A
+successful login, discovery, or worker start does not prove that a lock
+delivers events. On your own mainland account, check registration
+and an accepted subscription, then trigger one doorbell press and one package
+event. Note whether the SDK and the official phone app each receive them,
+with the app foregrounded and backgrounded. Restart from the token file and
+repeat once. Report the stage, status and event kind only; do not share
+account details, tokens, topics, identifiers or payloads. Concurrent phone
+delivery is unverified. The native protocol checks keyed handshake messages
+and decrypts notifications; the SDK does not verify a separate per-event
+authentication tag.
+
 ## Beans View
 
 Channel 99 is opt-in for a Beans View account. Start with

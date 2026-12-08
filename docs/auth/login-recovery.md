@@ -8,7 +8,12 @@ installation identity requirements.
 
 ## Password login and compatibility
 
-The default password path fetches the region's X.509 RSA key at
+This guide covers international EZVIZ and Beans View. For a mainland China
+account, use the [mainland profile](../channel99.md#mainland-china-accounts):
+it pins the host, selects the password form before submitting credentials,
+and requires an explicit request for trusted-device verification.
+
+The international default password path fetches the region's X.509 RSA key at
 `GET /v3/users/publickey` and posts PKCS#1 v1.5 encrypted `MD5(password),epoch`
 to `/v3/users/login/v6`. Only ASCII space, tab, CR and LF are removed from key
 Base64 before strict decoding; a non-RSA/invalid key still fails.

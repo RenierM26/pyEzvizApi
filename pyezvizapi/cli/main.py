@@ -29,6 +29,7 @@ from pyezvizapi.cli import arguments as _cli_arguments
 from pyezvizapi.cli.commands.lan import handle_lan
 from pyezvizapi.cli.commands.recording_batch import handle_recordings
 from pyezvizapi.cli.auth import login_with_verification
+from pyezvizapi.cli.token_file import load_token_file as _load_token_file
 from pyezvizapi.cloud.token_store import save_private_token
 from pyezvizapi.devices.camera import EzvizCamera
 from pyezvizapi.cloud.cas import CasDeviceSession, EzvizCAS
@@ -1466,23 +1467,6 @@ def _handle_camera(args: argparse.Namespace, client: EzvizClient) -> int:
     return _impl_devices._handle_camera(args, client, _owner=_sys.modules[__name__])
 
 
-def _load_token_file(path: str | None) -> dict[str, Any] | None:
-    """Load a token dictionary from `path` if it exists; else return None."""
-    if not path:
-        return None
-    p = Path(path)
-    if not p.exists():
-        return None
-    try:
-        return cast(dict[str, Any], json.loads(p.read_text(encoding="utf-8")))
-    except (
-        OSError,
-        json.JSONDecodeError,
-    ):  # pragma: no cover - tolerate malformed file
-        _LOGGER.warning("Failed to read token file: %s", p)
-        return None
-
-
 def _save_token_file(path: str | None, token: dict[str, Any]) -> None:
     """Persist the token dictionary to `path` in JSON format."""
     if not path:
@@ -1494,11 +1478,18 @@ def _save_token_file(path: str | None, token: dict[str, Any]) -> None:
 
 
 def _save_clip_can_run_without_cloud_credentials(args: argparse.Namespace) -> bool:
-    return (
-        args.action == "save"
-        and getattr(args, "save_action", None) == "clip"
-        and getattr(args, "source", None) in {"hcnetsdk-command-port", "local-playback"}
-        and (not args.decrypt_video or _local_sdk_has_static_media_key(args))
+    if args.action != "save" or args.save_action != "clip":
+        return False
+    if args.source == "local-playback":
+        return True
+    # Without a host the command-port route uses account inventory for discovery;
+    # without a static decryption key it may need the account's media-key API.
+    return bool(
+        args.source == "hcnetsdk-command-port"
+        and args.host
+        and (
+            not (args.decrypt_video or args.decrypt_audio) or _local_sdk_has_static_media_key(args)
+        )
     )
 
 
@@ -1526,16 +1517,6 @@ def main(argv: list[str] | None = None) -> int:
             _LOGGER.error("%s", exp)
             return 1
 
-    if args.action == "mqtt" and not args.token_file:
-        args.token_file = "ezviz_token.json"
-    token = _load_token_file(args.token_file)
-    has_session_token = bool(token and token.get("session_id"))
-    if args.action == "cloud_video_decrypt" and args.key and not args.serial and not token:
-        try:
-            return _handle_cloud_video_decrypt(args, None)
-        except PyEzvizError as exp:
-            _LOGGER.error("%s", exp)
-            return 1
     if (
         args.action == "stream"
         and args.stream_action == "local-sdk-dump"
@@ -1566,13 +1547,17 @@ def main(argv: list[str] | None = None) -> int:
             _LOGGER.error("%s", exp)
             return 1
 
-    brand_options = {"brand": args.brand} if args.brand is not None else {}
+    if args.action == "cloud_video_decrypt" and args.key and not args.serial:
+        try:
+            return _handle_cloud_video_decrypt(args, None)
+        except PyEzvizError as exp:
+            _LOGGER.error("%s", exp)
+            return 1
+
     client: EzvizClient | None = None
     if _save_clip_can_run_without_cloud_credentials(args):
         try:
-            client = EzvizClient(
-                args.username, args.password, args.region, token=token, **brand_options
-            )
+            client = EzvizClient()
             return _handle_save(args, client)
         except PyEzvizError as exp:
             _LOGGER.error("%s", exp)
@@ -1581,6 +1566,15 @@ def main(argv: list[str] | None = None) -> int:
             if client is not None:
                 client.close_session()
 
+    try:
+        token = _load_token_file(args.token_file)
+    except PyEzvizError as error:
+        _LOGGER.error("%s", error)
+        return 1
+    has_session_token = bool(token and token.get("session_id"))
+    identity_options = {"brand": args.brand} if args.brand is not None else {}
+    if args.login_api is not None:
+        identity_options["login_api"] = args.login_api
     if not has_session_token and (not args.username or not args.password):
         _LOGGER.error("Provide --token-file (existing) or --username/--password")
         return 2
@@ -1596,7 +1590,7 @@ def main(argv: list[str] | None = None) -> int:
             args.region,
             token=token,
             on_token_updated=save if persist else None,
-            **brand_options,
+            **identity_options,
         )
         if args.action == "mqtt":
             return _handle_mqtt(args, client)

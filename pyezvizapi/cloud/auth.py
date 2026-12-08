@@ -7,7 +7,7 @@ persisted before discovery; storage failures must propagate to the caller.
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import re
 import time
 from typing import Any
@@ -42,7 +42,12 @@ from pyezvizapi.constants import (
     Channel99Profile,
     HttpProfile,
 )
-from pyezvizapi.exceptions import EzvizAuthTokenExpired, HTTPError, PyEzvizError
+from pyezvizapi.exceptions import (
+    EzvizAuthTokenExpired,
+    EzvizAuthVerificationCode,
+    HTTPError,
+    PyEzvizError,
+)
 from pyezvizapi.push.longlink.profile import profile_for_token, synchronize_http_headers
 
 # Older callers and MQTT retain this helper import as the same object.
@@ -64,6 +69,8 @@ def fetch_login_public_key(session: requests.Session, api_url: str, timeout: flo
         response.raise_for_status()
     except requests.HTTPError as error:
         raise HTTPError from error
+    if 300 <= response.status_code < 400:
+        raise PyEzvizError("Login public key redirect refused")
     result = parse_json(response)
     key = result.get("publicKey")
     if meta_code(result) != 200 or not isinstance(key, str) or not key:
@@ -71,10 +78,8 @@ def fetch_login_public_key(session: requests.Session, api_url: str, timeout: flo
     return key
 
 
-def encrypt_login_password(
-    public_key: str, password_digest: str, *, now: float | None = None
-) -> str:
-    """Wrap the MD5 password digest like the retained Android app: RSA/PKCS#1 v1.5 of ``digest,epoch``."""
+def parse_login_public_key(public_key: str) -> rsa.RSAPublicKey:
+    """Parse the login base64 DER key returned by the endpoint and require RSA."""
     try:
         key = serialization.load_der_public_key(
             base64.b64decode(public_key.translate(_BASE64_WHITESPACE_TABLE), validate=True)
@@ -83,9 +88,35 @@ def encrypt_login_password(
         raise PyEzvizError("Invalid login public key") from error
     if not isinstance(key, rsa.RSAPublicKey):
         raise PyEzvizError("Login public key is not RSA")
+    return key
+
+
+def _encrypt_login_text(key: rsa.RSAPublicKey, value: str) -> str:
+    try:
+        return base64.b64encode(key.encrypt(value.encode("utf-8"), padding.PKCS1v15())).decode()
+    except ValueError as error:
+        raise PyEzvizError("Unable to wrap login field with the supplied key") from error
+
+
+def encrypt_login_password(
+    public_key: str, password_digest: str, *, now: float | None = None
+) -> str:
+    """Wrap the digest and epoch seconds as required by Android password login."""
     epoch = int(time.time() if now is None else now)
-    plain = f"{password_digest},{epoch}".encode()
-    return base64.b64encode(key.encrypt(plain, padding.PKCS1v15())).decode()
+    return _encrypt_login_text(parse_login_public_key(public_key), f"{password_digest},{epoch}")
+
+
+def mainland_v4_fields(
+    public_key: str, account: str, password_digest: str, *, encrypt_account: bool = True
+) -> dict[str, str]:
+    """Build one mainland v4 form. Both variants wrap the timestamped password digest."""
+    key = parse_login_public_key(public_key)
+    fields = {"password": _encrypt_login_text(key, f"{password_digest},{int(time.time())}")}
+    if encrypt_account:
+        fields.update(account=_encrypt_login_text(key, account), encrypted="1")
+    else:
+        fields["account"] = account
+    return fields
 
 
 def discover_services(
@@ -106,13 +137,45 @@ def discover_services(
     result = parse_json(response)
     if meta_code(result) != 200:
         raise PyEzvizError("Error getting service URLs")
-    urls = object_section(result, "systemConfigInfo")
+    urls = object_section(result, "systemConfigInfo", required=token.get("brand") == "ezviz-cn")
     urls["sysConf"] = str(urls.get("sysConf", "")).split("|")
     return urls
 
 
 class RefreshRejected(PyEzvizError):
     """The server refused this refresh or did not return a usable credential pair."""
+
+
+def _header_credential(value: object) -> bool:
+    # Match the printable, space-free session IDs accepted by the push transport.
+    # requests' InvalidHeader can include the value: validate before persisting or sending.
+    return isinstance(value, str) and re.fullmatch(r"[!-~]+", value) is not None
+
+
+def validate_saved_mainland_credentials(token: Mapping[str, object]) -> None:
+    if token.get("brand") == "ezviz-cn":
+        for field in ("session_id", "rf_session_id"):
+            value = token.get(field)
+            if value is not None and not _header_credential(value):
+                raise PyEzvizError("Invalid saved mainland credential fields")
+
+
+def mainland_terminal_challenge(*, trusted_device: bool = False) -> EzvizAuthVerificationCode:
+    # Terminal verification may involve a temporary accessToken, terminal list or SMS
+    # flow. None is a login credential. Never infer a recipient from the account name.
+    message = (
+        "Mainland terminal verification required. The SDK can explicitly request a "
+        "trusted-device code for this attempt; the owner must read and enter it."
+        if trusted_device
+        else "Mainland terminal verification required. Use the official app for verification; "
+        "if you already have a login code, retry with its matching MFA channel."
+    )
+    return EzvizAuthVerificationCode(
+        message,
+        code=6002,
+        reason="security_verification_required",
+        available_channels=(4,) if trusted_device else (),
+    )
 
 
 def _remember_registration(token: dict[str, Any], profile: HttpProfile) -> None:
@@ -124,9 +187,6 @@ def install_login_credentials(
     token: dict[str, Any], result: dict[str, Any], *, feature_code: str
 ) -> str:
     """Validate the entire successful login before committing it to the shared token."""
-    session = object_section(result, "loginSession", required=True)
-    user = object_section(result, "loginUser", required=True)
-    area = object_section(result, "loginArea", required=True)
 
     def required(section: dict[str, Any], key: str) -> str:
         value = section.get(key)
@@ -134,10 +194,22 @@ def install_login_credentials(
             raise PyEzvizError(f"Missing or invalid login field: {key}")
         return value
 
+    mainland = token.get("brand") == "ezviz-cn"
+    if mainland:
+        session = user = object_section(result, "sessionInfo", required=True)
+        username = required(user, "userName")
+        # A mainland login stays on the origin chosen before sending credentials.
+        region = token["api_url"]
+    else:
+        session = object_section(result, "loginSession", required=True)
+        user = object_section(result, "loginUser", required=True)
+        area = object_section(result, "loginArea", required=True)
+        username = required(user, "username")
+        region = required(area, "apiDomain")
     session_id = required(session, "sessionId")
     refresh_id = required(session, "rfSessionId")
-    username = required(user, "username")
-    region = required(area, "apiDomain")
+    if mainland and not all(_header_credential(value) for value in (session_id, refresh_id)):
+        raise PyEzvizError("Invalid mainland login credential fields")
     profile = profile_for_token(token)
     if isinstance(profile, Channel99Profile):
         raw_id = user.get("userId")
@@ -145,6 +217,8 @@ def install_login_credentials(
         if token.get("user_id") != user_id:
             token.pop("push_state", None)
         token["user_id"] = user_id
+    elif mainland:
+        token["user_id"] = required(user, "userId")
     token.update(
         session_id=session_id,
         rf_session_id=refresh_id,
@@ -159,13 +233,22 @@ def install_login_credentials(
 
 
 def _request_refresh(
-    session: requests.Session, host: str, timeout: int, data: dict[str, Any]
+    session: requests.Session,
+    host: str,
+    timeout: int,
+    data: dict[str, Any],
+    *,
+    refresh_header: str | None = None,
 ) -> dict[str, Any]:
+    options: dict[str, Any] = (
+        {"headers": {"refreshSession": refresh_header}} if refresh_header is not None else {}
+    )
     response = budgeted_http_call(
         session,
         "put",
         url=f"https://{host}{API_ENDPOINT_REFRESH_SESSION_ID}",
         data=data,
+        **options,
         allow_redirects=False,
         timeout=bounded_request_timeout(timeout),
     )
@@ -225,13 +308,15 @@ def refresh_credentials(
 ) -> None:
     """Rotate an existing login; account/password fallback belongs to the caller."""
     selected = resolve_feature_code(feature_code, FEATURE_CODE)
+    validate_saved_mainland_credentials(token)
     validate_login_identity(token, feature_code=selected)
     profile = profile_for_token(token)
     source = target = token.get("api_url")
     if not isinstance(source, str) or not source:
         raise RefreshRejected("Invalid refresh API host")
+    mainland = token.get("brand") == "ezviz-cn"
     data = {
-        "refreshSessionId": token["rf_session_id"],
+        "refreshSession" if mainland else "refreshSessionId": token["rf_session_id"],
         "featureCode": selected,
         "cuName": TERMINAL_NAME_B64,
         **profile.registration,
@@ -240,11 +325,15 @@ def refresh_credentials(
     source_host = vendor_api_host(source)
     if (profile is ANDROID_PROFILE or profile is WEB_PROFILE) and source_host == source.lower():
         data["checkRedirect"] = "true"
-    result = _request_refresh(session, source, timeout, data)
+    result = _request_refresh(
+        session, source, timeout, data, refresh_header=token["rf_session_id"] if mainland else None
+    )
     if source_host is not None and "checkRedirect" in data and meta_code(result) == 1100:
         target, result = _refresh_handoff(session, source_host, result, timeout, data)
 
     code = meta_code(result)
+    if mainland and code == 6002:
+        raise mainland_terminal_challenge()
     if code != 200:
         error_type = PyEzvizError if is_temporary_status(code) else RefreshRejected
         raise error_type(f"Error renewing login token: {response_summary(result)}")
@@ -258,6 +347,7 @@ def refresh_credentials(
         or not re.fullmatch(r"[!-~]+", session_id)
         or not isinstance(refresh_id, str)
         or not refresh_id.strip()
+        or (mainland and not _header_credential(refresh_id))
     ):
         raise RefreshRejected("Invalid refresh credential fields")
 

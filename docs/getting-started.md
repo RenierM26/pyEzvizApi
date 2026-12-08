@@ -49,6 +49,9 @@ the Python client does not read or write the CLI token file automatically.
 - The default token file is `ezviz_token.json` in the current working directory.
   Use an explicit private path for scheduled jobs so their working directory
   does not select a different account accidentally.
+- If a token file is unreadable or does not contain a nonempty JSON object, the CLI
+  stops before authenticating. Restore your backup or select a new private path
+  for an intentional fresh login.
 - A loaded token containing `session_id` takes precedence over supplied
   username/password. Use a distinct token-file path for an intentional fresh
   login; do not overwrite a working MFA/elevated token casually.
@@ -57,8 +60,9 @@ the Python client does not read or write the CLI token file automatically.
   without `--save-token`.
 - CLI token writes are atomic and owner-only where supported. Protect the parent
   directory and use appropriate host permissions/ACLs; exported tokens contain secrets.
-- The default region is `apiieu.ezvizlife.com`. Set `-r/--region` before the command
-  for your account's API host when needed. A saved token retains its own API
+- The international default is `apiieu.ezvizlife.com`. For mainland China, use
+  [the explicit mainland profile](channel99.md#mainland-china-accounts) instead. For other
+  regions, set `-r/--region` before the command when needed. A saved token retains its own API
   routing; a region flag is not an account migration tool.
 - Push migration requires account credentials/MFA, the complete persisted token
   and host-consistent `FEATURE_CODE`; see [channel-99](channel99.md).

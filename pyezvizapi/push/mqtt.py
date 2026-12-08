@@ -36,11 +36,13 @@ from pyezvizapi.constants import (
     ANDROID_PROFILE,
     DEFAULT_TIMEOUT,
     FEATURE_CODE,
+    MAINLAND_CHANNEL99_PROFILE,
     PROFILE as PUSH_PROFILE,
     REGISTER as PUSH_REGISTER,
 )
 from pyezvizapi.exceptions import (
     EzvizAuthTokenExpired,
+    EzvizAuthVerificationCode,
     EzvizPushFatalError,
     EzvizTokenPersistenceError,
     HTTPError,
@@ -101,6 +103,13 @@ def _registration_accepted(response: requests.Response) -> bool:
     raise EzvizPushFatalError("Channel-99 registration rejected")
 
 
+def _discovery_binding(token: dict[str, Any]) -> tuple[object, object] | None:
+    urls = token.get("service_urls")
+    if not isinstance(urls, dict):
+        return None
+    return urls.get("pushDasDomain"), urls.get("pushDasPort", 8666)
+
+
 @dataclass(repr=False)
 class _Channel99Attempt:
     """Identity and rotating credential binding, accessed under the token lock."""
@@ -108,6 +117,7 @@ class _Channel99Attempt:
     identity: tuple[object, ...]
     region: str
     session_id: str
+    discovery: tuple[object, object] | None
     refreshed: bool = False
 
     @staticmethod
@@ -124,12 +134,14 @@ class _Channel99Attempt:
             self.identity_for(token) == self.identity
             and token.get("api_url") == self.region
             and token.get("session_id") == self.session_id
+            and (self.discovery is None or _discovery_binding(token) == self.discovery)
         )
 
     def adopt(self, token: dict[str, Any], *, refreshed: bool = False) -> None:
         if self.identity_for(token) != self.identity:
             raise PyEzvizError("Push credentials changed; reconnect required")
         self.region, self.session_id = token["api_url"], token["session_id"]
+        self.discovery = _discovery_binding(token)
         self.refreshed |= refreshed
 
 
@@ -261,6 +273,13 @@ class MQTTClient:
         if self._push_worker is not None:
             self._push_worker.stop()
 
+    def _scoped_push_state(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Isolate mainland keys on disk without changing the shared ys7 wire namespace."""
+        state = deepcopy(snapshot)
+        if self._profile is MAINLAND_CHANNEL99_PROFILE:
+            state["account_brand"] = "ezviz-cn"
+        return state
+
     def _connect_channel99(self) -> None:
         """Start push in the background; persistence runs on the worker thread."""
         if self._on_token_updated is None:
@@ -296,7 +315,10 @@ class MQTTClient:
                 token, self._profile, feature_code=self._feature_code, require_discovery=False
             )
             attempt = _Channel99Attempt(
-                _Channel99Attempt.identity_for(token), token["api_url"], token["session_id"]
+                _Channel99Attempt.identity_for(token),
+                token["api_url"],
+                token["session_id"],
+                _discovery_binding(token),
             )
             state = deepcopy(token.get("push_state", {}))
             endpoint = _push_endpoint(token["service_urls"]) if "service_urls" in token else None
@@ -310,7 +332,7 @@ class MQTTClient:
                 token, save_token, current, lambda: attempt.adopt(token, refreshed=True)
             )
             with self._token_lock:
-                return self._channel99_endpoint(token, save_token) if current() else None
+                return self._channel99_endpoint(token, save_token, attempt) if current() else None
 
         def credentials_input() -> str:
             with self._token_lock:
@@ -324,7 +346,7 @@ class MQTTClient:
                     raise PyEzvizError("Push credentials changed; reconnect required")
                 # A failed pre-allocation save must not poison the shared token.
                 # A failed post-allocation save must leave creation_pending intact.
-                committed_state = deepcopy(snapshot)
+                committed_state = self._scoped_push_state(snapshot)
                 candidate = deepcopy(token)
                 candidate["push_state"] = deepcopy(committed_state)
                 save_token(candidate)
@@ -377,7 +399,7 @@ class MQTTClient:
                     save_token,
                     lambda: attempt.adopt(token, refreshed=True),
                 )
-            return None if cancelled() else self._channel99_endpoint(token, save_token)
+            return None if cancelled() else self._channel99_endpoint(token, save_token, attempt)
 
     def _prepare_channel99(
         self,
@@ -391,6 +413,8 @@ class MQTTClient:
             if is_current is not None and not is_current():
                 return
             session = self._channel99_http_session(token)
+        # Mainland EzPushUtils uses a form; international and Beans View use a query.
+        as_form = self._profile.registration_as_form
         for attempt in range(2):
             with self._token_lock:
                 if is_current is not None and not is_current():
@@ -402,7 +426,8 @@ class MQTTClient:
                 url = f"https://{token['api_url']}{self._profile.registration_path}"
             response = session.put(
                 url,
-                params=self._profile.registration,
+                data=self._profile.registration if as_form else None,
+                params=None if as_form else self._profile.registration,
                 timeout=self._timeout,
                 allow_redirects=False,
             )
@@ -438,16 +463,22 @@ class MQTTClient:
         return session
 
     def _channel99_endpoint(
-        self, token: dict[str, Any], save_token: Callable[[dict[str, Any]], None]
+        self,
+        token: dict[str, Any],
+        save_token: Callable[[dict[str, Any]], None],
+        attempt: _Channel99Attempt,
     ) -> tuple[str, int]:
         if "service_urls" in token:
+            attempt.discovery = _discovery_binding(token)
             return _push_endpoint(token["service_urls"])
         # A handoff commits credentials before discovery. Retry a failed
         # discovery with those credentials, never the previous region's LBS.
         urls = discover_services(self._channel99_http_session(token), token, self._timeout)
         endpoint = _push_endpoint(urls)
         save_token({**deepcopy(token), "service_urls": deepcopy(urls)})
-        token["service_urls"] = urls
+        if attempt.current(token):
+            token["service_urls"] = urls
+            attempt.discovery = _discovery_binding(token)
         return endpoint
 
     def _refresh_channel99(
@@ -482,6 +513,10 @@ class MQTTClient:
             refresh_credentials(
                 session, token, self._timeout, notify, discover, feature_code=self._feature_code
             )
+        except EzvizAuthVerificationCode as error:
+            raise EzvizPushFatalError(
+                "Channel-99 refresh requires terminal verification"
+            ) from error
         except (EzvizAuthTokenExpired, RefreshRejected) as error:
             raise EzvizPushFatalError(
                 "Channel-99 session expired; reauthentication required"

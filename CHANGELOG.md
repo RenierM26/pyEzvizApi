@@ -5,7 +5,18 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+### Added
+
+- Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
+  for password login, refresh and Channel-99 registration. Select the login form
+  from the app's three rollout flags and support explicitly requested trusted-device
+  codes in the Python API. Mainland login, approval, and lock-event delivery still
+  need live validation (#507).
+
 ### Fixed
+
+- Stop CLI account commands before login when their token file cannot be read
+  as a nonempty JSON object; an unreadable snapshot is not a fresh login.
 
 - Recover international EZVIZ Channel-99 sessions once after supported long-link
   authentication refusals, retaining saved device keys and avoiding redundant

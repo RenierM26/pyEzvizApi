@@ -750,6 +750,155 @@ def test_husky_profile_routes_only_led_and_does_not_infer_state() -> None:
     _run(scenario)
 
 
+@pytest.mark.parametrize("switch_type", [1, 3, 10, 22, 702, 98765])
+@pytest.mark.parametrize("domain", [1100, 3100])
+@pytest.mark.parametrize("report_first", [False, True])
+def test_husky_trial_switch_exchange(switch_type: int, domain: int, report_first: bool) -> None:
+    """Either domain can answer any ID, independently of the report domain."""
+
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        server.add_device(SERIAL, CODE, profile=DeviceProfile.HUSKY_SWITCH_TRIAL)
+        device.husky = True
+        await device.authenticate()
+        assert await device.connect() == codec.CONNACK_ACCEPTED
+        assert device.reader and device.writer and device.session_key
+        reader, writer, key = device.reader, device.writer, device.session_key
+        other = 3100 if domain == 1100 else 1100
+
+        async def deliver(topic: str, sequence: int, body: str) -> None:
+            # Retained QoS 0, unlike FakePlug.publish(). A PING is a processing barrier.
+            frame = codec.encode_publish(topic, key, sequence, body)
+            writer.write(b"\x31" + frame[1:] + b"\xc0\x00")
+            await writer.drain()
+            assert await _read(reader) == (0xD0, b"")
+
+        for enabled in (False, True):
+            before = server.state(SERIAL).switches
+            updates.clear()
+            task = asyncio.create_task(server.set_switch(SERIAL, switch_type, enabled))
+            first, payload = await _read(reader)
+            req = codec.decode_publish(first, payload, key)
+            assert req.topic == f"/{SERIAL}/1001/18699"
+            assert req.qos == 0 and req.sequence is not None
+            seq = req.sequence
+            assert f'Channel="0" Enable="{int(enabled)}" Type="{switch_type}"'.encode() in req.body
+            result = "<Response><Result>0</Result></Response>"
+            reject = "<Response><Result>-1</Result></Response>"
+            report = (
+                "<Request><Params>"
+                f'<Switch Channel="0" Type="{switch_type}" Enable="{int(enabled)}"/>'
+                f'<Switch Channel="1" Type="{switch_type}" Enable="{int(not enabled)}"/>'
+                "</Params></Request>"
+            )
+            await deliver(f"/{domain}/18700", seq, "<Response/>")
+            await deliver("/2000/18700", seq, reject)
+            await deliver("/2000/13332", seq, reject)
+            await deliver(f"/{domain}/18700", seq + 1, reject)
+            await deliver(f"/foreign/{domain}/18700", seq, reject)
+            await deliver(f"/foreign/{other}/12355", seq, report)
+            await deliver("/2000/12355", seq, report)
+            await deliver(f"/{domain}/12355", seq, "unknown format")
+            assert not task.done() and not updates
+            assert server.state(SERIAL).switches == before
+            report_topic = f"/{other if report_first else domain}/12355"
+            if report_first:
+                await deliver(report_topic, seq + 20, report)
+                assert not task.done()
+                assert server.state(SERIAL).switches == {switch_type: enabled}
+            await deliver(f"/{domain}/18700", seq, result)
+            await task
+            if not report_first:
+                assert server.state(SERIAL).switches == before
+                await deliver(report_topic, seq + 20, report)
+            # A duplicate report on either domain must not notify again.
+            await deliver(f"/{other}/12355", seq + 21, report)
+            assert server.state(SERIAL).switches == {switch_type: enabled}
+            assert updates == [SERIAL]
+
+    _run(scenario)
+
+
+@pytest.mark.parametrize(
+    "profile", [DeviceProfile.HUSKY, DeviceProfile.CS_T30, DeviceProfile.HUSKY_SETTINGS_TRIAL]
+)
+def test_standard_profiles_ignore_trial_domain(profile: DeviceProfile) -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        server.add_device(SERIAL, CODE, profile=profile)
+        device.husky = profile is not DeviceProfile.CS_T30
+        await device.authenticate()
+        assert await device.connect() == codec.CONNACK_ACCEPTED
+        assert device.reader and device.session_key
+        updates.clear()
+        task = asyncio.create_task(server.set_switch(SERIAL, SWITCH_STATUS_LED, True))
+        first, payload = await _read(device.reader)
+        req = codec.decode_publish(first, payload, device.session_key)
+        assert req.sequence is not None
+        await device.publish("/3100/12355", 8, device.report())
+        await device.publish("/3100/18700", req.sequence, "<Response><Result>0</Result></Response>")
+        await device.publish(
+            "/1100/18700", req.sequence, "<Response><Result>-2</Result></Response>"
+        )
+        with pytest.raises(DeviceCommandError) as err:
+            await task
+        assert err.value.result == -2
+        assert not server.state(SERIAL).switches and not updates
+
+    _run(scenario)
+
+
+def test_husky_switch_trial_is_explicit_and_scoped() -> None:
+    for profile in (DeviceProfile.HUSKY, DeviceProfile.HUSKY_SETTINGS_TRIAL):
+        for kind in (1, 10, 22, 702, 98765):
+            with pytest.raises(ValueError, match="only the status LED"):
+                profile.switch_topic(SERIAL, kind)
+    for kind in (True, False, 0, -1, 10_000_000_000):
+        with pytest.raises(ValueError, match="positive switch ID"):
+            DeviceProfile.HUSKY_SWITCH_TRIAL.switch_topic(SERIAL, kind)
+    assert DeviceProfile.CS_T30.switch_topic(SERIAL, 14) == f"/{SERIAL}/1100/18699"
+
+
+def test_husky_trial_unsolicited_switches_and_rejection() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        server.add_device(SERIAL, CODE, profile=DeviceProfile.HUSKY_SWITCH_TRIAL)
+        device.husky = True
+        await device.authenticate()
+        assert await device.connect() == codec.CONNACK_ACCEPTED
+        assert device.reader and device.session_key
+        updates.clear()
+        with pytest.raises(ValueError, match="boolean"):
+            await server.set_switch(SERIAL, 98765, 2)  # type: ignore[arg-type]
+        report = (
+            "<Request><Params>"
+            '<Switch Channel="0" Type="14" Enable="0"/>'
+            '<Switch Channel="0" Type="98765" Enable="1"/>'
+            '<Switch Channel="1" Type="98765" Enable="0"/>'
+            '<Switch Type="98765" Enable="0"/>'
+            '<Switch Channel="0" Type="451" Enable="2"/>'
+            '<Switch Channel="0" Type="03" Enable="1"/>'
+            '<Switch Channel="0" Type="\uff13" Enable="1"/>'
+            '<Switch Channel="0" Type="0" Enable="1"/>'
+            '<Switch Channel="0" Type="10000000000" Enable="1"/>'
+            "</Params></Request>"
+        )
+        await device.publish("/3100/12355", 42, report)
+        assert await _read(device.reader) == (0x40, struct.pack(">H", device.mid))
+        assert server.state(SERIAL).switches == {14: False, 98765: True}
+        task = asyncio.create_task(server.set_switch(SERIAL, 98765, False))
+        first, payload = await _read(device.reader)
+        req = codec.decode_publish(first, payload, device.session_key)
+        assert req.sequence is not None
+        await device.publish(
+            "/3100/18700", req.sequence, "<Response><Result>-1</Result></Response>"
+        )
+        with pytest.raises(DeviceCommandError) as err:
+            await task
+        assert err.value.result == -1
+        assert server.state(SERIAL).switches == {14: False, 98765: True}
+        assert updates == [SERIAL]
+
+    _run(scenario)
+
+
 def test_device_state_recursively_detaches_json_containers() -> None:
     source = {"Nested": [{"enabled": False}]}
     switches = {SWITCH_RELAY: False}

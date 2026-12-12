@@ -12,12 +12,20 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   the label serial and verification code.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
+- Add two [experimental Husky profiles](docs/selfhosted.md#choosing-a-device-profile).
+  One accepts numeric boolean switch IDs with replies and reports on domains
+  1100 and 3100. The other reads motion sensitivity and requests Soft or
+  Silent alarm mode with a caller-supplied operation code. Both distinguish
+  command results from independent reports and reset reported state on reconnect.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.
   Trace message structure without logging raw topics or payloads.
 
 ### Changed
+
+- Include the device queue in self-hosted command deadlines and prevent queued
+  commands from moving to a replacement connection.
 
 - Omit device and message identifiers from MQTT payload debug logs. Skip
   malformed direct notifications without restarting the connection.

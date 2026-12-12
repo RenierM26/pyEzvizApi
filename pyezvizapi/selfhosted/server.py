@@ -55,8 +55,8 @@ TOPIC_TIME_QUERY = (1100, 12319)
 TOPIC_SWITCH_RESULT = (1100, 18700)
 _SWITCH_COMMAND_CS_T30 = (1100, 18699)
 _SWITCH_COMMAND_CAMERA = (1001, 18699)
-# Observed on a single cloud-connected Husky. XML for non-LED switches is
-# hypothetical: these routes are opt-in, not a capability inferred from AUTH-I.
+# Only the LED and watermark were verified visually on a local Husky.
+# These routes are opt-in, not a capability inferred from AUTH-I.
 _TRIAL_SWITCH_DOMAINS = {
     1: 1100,  # Voice prompt, not alarm sound mode
     SWITCH_STATUS_LED: 1100,
@@ -70,7 +70,7 @@ _Reply = tuple[int, int | None]  # result code and optional query value
 
 
 class DeviceProfile(Enum):
-    """Explicit routing for a device family, with a separate experimental profile."""
+    """Explicit routing for a device family, with separate experimental profiles."""
 
     CS_T30 = "cs_t30"
     HUSKY = "husky"

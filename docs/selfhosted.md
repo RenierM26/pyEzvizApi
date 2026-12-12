@@ -112,7 +112,8 @@ Only `SWITCH_STATUS_LED` is supported by the Husky profile. An absent
 on one Husky camera verified authentication and a physically observed LED
 off/on round trip. An independent LED state report was not observed during
 that trial, so an acknowledgment does not establish the reported LED state.
-Other camera features and models are not qualified.
+The experimental profiles below are separate opt-ins, not extensions of
+`DeviceProfile.HUSKY`.
 
 The Husky's AUTH-I uses the observed `01 02 00` marker followed by separate
 mode and length bytes. This is an AUTH-I layout, not device detection, and
@@ -132,17 +133,21 @@ switch types on `/<sn>/1001/18699`. Pass integer switch IDs to `set_switch`.
 The trial expects the **reply domain to depend on the switch**, not on the
 request domain.
 
-| Switch (ID) | Candidate result | Candidate state report |
+| Switch (ID) | Result topic | State report topic |
 | --- | --- | --- |
 | Voice prompt (1), status LED (3) | `/1100/18700` | `/1100/12355` |
 | Infrared light (10), sound (22), logo watermark (702) | `/3100/18700` | `/3100/12355` |
 
-These are **topic observations on one cloud-connected Husky**, not proof of
-the encrypted payload format or local control. Voice prompt is not alarm
-sound mode. Both directions of each non-LED toggle were checked against
-cloud reads and matching Channel-99 booleans. Those notifications are not
-DAS command results. Only the LED has been verified with a physical device
-on the local server.
+These routes were observed on one cloud-connected Husky. Voice prompt is
+not alarm sound mode. Both directions of each non-LED toggle were checked
+against cloud reads and Channel-99 booleans. Those notifications are not
+DAS command results.
+
+On the local server, the camera acknowledged both watermark commands on
+`/3100/18700`. The logo disappeared and reappeared on the video feed.
+No independent `/3100/12355` report arrived, so the watermark state stayed
+unknown in the SDK. Apart from the LED and watermark, the switch commands
+have only been tested locally with an emulated device.
 
 Emulated devices exercise the candidate XML with both arrival orders. A
 result must match the expected topic and sequence; it never updates state.
@@ -160,9 +165,10 @@ neither issue these commands nor consume their reports.
 The examples below assume a connected device configured with this profile.
 Both calls require a separately authorized, caller-supplied `operation_code`.
 This is not the printed verification code. The server does not fetch or
-save it. Do not log credentials, reuse captured values or assume a CAS
-credential is interchangeable. Local credential requirements and hardware
-acceptance are **unverified**. Use synthetic values for loopback tests.
+save it. The hardware trials used a fresh CAS operation code for each
+session. They did not establish whether the camera requires that code or
+whether it can be reused. Never log credentials or replay captured values.
+Use synthetic values for loopback tests.
 
 ```python
 level = await server.get_motion_sensitivity(serial, operation_code=operation_code)
@@ -198,7 +204,15 @@ start as `None` on each connection. A report can precede the result.
 The unrelated `3600/12336` PTZ report is ignored. Fetch a new snapshot
 after an update; offline values are stale.
 
-The XML layouts were observed in two windows of one cloud-connected
-Husky session. Only offline comparisons and synthetic loopback exchanges
-have been checked for these settings. No cloud credentials, device
-identifiers or raw captures are required by the test suite.
+### Hardware checks on one Husky
+
+- The self-hosted sensitivity query returned **5**, matching both cloud
+  reads. The native LAN value remained **4** on its zero-based scale.
+- The camera acknowledged Soft and then Silent with separate, matching
+  results. After reconnecting, two EZVIZ reads confirmed Silent. The
+  intermediate Soft mode and audible behavior were not independently verified.
+
+Neither trial produced a separate settings report on the local connection.
+Both snapshot fields remained `None`. The report parsers use XML layouts
+observed on a cloud-connected Husky and are tested with synthetic messages.
+The test suite needs no cloud credentials, hardware or raw captures.

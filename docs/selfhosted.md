@@ -149,3 +149,56 @@ result must match the expected topic and sequence; it never updates state.
 Only a separate report for the switch's expected domain and explicit channel
 0 updates trial state. Missing reports mean unknown state, not a negative
 result. Do not use this profile for unattended control.
+
+## Experimental Husky settings
+
+`DeviceProfile.HUSKY_SETTINGS_TRIAL` is an explicit, development-only
+profile. It retains the normal Husky LED route, not the broader switch
+trial. No setting is queried or written on connection. The other profiles
+neither issue these commands nor consume their reports.
+
+The examples below assume a connected device configured with this profile.
+Both calls require a separately authorized, caller-supplied `operation_code`.
+This is not the printed verification code. The server does not fetch or
+save it. Do not log credentials, reuse captured values or assume a CAS
+credential is interchangeable. Local credential requirements and hardware
+acceptance are **unverified**. Use synthetic values for loopback tests.
+
+```python
+level = await server.get_motion_sensitivity(serial, operation_code=operation_code)
+```
+
+This requests `1100/18783` with no channel selector. It returns the
+channel 1, type 0 level from a successful `1100/18784` response on the
+1–6 wire scale, **not** a zero-based LAN value. It does not implement
+sensitivity writes or simulate a state report.
+
+```python
+from pyezvizapi.constants import SoundMode
+
+await server.set_alarm_tone(serial, SoundMode.SILENT, operation_code=operation_code)
+```
+
+Only `SoundMode.SOFT` and `SoundMode.SILENT` are supported. This requests
+a persistent alarm sound setting, not a test sound or voice-prompt switch.
+Selecting Soft can make a later motion event audible. A successful
+`2000/13332` reply acknowledges `2000/13331`; it does not prove the
+resulting mode. A timeout is an unknown outcome, not a reason to retry.
+
+On the same authenticated connection, replies must match the full
+topic, sequence and reply role. Malformed and unrelated messages do not
+complete a command. Nonzero results raise `DeviceCommandError`. The
+command timeout includes waiting for the device lock. Queued commands
+are not transferred to a replacement connection.
+
+Only independent reports update `server.state(serial).motion_sensitivity`
+(`1100/12336`, AlgorithmInfo with channel 1 and subtype 0) or
+`server.state(serial).alarm_tone` (`2000/13333`, a `SoundMode`). Both
+start as `None` on each connection. A report can precede the result.
+The unrelated `3600/12336` PTZ report is ignored. Fetch a new snapshot
+after an update; offline values are stale.
+
+The XML layouts were observed in two windows of one cloud-connected
+Husky session. Only offline comparisons and synthetic loopback exchanges
+have been checked for these settings. No cloud credentials, device
+identifiers or raw captures are required by the test suite.

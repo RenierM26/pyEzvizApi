@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add an opt-in [Husky settings trial](docs/selfhosted.md#experimental-husky-settings)
+  for motion sensitivity reads, Soft/Silent alarm tone requests and independent
+  reports. Requires a caller-supplied operation code; emulated only.
+
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.
@@ -20,6 +24,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   Trace message structure without logging raw topics or payloads.
 
 ### Changed
+
+- Include the device queue in self-hosted command deadlines and prevent queued
+  commands from moving to a replacement connection.
 
 - Omit device and message identifiers from MQTT payload debug logs. Skip
   malformed direct notifications without restarting the connection.

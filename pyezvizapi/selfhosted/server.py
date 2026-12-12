@@ -307,10 +307,20 @@ class SelfHostedServer:
                         codec.switch_request(subserial, switch_type, enabled),
                     )
                 )
-                await writer.drain()
-                result = await asyncio.wait_for(future, timeout)
+                async with asyncio.timeout(timeout):
+                    await writer.drain()
+                    result = await future
+            except ConnectionError as exc:
+                if isinstance(exc, DeviceNotConnected):
+                    raise
+                raise DeviceNotConnected(subserial) from exc
             finally:
                 session.pending.pop(sequence, None)
+                if not future.done():
+                    future.cancel()
+                elif not future.cancelled():
+                    # Retirement may fail the reply while drain is still in progress.
+                    future.exception()
         if result != 0:
             raise DeviceCommandError(result)
 

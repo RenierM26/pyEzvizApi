@@ -826,3 +826,34 @@ def test_das_retirement_fails_inflight_command_once(ending: str) -> None:
             assert plug.relay
 
     _run(scenario)
+
+
+def test_shutdown_during_command_drain_reports_device_not_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_drain = asyncio.StreamWriter.drain
+
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        await plug.authenticate()
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def blocked_drain(writer: asyncio.StreamWriter) -> None:
+            if writer.get_extra_info("sockname")[1] == server.das_port:
+                entered.set()
+                await release.wait()
+                raise ConnectionResetError("closed during drain")
+            await original_drain(writer)
+
+        monkeypatch.setattr(asyncio.StreamWriter, "drain", blocked_drain)
+        command = asyncio.create_task(server.set_switch(SERIAL, SWITCH_RELAY, True))
+        await entered.wait()
+        try:
+            await server.stop()
+        finally:
+            release.set()
+        with pytest.raises(DeviceNotConnected):
+            await command
+
+    _run(scenario)

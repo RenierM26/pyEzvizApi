@@ -12,13 +12,21 @@ from paho.mqtt.enums import _ConnectionState
 import pytest
 import requests
 
+from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.devices.intercom_events import normalize_intercom_event
 from pyezvizapi.exceptions import EzvizPushFatalError
 from pyezvizapi.push.longlink import codec as wire
 from pyezvizapi.push.longlink.auth import PushCredentials
 from pyezvizapi.push.longlink.session import Channel99Session
 from pyezvizapi.push.mqtt import MQTTClient
-from pyezvizapi.push.notifications import StatusLedEvent, normalize_status_led_event
+from pyezvizapi.push.notifications import (
+    DefenceSettingEvent,
+    StatusLedEvent,
+    SwitchStatusEvent,
+    normalize_defence_setting_event,
+    normalize_status_led_event,
+    normalize_switch_status_event,
+)
 from pyezvizapi.push.paho import set_keepalive
 
 SERIAL = b"MOBILE:ys7:synthetic-user:synthetic-phone"
@@ -279,4 +287,51 @@ def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> 
     assert received_led["ext"] == led
     assert normalize_status_led_event(received_led) == StatusLedEvent(serial, False)
     assert sdk.messages_by_device[serial] == seen.call_args.args[0]
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("encode_ext", [False, True])
+@pytest.mark.parametrize(
+    ("key", "value", "switch", "defence"),
+    [
+        ("switch_22", False, SwitchStatusEvent("TESTCAM001", DeviceSwitchType.SOUND, False), None),
+        ("defence_setting", {"status": 1}, None, DefenceSettingEvent("TESTCAM001", True)),
+        ("switch_10", True, None, None),
+    ],
+)
+def test_husky_notification_dispatch_is_separate_from_setting_recognition(
+    encode_ext: bool,
+    key: str,
+    value: object,
+    switch: SwitchStatusEvent | None,
+    defence: DefenceSettingEvent | None,
+) -> None:
+    """Even an unmapped setting reaches the callback on the notification route."""
+    ext = {
+        "x-type": "devStatus",
+        "deviceSerial": "TESTCAM001",
+        "localIndex": "0",
+        "key": key,
+        "value": value,
+    }
+    body = json.dumps({"ext": json.dumps(ext) if encode_ext else ext}).encode()
+    metadata = b'{"Seq":17,"CmdVer":"1.0"}'
+    frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
+    seen = Mock()
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        # Synthetic, unhandled domain: the same JSON alone cannot trigger a callback.
+        connection._receive(broker, make_message(f"/{SERIAL.decode()}/9999/1", frame), KEY)
+        seen.assert_not_called()
+        assert not sdk.messages_by_device
+        connection._receive(broker, make_message(f"/{SERIAL.decode()}/9000/1", frame), KEY)
+
+    seen.assert_called_once_with({"ext": ext})
+    decoded = seen.call_args.args[0]
+    assert sdk.messages_by_device["TESTCAM001"] == decoded
+    assert normalize_switch_status_event(decoded) == switch
+    assert normalize_defence_setting_event(decoded) == defence
+    assert normalize_status_led_event(decoded) is None
     broker.publish.assert_not_called()

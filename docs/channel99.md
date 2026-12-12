@@ -295,6 +295,39 @@ unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
 
+### MQTT topic and payload map
+
+The account and the camera use different connections. Identify the connection
+and direction **before** interpreting the pair of decimal numbers at the end
+of a topic. For example, the Husky sent command number `12355` under six
+domains during a cloud reconnect. Only `1100/12355` is the switch report
+handled by the [self-hosted server](selfhosted.md).
+
+| Connection and direction | Observed topic shape | What the receiver sees |
+| --- | --- | --- |
+| Channel 99 to the app installation | `/<mobile identity>/1000/1` | Control; can set `KeepAlive.Interval`. No notification callback. |
+| Channel 99 to the app installation | `/<mobile identity>/9000/1` | Direct JSON notification. Look inside `ext` for the device and event family. |
+| Cloud to Husky | `/<device>/1001/18699` | Switch command during LED changes. |
+| Husky to cloud | `/1100/18700`, `/1100/12355` | Switch result and switch report are distinct messages. |
+| Cloud to Husky | `/<device>/2000/13331` | Observed during alarm tone changes, not the Sound toggle. |
+| Husky to cloud | `/2000/13332`, `/2000/13333` | Tone-related publishes; exact body schemas and roles unverified. |
+
+The Channel-99 client subscribes to `/<mobile identity>/#`, not a camera
+serial. After decryption, the SDK reads a two-byte big-endian metadata length,
+then that many bytes of JSON metadata (integer `Seq`, string `CmdVer`), then
+the body. These fields describe the envelope, not the setting. For `9000/1`
+the decoded callback gets the notification object, not the topic or metadata.
+A synthetic example after decoding:
+
+```json
+{"ext":{"x-type":"devStatus","deviceSerial":"TESTCAM001","localIndex":"0","key":"switch_22","value":false}}
+```
+
+An unrecognized `devStatus` key can still reach the callback even if every
+setting helper returns `None`. Conversely, callback silence does not prove
+the broker sent no message: the session dispatches by domain and command
+before notification decoding.
+
 ### Air Husky notifications on one subscription
 
 A passive Channel-99 session received a Husky alarm on the same MQTT message
@@ -353,3 +386,19 @@ a detection algorithm setting, or a Do Not Disturb report.
 Use `normalize_defence_setting_event(payload)` for the evidenced binary report.
 Other status codes remain unknown to this helper. Infrared Light (`switch_10`)
 was seen in push but not independently verified against cloud readback.
+
+### Alarm tone is not the Sound switch
+
+Across six observed tone changes on one Husky, each `2000/13331` was followed
+by both `2000/13332` and `2000/13333`, in either order. Both were QoS 0
+PUBLISH packets with the retain flag set, not MQTT PUBACK packets. In one
+cloud startup trace the Husky also sent `2000/13333` before the first
+`2000/13331` on that connection. Do not count it as proof of a new write
+or infer the tone from its timing.
+
+In a separate three-minute app test, the Channel-99 subscription stayed
+ready without reconnecting. Before SDK filtering, only `1000/1` and
+`9000/1` arrived. No decoded notification reported a tone change, although
+cloud reads showed Silent, Soft and Silent again. This is a result for
+that subscription and window, not a claim about all firmware or clients.
+Do not interpret `switch_22` as [alarm sound mode](audio-controls.md#reported-alarm-sound-modes).

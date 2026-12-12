@@ -35,6 +35,7 @@ from pyezvizapi.push.longlink.codec import (
 __all__ = [
     "CONNACK_ACCEPTED",
     "CONNACK_REAUTHENTICATE",
+    "MAX_SWITCH_ID",
     "REFRESH_REJECT_UNKNOWN_KEY",
     "AuthRequest",
     "ConnectPacket",
@@ -403,6 +404,11 @@ def decode_publish(first_byte: int, body: bytes, session_key: bytes) -> DevicePu
 # ------------------------------------------------------------- device XML bodies
 
 
+# Same decimal bound as Channel-99 DeviceStatusEvent.switch_id. This is a
+# parsing limit, not a list of device capabilities.
+MAX_SWITCH_ID = 9_999_999_999
+
+
 def switch_request(subserial: str, switch_type: int, enabled: bool) -> str:
     """XML body for setting one switch."""
     return (
@@ -432,17 +438,23 @@ def parse_switch_report(body: bytes, *, channel: int | None = None) -> dict[int,
     root = _xml(body)
     result: dict[int, bool] = {}
     for item in root.iter("Switch"):
-        if channel is not None and item.get("Channel") != str(channel):
-            continue
-        kind = item.get("Type")
+        kind = item.get("Type", "")
         enable = item.get("Enable")
-        if kind is not None and kind.isdigit() and enable in ("0", "1"):
-            result[int(kind)] = enable == "1"
+        if not kind.isdigit() or enable not in ("0", "1"):
+            continue
+        if channel is not None and (
+            item.get("Channel") != str(channel)
+            or not kind.isascii()
+            or kind.startswith("0")
+            or len(kind) > len(str(MAX_SWITCH_ID))
+        ):
+            continue
+        result[int(kind)] = enable == "1"
     return result
 
 
 def parse_result(body: bytes) -> int:
-    """Return ``<Result>`` from a device response (``/1100/18700``)."""
+    """Return ``<Result>`` from a switch response on command 18700."""
     node = _xml(body).find("Result")
     if node is None or node.text is None or not node.text.strip().lstrip("-").isdigit():
         raise ValueError("Missing device result")

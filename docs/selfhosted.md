@@ -127,11 +127,31 @@ default route for other cameras.
 
 ## Experimental Husky switch routing
 
-`DeviceProfile.HUSKY_SWITCH_TRIAL` is an opt-in lab profile, separate from
-`HUSKY`. It reuses the status LED request XML and sends only the following
-switch types on `/<sn>/1001/18699`. Pass integer switch IDs to `set_switch`.
-The trial expects the **reply domain to depend on the switch**, not on the
-request domain.
+`DeviceProfile.HUSKY_SWITCH_TRIAL` is an opt-in profile for boolean switches.
+It sends the same channel-0 switch XML on `/<sn>/1001/18699` for any positive
+integer ID up to ten digits, including IDs not named by the SDK. Pass a Python
+`bool` for the value. An ID is not evidence that a device implements a switch
+or that the setting is boolean. Use only IDs whose meaning and on/off behavior
+you have verified for that device. Do not probe IDs or use this trial for
+unattended control.
+
+For example, on a connected Husky with a known logo watermark switch:
+
+```python
+from pyezvizapi.constants import DeviceSwitchType
+
+await server.set_switch(serial, DeviceSwitchType.LOGO_WATERMARK.value, True)
+```
+
+The first valid result on `/1100/18700` or `/3100/18700` with the matching
+sequence on the same connection completes the request. A result never sets
+switch state. Only a separate `/1100/12355` or `/3100/12355` report with an
+explicit channel 0 and `Enable="0"` or `Enable="1"` updates
+`server.state(serial).switches`. Reports can arrive before a result or
+without a command. An absent ID means unknown, not off.
+
+The following examples are observations, not a routing table or a list of
+all supported switches:
 
 | Switch (ID) | Result topic | State report topic |
 | --- | --- | --- |
@@ -148,12 +168,6 @@ On the local server, the camera acknowledged both watermark commands on
 No independent `/3100/12355` report arrived, so the watermark state stayed
 unknown in the SDK. Apart from the LED and watermark, the switch commands
 have only been tested locally with an emulated device.
-
-Emulated devices exercise the candidate XML with both arrival orders. A
-result must match the expected topic and sequence; it never updates state.
-Only a separate report for the switch's expected domain and explicit channel
-0 updates trial state. Missing reports mean unknown state, not a negative
-result. Do not use this profile for unattended control.
 
 ## Experimental Husky settings
 

@@ -17,8 +17,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
 - Add a separate experimental [Husky switch profile](docs/selfhosted.md#experimental-husky-switch-routing)
-  for domain-specific replies. The LED and logo watermark were verified
-  visually on one camera; other switch commands remain experimental.
+  for numeric boolean switch IDs, with replies and reports on either the
+  1100 or 3100 domain. Only the LED and logo watermark were verified
+  visually on one camera.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.

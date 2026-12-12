@@ -55,15 +55,7 @@ TOPIC_TIME_QUERY = (1100, 12319)
 TOPIC_SWITCH_RESULT = (1100, 18700)
 _SWITCH_COMMAND_CS_T30 = (1100, 18699)
 _SWITCH_COMMAND_CAMERA = (1001, 18699)
-# Only the LED and watermark were verified visually on a local Husky.
-# These routes are opt-in, not a capability inferred from AUTH-I.
-_TRIAL_SWITCH_DOMAINS = {
-    1: 1100,  # Voice prompt, not alarm sound mode
-    SWITCH_STATUS_LED: 1100,
-    10: 3100,  # Infrared light
-    22: 3100,  # Sound
-    702: 3100,  # Logo watermark
-}
+# Accept either observed domain without inferring a route from the switch ID.
 _TRIAL_REPORT = (3100, 12355)
 _TRIAL_RESULT = (3100, 18700)
 _Reply = tuple[int, int | None]  # result code and optional query value
@@ -83,8 +75,8 @@ class DeviceProfile(Enum):
                 raise ValueError("The Husky profile supports only the status LED")
             domain, command = _SWITCH_COMMAND_CAMERA
         elif self is DeviceProfile.HUSKY_SWITCH_TRIAL:
-            if type(switch_type) is not int or switch_type not in _TRIAL_SWITCH_DOMAINS:
-                raise ValueError("Switch not included in the Husky trial")
+            if type(switch_type) is not int or not 1 <= switch_type <= codec.MAX_SWITCH_ID:
+                raise ValueError("Expected a positive switch ID of at most ten digits")
             domain, command = _SWITCH_COMMAND_CAMERA
         else:
             domain, command = _SWITCH_COMMAND_CS_T30
@@ -167,7 +159,7 @@ class _Session:
     pending_keys: list[bytes] = field(default_factory=list)
     connection: _Connection | None = None
     sequence: int = 1000
-    # Sequence, domain and command must all match on this connection.
+    # Reply topic and sequence on this connection, with one switch topic alias.
     pending: dict[tuple[tuple[int, int], int], asyncio.Future[_Reply]] = field(default_factory=dict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -318,15 +310,12 @@ class SelfHostedServer:
         """Set one switch (``SWITCH_RELAY``, ``SWITCH_STATUS_LED``, ...) and wait for the result."""
         session = self._sessions[subserial]
         topic = session.profile.switch_topic(subserial, switch_type)
-        result_domain = (
-            _TRIAL_SWITCH_DOMAINS[switch_type]
-            if session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
-            else TOPIC_SWITCH_RESULT[0]
-        )
+        if session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL and type(enabled) is not bool:
+            raise ValueError("Expected a boolean switch value")
         await self._exchange(
             session,
             topic,
-            (result_domain, TOPIC_SWITCH_RESULT[1]),
+            TOPIC_SWITCH_RESULT,
             codec.switch_request(subserial, switch_type, enabled),
             timeout,
             version="1.7",
@@ -715,17 +704,18 @@ class SelfHostedServer:
     def _handle_switch_publish(
         self, session: _Session, publish: codec.DevicePublish, topic: tuple[int, int]
     ) -> None:
-        domain, command = topic
         trial = session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
         if trial:
-            if publish.topic != f"/{domain}/{command}":
+            if publish.topic != f"/{topic[0]}/{topic[1]}":
                 return
-        elif domain != TOPIC_SWITCH_RESULT[0]:
+        elif topic in (_TRIAL_RESULT, _TRIAL_REPORT):
             return
         try:
-            if command == TOPIC_SWITCH_RESULT[1]:
+            if topic in (TOPIC_SWITCH_RESULT, _TRIAL_RESULT):
                 if publish.sequence is not None:
-                    future = session.pending.get((topic, publish.sequence))
+                    # Both allowed result topics identify the same pending switch
+                    # command. Never match a settings reply by sequence alone.
+                    future = session.pending.get((TOPIC_SWITCH_RESULT, publish.sequence))
                     if future is not None and not future.done():
                         future.set_result((codec.parse_result(publish.body), None))
                 return
@@ -736,8 +726,6 @@ class SelfHostedServer:
             # An unknown trial payload proves neither success nor a state change.
             _LOGGER.debug("Unrecognized trial switch message on %s", topic)
             return
-        if trial:
-            changes = {k: v for k, v in changes.items() if _TRIAL_SWITCH_DOMAINS.get(k) == domain}
         if any(session.state.switches.get(k) != v for k, v in changes.items()):
             session.state.switches.update(changes)
             self._notify(session.state.subserial)

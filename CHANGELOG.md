@@ -10,6 +10,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.
+- Add an opt-in Husky profile for local status LED commands. The CS-T30
+  remains the default; command acknowledgments do not imply reported LED state.
 
 ### Fixed
 

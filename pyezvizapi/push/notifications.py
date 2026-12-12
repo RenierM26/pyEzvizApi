@@ -188,3 +188,33 @@ def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | N
     if event is None or event.switch_type is not DeviceSwitchType.LIGHT:
         return None
     return StatusLedEvent(event.serial, event.enabled)
+
+
+@dataclass(frozen=True)
+class DefenceSettingEvent:
+    """Reported binary defence setting, not a motion event or DND state."""
+
+    serial: str
+    enabled: bool
+    channel: Literal[0] = 0
+
+
+def normalize_defence_setting_event(payload: Mapping[str, Any]) -> DefenceSettingEvent | None:
+    """Recognize the binary device-wide defence update observed on the Air Husky."""
+    ext = payload.get("ext")
+    if (
+        not isinstance(ext, Mapping)
+        or ext.get("x-type") != "devStatus"
+        or ext.get("key") != "defence_setting"
+        or ext.get("localIndex") != "0"
+    ):
+        return None
+    serial, value = ext.get("deviceSerial"), ext.get("value")
+    if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
+        return None
+    if not isinstance(value, Mapping):
+        return None
+    status = value.get("status")
+    if type(status) is not int or status not in (0, 1):
+        return None
+    return DefenceSettingEvent(serial, bool(status))

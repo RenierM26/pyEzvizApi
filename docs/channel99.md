@@ -341,10 +341,15 @@ a typed report with the serial, switch type, channel and boolean state.
 Both Sound changes made in the EZVIZ app matched fresh cloud reads. The
 LED-specific helper remains available.
 
-A separate app test toggled **Alarm Notification**. Each toggle produced
-`devStatus` with `key: defence_setting`, `localIndex: "0"`, and an object
-in `value`, not a boolean. This does not establish that motion detection
-itself was disabled. The object members were not recorded, so the SDK does
-not decode this as a switch or infer an enabled state. Infrared Light
-(`switch_10`) was seen in push but was not independently verified against
-cloud readback during those toggles.
+The app's **Alarm Notification** toggle and the SDK's
+`set_camera_defence()` both produced `devStatus` with
+`key: defence_setting` and `localIndex: "0"`. The API test verified
+`value.status` as integer `0` (off) and `1` (on), matching fresh reads of
+`STATUS.globalStatus`. The object's other observed members, `actor` and
+`type`, were strings; their meanings are not inferred.
+`NODISTURB.alarmEnable` stayed unchanged. This is not a motion event,
+a detection algorithm setting, or a Do Not Disturb report.
+
+Use `normalize_defence_setting_event(payload)` for the evidenced binary report.
+Other status codes remain unknown to this helper. Infrared Light (`switch_10`)
+was seen in push but not independently verified against cloud readback.

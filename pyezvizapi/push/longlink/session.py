@@ -304,8 +304,13 @@ class Channel99Session:
                 set_keepalive(client, interval)
         elif domain == 9000 and command == 1:
             body = event["body"].rstrip(b"\0")
-            if not isinstance(json.loads(body), dict):
-                raise ValueError("Push event must be a JSON object")
+            # Once the envelope is valid, discard a malformed notification
+            # without restarting the transport or publishing an application reply.
+            try:
+                if not isinstance(json.loads(body), dict):
+                    return
+            except (ValueError, RecursionError):
+                return
             # The channel-99 broker closes the connection when a direct JSON
             # notification is answered on /9000/2. The native mobile handler's
             # queued XML response is not evidence that this login may publish it.

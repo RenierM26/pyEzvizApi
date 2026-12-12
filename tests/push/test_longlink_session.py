@@ -114,157 +114,6 @@ def test_control_message_changes_keepalive_without_callback() -> None:
     client.publish.assert_not_called()
 
 
-def _notification_message(seq: int, payload: dict[str, object]) -> mqtt.MQTTMessage:
-    metadata = json.dumps({"Seq": seq, "CmdVer": "1.0"}).encode()
-    body = json.dumps(payload).encode()
-    frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
-    return make_message(f"/{SERIAL.decode()}/9000/1", frame)
-
-
-@pytest.mark.parametrize("encode_ext", [False, True])
-def test_feature_domains_survive_notification_dispatch(encode_ext: bool) -> None:
-    """A feature namespace belongs to ext, not the MQTT route or the latest-message cache."""
-    serial = "TESTCAM001"
-    received: list[dict[str, object]] = []
-    broker = Mock()
-    properties = {}
-    with requests.Session() as http:
-        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
-        connection = session(sdk._handle_payload)
-        for seq, domain in enumerate(("BatteryMgr", "OtherDomain"), start=1):
-            ext = {
-                "x-type": "devStatus",
-                "version": "v4",
-                "deviceSerial": serial,
-                "localIndex": "1",
-                "domain": domain,
-                "key": "BatteryStatus",
-                "timestamp": 123,
-                "value": {"example": 17},
-            }
-            message = _notification_message(seq, {"ext": json.dumps(ext) if encode_ext else ext})
-            connection._receive(broker, message, KEY)
-            assert len(received) == seq
-            assert received[-1] == sdk.messages_by_device[serial] == {"ext": ext}
-            event = normalize_device_status_event(received[-1])
-            assert event is not None and event.timestamp == 123
-            properties[event.property_id] = event.value
-
-    assert properties == {
-        (serial, 1, "BatteryMgr", "BatteryStatus"): {"example": 17},
-        (serial, 1, "OtherDomain", "BatteryStatus"): {"example": 17},
-    }
-    broker.publish.assert_not_called()
-
-
-@pytest.mark.parametrize("enabled", [False, True], ids=["off", "on"])
-@pytest.mark.parametrize("feature_first", [False, True], ids=["v3-first", "v4-first"])
-def test_h9c_indicator_reports_remain_distinct(enabled: bool, feature_first: bool) -> None:
-    """One LED change can produce two callbacks, but only one legacy LED event."""
-    serial = "TESTCAM001"
-    common = {"x-type": "devStatus", "deviceSerial": serial, "localIndex": "0"}
-    switch = {
-        "pushTime": 102,
-        "ext": {
-            **common,
-            "version": "v3",
-            "key": "switch_3",
-            "value": enabled,
-            "messageServerTime": 101,
-        },
-    }
-    feature = {
-        "pushTime": 203,
-        "ext": {
-            **common,
-            "version": "v4",
-            "domain": "IndicatorLight",
-            "key": "IndicatorLightCfg",
-            "value": {"enabled": enabled, "mode": "lightKeepOn"},
-            "timestamp": 201,
-            "messageServerTime": 202,
-        },
-    }
-    reports = [feature, switch] if feature_first else [switch, feature]
-    received: list[dict[str, object]] = []
-    broker = Mock()
-    with requests.Session() as http:
-        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
-        connection = session(sdk._handle_payload)
-        for seq, report in enumerate(reports, start=1):
-            connection._receive(broker, _notification_message(seq, report), KEY)
-            assert sdk.messages_by_device[serial] == report
-
-    assert received == reports
-    legacy, qualified = received[::-1] if feature_first else received
-    v3 = normalize_device_status_event(legacy)
-    v4 = normalize_device_status_event(qualified)
-    assert v3 is not None and v3.version == "v3"
-    assert v3.property_id == (serial, 0, None, "switch_3")
-    assert v3.value is enabled
-    assert (v3.timestamp, v3.message_server_time, v3.push_time) == (None, 101, 102)
-    assert normalize_status_led_event(legacy) == StatusLedEvent(serial, enabled)
-    assert v4 is not None and v4.version == "v4"
-    assert v4.property_id == (serial, 0, "IndicatorLight", "IndicatorLightCfg")
-    assert v4.value == {"enabled": enabled, "mode": "lightKeepOn"}
-    assert (v4.timestamp, v4.message_server_time, v4.push_time) == (201, 202, 203)
-    assert normalize_switch_status_event(qualified) is None
-    assert normalize_status_led_event(qualified) is None
-    broker.publish.assert_not_called()
-
-
-@pytest.mark.parametrize("dns_first", [True, False])
-def test_control_bodies_do_not_replace_a_device_notification(dns_first: bool) -> None:
-    """A control with no Interval leaves the negotiated keepalive unchanged."""
-    serial = "TESTCAM001"
-    notification = {
-        "pushTime": 123456,
-        "ext": {
-            "x-type": "devStatus",
-            "deviceSerial": serial,
-            "localIndex": "0",
-            "key": "switch_3",
-            "value": True,
-            "messageServerTime": 123450,
-            "version": "synthetic",
-        },
-    }
-    dns = {
-        "HttpDNS": {
-            "enable": 1,
-            "httpDNS": "resolver.invalid",
-            "exception": [{"addr": "example.invalid"}],
-        }
-    }
-    keepalive = {"KeepAlive": {"Interval": 30}}
-    controls = [dns, keepalive] if dns_first else [keepalive, dns]
-    seen = Mock()
-    broker = Mock(_keepalive=60)
-    with requests.Session() as http:
-        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
-        connection = session(sdk._handle_payload)
-        for seq, obj in enumerate([notification, *controls], start=1):
-            metadata = json.dumps(
-                {"CmdVer": "1.0", "Seq": seq, "isCrypto": 0, "Compress": ""}
-            ).encode()
-            body = json.dumps(obj).encode()
-            frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
-            domain = 9000 if obj is notification else 1000
-            message = make_message(f"/{SERIAL.decode()}/{domain}/1", frame)
-            connection._receive(broker, message, KEY)
-            assert sdk.messages_by_device[serial] == notification
-            if obj is dns and dns_first:
-                assert broker._keepalive == 60
-
-    assert broker._keepalive == 30
-    seen.assert_called_once_with(notification)
-    assert normalize_device_status_event(seen.call_args.args[0]) == DeviceStatusEvent(
-        serial, 0, "switch_3", True, 123450, 123456, "synthetic"
-    )
-    assert normalize_status_led_event(seen.call_args.args[0]) == StatusLedEvent(serial, True)
-    broker.publish.assert_not_called()
-
-
 def test_stop_during_registration_prevents_later_socket_creation(monkeypatch) -> None:
     connection = session(Mock())
     connection.prepare = connection.close
@@ -402,13 +251,180 @@ def test_encrypted_intercom_notification_reaches_decoded_cache_without_reply(fam
     broker.publish.assert_not_called()
 
 
+def _envelope(domain: int, command: int, body: bytes, *, seq: int = 17) -> mqtt.MQTTMessage:
+    metadata = json.dumps(
+        {"Seq": seq, "CmdVer": "private-version", "isCrypto": 0, "Compress": ""}
+    ).encode()
+    frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
+    return make_message(f"/{SERIAL.decode()}/{domain}/{command}", frame)
+
+
+def _notification_message(seq: int, payload: dict[str, object]) -> mqtt.MQTTMessage:
+    return _envelope(9000, 1, json.dumps(payload).encode(), seq=seq)
+
+
+@pytest.mark.parametrize("encode_ext", [False, True])
+def test_feature_domains_survive_notification_dispatch(encode_ext: bool) -> None:
+    """A feature namespace belongs to ext, not the MQTT route or the latest-message cache."""
+    serial = "TESTCAM001"
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    properties = {}
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        connection = session(sdk._handle_payload)
+        for seq, domain in enumerate(("BatteryMgr", "OtherDomain"), start=1):
+            ext = {
+                "x-type": "devStatus",
+                "version": "v4",
+                "deviceSerial": serial,
+                "localIndex": "1",
+                "domain": domain,
+                "key": "BatteryStatus",
+                "timestamp": 123,
+                "value": {"example": 17},
+            }
+            message = _notification_message(seq, {"ext": json.dumps(ext) if encode_ext else ext})
+            connection._receive(broker, message, KEY)
+            assert len(received) == seq
+            assert received[-1] == sdk.messages_by_device[serial] == {"ext": ext}
+            event = normalize_device_status_event(received[-1])
+            assert event is not None and event.timestamp == 123
+            properties[event.property_id] = event.value
+
+    assert properties == {
+        (serial, 1, "BatteryMgr", "BatteryStatus"): {"example": 17},
+        (serial, 1, "OtherDomain", "BatteryStatus"): {"example": 17},
+    }
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [False, True], ids=["off", "on"])
+@pytest.mark.parametrize("feature_first", [False, True], ids=["v3-first", "v4-first"])
+def test_h9c_indicator_reports_remain_distinct(enabled: bool, feature_first: bool) -> None:
+    """One LED change can produce two callbacks, but only one legacy LED event."""
+    serial = "TESTCAM001"
+    common = {"x-type": "devStatus", "deviceSerial": serial, "localIndex": "0"}
+    switch = {
+        "pushTime": 102,
+        "ext": {
+            **common,
+            "version": "v3",
+            "key": "switch_3",
+            "value": enabled,
+            "messageServerTime": 101,
+        },
+    }
+    feature = {
+        "pushTime": 203,
+        "ext": {
+            **common,
+            "version": "v4",
+            "domain": "IndicatorLight",
+            "key": "IndicatorLightCfg",
+            "value": {"enabled": enabled, "mode": "lightKeepOn"},
+            "timestamp": 201,
+            "messageServerTime": 202,
+        },
+    }
+    reports = [feature, switch] if feature_first else [switch, feature]
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        connection = session(sdk._handle_payload)
+        for seq, report in enumerate(reports, start=1):
+            connection._receive(broker, _notification_message(seq, report), KEY)
+            assert sdk.messages_by_device[serial] == report
+
+    assert received == reports
+    legacy, qualified = received[::-1] if feature_first else received
+    v3 = normalize_device_status_event(legacy)
+    v4 = normalize_device_status_event(qualified)
+    assert v3 is not None and v3.version == "v3"
+    assert v3.property_id == (serial, 0, None, "switch_3")
+    assert v3.value is enabled
+    assert (v3.timestamp, v3.message_server_time, v3.push_time) == (None, 101, 102)
+    assert normalize_status_led_event(legacy) == StatusLedEvent(serial, enabled)
+    assert v4 is not None and v4.version == "v4"
+    assert v4.property_id == (serial, 0, "IndicatorLight", "IndicatorLightCfg")
+    assert v4.value == {"enabled": enabled, "mode": "lightKeepOn"}
+    assert (v4.timestamp, v4.message_server_time, v4.push_time) == (201, 202, 203)
+    assert normalize_switch_status_event(qualified) is None
+    assert normalize_status_led_event(qualified) is None
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("dns_first", [True, False])
+def test_control_bodies_do_not_replace_a_device_notification(dns_first: bool) -> None:
+    """A control with no Interval leaves the negotiated keepalive unchanged."""
+    serial = "TESTCAM001"
+    notification = {
+        "pushTime": 123456,
+        "ext": {
+            "x-type": "devStatus",
+            "deviceSerial": serial,
+            "localIndex": "0",
+            "key": "switch_3",
+            "value": True,
+            "messageServerTime": 123450,
+            "version": "synthetic",
+        },
+    }
+    dns = {
+        "HttpDNS": {
+            "enable": 1,
+            "httpDNS": "resolver.invalid",
+            "exception": [{"addr": "example.invalid"}],
+        }
+    }
+    keepalive = {"KeepAlive": {"Interval": 30}}
+    controls = [dns, keepalive] if dns_first else [keepalive, dns]
+    seen = Mock()
+    broker = Mock(_keepalive=60)
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        for seq, obj in enumerate([notification, *controls], start=1):
+            domain = 9000 if obj is notification else 1000
+            message = _envelope(domain, 1, json.dumps(obj).encode(), seq=seq)
+            connection._receive(broker, message, KEY)
+            assert sdk.messages_by_device[serial] == notification
+            if obj is dns and dns_first:
+                assert broker._keepalive == 60
+
+    assert broker._keepalive == 30
+    seen.assert_called_once_with(notification)
+    assert normalize_device_status_event(seen.call_args.args[0]) == DeviceStatusEvent(
+        serial, 0, "switch_3", True, 123450, 123456, "synthetic"
+    )
+    assert normalize_status_led_event(seen.call_args.args[0]) == StatusLedEvent(serial, True)
+    broker.publish.assert_not_called()
+
+
 @pytest.mark.parametrize("alarm_first", [True, False])
 def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> None:
     """Encrypted mixed events keep distinct schemas regardless of arrival order."""
     serial = "TESTCAM001"
     alarm = ",".join(
-        ["1", "2026-12-12 11:00:00", serial, "1", "10002", "", "", "", "", "0",
-         "synthetic-file", "", "", "", "", "synthetic-message"]
+        [
+            "1",
+            "2026-12-12 11:00:00",
+            serial,
+            "1",
+            "10002",
+            "",
+            "",
+            "",
+            "",
+            "0",
+            "synthetic-file",
+            "",
+            "",
+            "",
+            "",
+            "synthetic-message",
+        ]
     )
     led = {
         "x-type": "devStatus",
@@ -423,12 +439,8 @@ def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> 
     with requests.Session() as http:
         sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
         connection = session(sdk._handle_payload)
-        topic = f"/{SERIAL.decode()}/9000/1"
         for seq, ext in enumerate(payloads, start=1):
-            metadata = json.dumps({"Seq": seq, "CmdVer": "1.0"}).encode()
-            body = json.dumps({"ext": ext}).encode()
-            frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
-            connection._receive(broker, make_message(topic, frame), KEY)
+            connection._receive(broker, _notification_message(seq, {"ext": ext}), KEY)
 
     assert seen.call_count == 2
     received_alarm, received_led = [
@@ -457,7 +469,12 @@ def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> 
             SwitchStatusEvent("TESTCAM001", DeviceSwitchType.INFRARED_LIGHT, True),
             None,
         ),
-        ("switch_1", False, SwitchStatusEvent("TESTCAM001", DeviceSwitchType.ALARM_TONE, False), None),
+        (
+            "switch_1",
+            False,
+            SwitchStatusEvent("TESTCAM001", DeviceSwitchType.ALARM_TONE, False),
+            None,
+        ),
         (
             "switch_702",
             True,
@@ -485,18 +502,16 @@ def test_husky_notification_dispatch_is_separate_from_setting_recognition(
         "value": value,
     }
     body = json.dumps({"ext": json.dumps(ext) if encode_ext else ext}).encode()
-    metadata = b'{"Seq":17,"CmdVer":"1.0"}'
-    frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
     seen = Mock()
     broker = Mock()
     with requests.Session() as http:
         sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
         connection = session(sdk._handle_payload)
         # Synthetic, unhandled domain: the same JSON alone cannot trigger a callback.
-        connection._receive(broker, make_message(f"/{SERIAL.decode()}/9999/1", frame), KEY)
+        connection._receive(broker, _envelope(9999, 1, body), KEY)
         seen.assert_not_called()
         assert not sdk.messages_by_device
-        connection._receive(broker, make_message(f"/{SERIAL.decode()}/9000/1", frame), KEY)
+        connection._receive(broker, _envelope(9000, 1, body), KEY)
 
     seen.assert_called_once_with({"ext": ext})
     decoded = seen.call_args.args[0]
@@ -516,18 +531,15 @@ def test_husky_notification_dispatch_is_separate_from_setting_recognition(
     broker.publish.assert_not_called()
 
 
-def _structure_message(domain: int, command: int, body: bytes) -> mqtt.MQTTMessage:
-    metadata = b'{"Seq":17,"CmdVer":"private-version"}'
-    frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
-    return make_message(f"/{SERIAL.decode()}/{domain}/{command}", frame)
-
-
 def test_structure_diagnostics_redact_topic_and_unknown_fields(caplog) -> None:
     seen, broker = Mock(), Mock()
+    caplog.set_level(logging.DEBUG, logger="pyezvizapi.mqtt")
     ext = {
         "x-type": "devStatus",
         "deviceSerial": "TESTCAM001",
         "localIndex": "0",
+        "msgId": "private-id",
+        "alert_type_code": "private-code",
         "key": "private-key",
         "value": {"status": 1, "private-field": "private-value"},
     }
@@ -536,14 +548,14 @@ def test_structure_diagnostics_redact_topic_and_unknown_fields(caplog) -> None:
         sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
         connection = session(sdk._handle_payload)
         caplog.set_level(logging.INFO, logger="pyezvizapi.push.structure")
-        connection._receive(broker, _structure_message(9999, 5, body), KEY)
+        connection._receive(broker, _envelope(9999, 5, body), KEY)
         assert not caplog.messages
         caplog.set_level(logging.DEBUG, logger="pyezvizapi.push.structure")
-        connection._receive(broker, _structure_message(9999, 5, body), KEY)
-        connection._receive(broker, _structure_message(1000, 1, b"{}"), KEY)
+        connection._receive(broker, _envelope(9999, 5, body), KEY)
+        connection._receive(broker, _envelope(1000, 1, b"{}"), KEY)
         seen.assert_not_called()
         assert not sdk.messages_by_device
-        connection._receive(broker, _structure_message(9000, 1, body), KEY)
+        connection._receive(broker, _envelope(9000, 1, body), KEY)
     seen.assert_called_once_with({"ext": ext})
     broker.publish.assert_not_called()
     assert caplog.messages == [
@@ -570,6 +582,11 @@ def test_structure_diagnostics_redact_topic_and_unknown_fields(caplog) -> None:
             "devStatus key=other value_type=null",
         ),
         ({"x-type": "devStatus", "key": ["private"]}, "devStatus key=other value_type=missing"),
+        (
+            {"x-type": "devStatus", "domain": "private", "key": "switch_3", "value": True},
+            "devStatus key=other value_type=boolean",
+        ),
+        ({"x-type": "devStatus", "key": "switch_03"}, "devStatus key=other value_type=missing"),
         ({"x-type": "private"}, "other"),
         ([], "other"),
     ],
@@ -588,7 +605,7 @@ def test_mobile_range_traces_lengths_without_delivering_notification(command: in
     seen, broker = Mock(), Mock()
     header = struct.pack(">IIIII32sI", 0, 7, 8, 3, 5, b"private-id", 0)
     body = header + b"abcdefghtrailing"
-    session(seen)._receive(broker, _structure_message(9000, command, body), KEY)
+    session(seen)._receive(broker, _envelope(9000, command, body), KEY)
     seen.assert_not_called()
     expected = [f"envelope domain=9000 command={command} bytes={len(body)}"]
     if 0x6000 <= command <= 0x6FFF:
@@ -605,6 +622,88 @@ def test_truncated_mobile_frames_do_not_send_replies(cut: int) -> None:
     seen, broker = Mock(), Mock()
     body = struct.pack(">IIIII32sI", 0, 7, 8, 3, 5, b"private-id", 0) + b"abcdefgh"
     with pytest.raises(ValueError, match="Truncated mobile"):
-        session(seen)._receive(broker, _structure_message(9000, 0x6000, body[:-cut]), KEY)
+        session(seen)._receive(broker, _envelope(9000, 0x6000, body[:-cut]), KEY)
     seen.assert_not_called()
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("encoded", [True, False])
+def test_conflicting_serial_is_not_normalized_as_another_device(encoded: bool) -> None:
+    ext = {
+        "x-type": "devStatus",
+        "deviceSerial": "TESTCAM001",
+        "device_serial": "TESTCAM002",
+        "localIndex": "0",
+        "key": "switch_3",
+        "value": False,
+    }
+    seen = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        message = _notification_message(1, {"ext": json.dumps(ext) if encoded else ext})
+        session(sdk._handle_payload)._receive(Mock(), message, KEY)
+    # Preserve the raw callback and existing cache priority. Never infer state
+    # for a different serial from that same payload.
+    seen.assert_called_once_with({"ext": ext})
+    assert list(sdk.messages_by_device) == ["TESTCAM002"]
+    payload = seen.call_args.args[0]
+    assert normalize_device_status_event(payload) is None
+    assert normalize_status_led_event(payload) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not-json",
+        b"\xff",
+        b"[]",
+        b'{"ext":"{bad"}',
+        pytest.param(b'{"ext":{}}', id="outer-recursion-error"),
+        pytest.param(b'{"ext":"{}"}', id="inner-recursion-error"),
+    ],
+)
+def test_bad_notification_does_not_interrupt_delivery(body: bytes, monkeypatch) -> None:
+    # JSON's nesting limit varies by interpreter. Simulate hitting it at
+    # either the outer object (bytes) or a stringified ext (str).
+    loads = json.loads
+
+    def limited_loads(data):
+        if data in (b'{"ext":{}}', "{}"):
+            raise RecursionError
+        return loads(data)
+
+    monkeypatch.setattr(json, "loads", limited_loads)
+    seen, broker = Mock(), Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        connection._receive(broker, _envelope(9000, 1, body), KEY)
+        connection._receive(
+            broker, _notification_message(2, {"ext": {"deviceSerial": "CAM1"}}), KEY
+        )
+    seen.assert_called_once_with({"ext": {"deviceSerial": "CAM1"}})
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_h9c_recording_mode_report(enabled: bool) -> None:
+    """An unqualified recording switch is not a RecordStorage feature object."""
+    ext = {
+        "x-type": "devStatus",
+        "version": "v3",
+        "deviceSerial": "TESTCAM001",
+        "localIndex": "0",
+        "key": "switch_29",
+        "value": enabled,
+    }
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        session(sdk._handle_payload)._receive(broker, _notification_message(1, {"ext": ext}), KEY)
+    assert received == [{"ext": ext}]
+    assert normalize_switch_status_event(received[0]) == SwitchStatusEvent(
+        "TESTCAM001", DeviceSwitchType.ALL_DAY_VIDEO, enabled, channel=0
+    )
+    assert normalize_status_led_event(received[0]) is None
     broker.publish.assert_not_called()

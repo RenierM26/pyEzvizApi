@@ -1,6 +1,7 @@
 """Synthetic device reports; no live identifiers, keys or payloads."""
 
 import json
+import sys
 
 import pytest
 
@@ -107,21 +108,61 @@ def test_property_is_detached_from_callback_and_redacted_in_repr() -> None:
         assert token not in repr(event)
 
 
-@pytest.mark.parametrize(
-    ("domain", "timestamp"), [(42, False), ([], True), ("", 1.0), ("  ", "123"), (None, None)]
-)
-def test_invalid_optional_metadata_does_not_invalidate_property(
-    domain: object, timestamp: object
+@pytest.mark.parametrize("timestamp", [False, True, 1.0, "123", None])
+def test_invalid_optional_metadata_does_not_invalidate_property(timestamp: object) -> None:
+    ext = {**_ext(), "messageServerTime": False, "version": 1, "timestamp": timestamp}
+    event = normalize_device_status_event({"ext": ext, "pushTime": "123"})
+    assert event == DeviceStatusEvent("TESTCAM001", 12, "future_property", None)
+
+
+@pytest.mark.parametrize("domain", [42, [], "", "  ", None])
+@pytest.mark.parametrize(("key", "value"), [("switch_3", True), ("defence_setting", {"status": 1})])
+def test_invalid_domain_cannot_turn_a_feature_into_a_legacy_control(
+    domain: object, key: str, value: object
 ) -> None:
     ext = {
         **_ext(),
-        "messageServerTime": False,
-        "version": 1,
+        "localIndex": "0",
+        "version": "v4",
         "domain": domain,
-        "timestamp": timestamp,
+        "key": key,
+        "value": value,
     }
-    event = normalize_device_status_event({"ext": ext, "pushTime": "123"})
-    assert event == DeviceStatusEvent("TESTCAM001", 12, "future_property", None)
+    payload = {"ext": ext}
+    assert normalize_device_status_event(payload) is None
+    assert normalize_switch_status_event(payload) is None
+    assert normalize_status_led_event(payload) is None
+    assert normalize_defence_setting_event(payload) is None
+
+
+def test_matching_serial_alias_does_not_change_property_identity() -> None:
+    ext = _ext()
+    expected = normalize_device_status_event({"ext": ext})
+    assert expected is not None
+    ext["device_serial"] = ext["deviceSerial"]
+    assert normalize_device_status_event({"ext": ext}) == expected
+
+
+def test_uncopyable_nested_property_is_skipped() -> None:
+    # The JSON decoder can handle nesting beyond the recursive copy limit.
+    value: object = None
+    for _ in range(sys.getrecursionlimit()):
+        value = [value]
+    payload = {"ext": {**_ext(), "value": value}}
+    assert normalize_device_status_event(payload) is None
+    assert normalize_switch_status_event(payload) is None
+
+
+def test_typed_event_reprs_omit_serials() -> None:
+    ext = {**_ext(), "localIndex": "0", "key": "switch_3", "value": True}
+    defence = {**ext, "key": "defence_setting", "value": {"status": 1}}
+    for event in (
+        normalize_switch_status_event({"ext": ext}),
+        normalize_status_led_event({"ext": ext}),
+        normalize_defence_setting_event({"ext": defence}),
+    ):
+        assert event is not None
+        assert "TESTCAM001" not in repr(event)
 
 
 @pytest.mark.parametrize("field", tuple(_ext()))

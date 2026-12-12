@@ -13,15 +13,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
-  with `DeviceStatusEvent`. Keep the feature domain and timestamp, and use
-  `property_id` to distinguish same-named properties in different domains.
-  Resolve unqualified numeric switch keys against `DeviceSwitchType`, retaining
-  unknown IDs, channels and original values. Add opt-in helpers for
-  boolean switches, the device-wide status LED and binary defence reports,
-  plus redacted MQTT structure logs.
+  with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
+  helpers. Preserve feature domains, unknown keys, JSON types and timestamps.
+  Trace message structure without logging raw topics or payloads.
 
 ### Changed
 
+- Omit device and message identifiers from MQTT payload debug logs. Skip
+  malformed direct notifications without restarting the connection.
 - Return read-only snapshots from the self-hosted device state API. Fetch a
   fresh snapshot after an update instead of retaining a live state object.
 

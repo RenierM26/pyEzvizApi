@@ -51,7 +51,11 @@ def trace_notification(payload: Mapping[str, Any]) -> None:
         return
     if ext.get("x-type") == "devStatus":
         key = ext.get("key")
-        if not isinstance(key, str) or not re.fullmatch(r"switch_[0-9]{1,4}|defence_setting", key):
+        if (
+            "domain" in ext
+            or not isinstance(key, str)
+            or not re.fullmatch(r"switch_[1-9][0-9]{0,3}|defence_setting", key)
+        ):
             key = "other"
         value = ext.get("value")
         kind = _VALUE_TYPES.get(type(value), "other") if "value" in ext else "missing"

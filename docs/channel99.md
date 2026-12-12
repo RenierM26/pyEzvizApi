@@ -260,11 +260,11 @@ cannot replace an already-recorded permanent refusal.
 
 ## Notification decoding
 
-`push.notifications` is a pure, credential-free decoder. The historical
-`MQTTClient.decode_mqtt_message` method delegates to it; decoding no longer stops
-the connection on a malformed notification. Invalid JSON, UTF-8 and non-object
-roots raise a safe `PyEzvizError`; the payload handler discards that notification
-without shutting down the worker. Framing/broker failures retain their own
+`pyezvizapi.push.notifications` is a pure, credential-free decoder.
+`MQTTClient.decode_mqtt_message` delegates to it. Invalid JSON, invalid
+UTF-8, excessive JSON nesting and non-object roots raise a safe
+`PyEzvizError`. The receiver discards malformed notifications without
+shutting down the worker. Framing and broker failures retain their own
 transport recovery policy.
 
 The retained Android 7.4.1 push parser distinguishes these ext layouts:
@@ -295,38 +295,12 @@ unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
 
-### MQTT topic and payload map
-
-The account and the camera use different connections. Identify the connection
-and direction **before** interpreting the pair of decimal numbers at the end
-of a topic. For example, the Husky sent command number `12355` under six
-domains during a cloud reconnect. Only `1100/12355` is the switch report
-handled by the [self-hosted server](selfhosted.md).
-
-| Connection and direction | Observed topic shape | What the receiver sees |
-| --- | --- | --- |
-| Channel 99 to the app installation | `/<mobile identity>/1000/1` | Control: `HttpDNS` or `KeepAlive` observed. No notification callback. |
-| Channel 99 to the app installation | `/<mobile identity>/9000/1` | Direct JSON notification. Look inside `ext` for the device and event family. |
-| Cloud to Husky | `/<device>/1001/18699` | Switch command during LED changes. |
-| Husky to cloud | `/1100/18700`, `/1100/12355` | Switch result and switch report are distinct messages. |
-| Cloud to Husky | `/<device>/2000/13331` | Observed during alarm tone changes, not the Sound toggle. |
-| Husky to cloud | `/2000/13332`, `/2000/13333` | Tone-related publishes; exact body schemas and roles unverified. |
-
-The Channel-99 client subscribes to `/<mobile identity>/#`, not a camera
-serial. After decryption, the SDK reads a two-byte big-endian metadata length,
-then that many bytes of JSON metadata (integer `Seq`, string `CmdVer`), then
-the body. These fields describe the envelope, not the setting. For `9000/1`
-the decoded callback gets the notification object, not the topic or metadata.
-A synthetic example after decoding:
-
-```json
-{"ext":{"x-type":"devStatus","deviceSerial":"TESTCAM001","localIndex":"0","key":"switch_22","value":false}}
-```
-
 ### Reading any device status report
 
-Use the decoded callback to collect individual properties. This helper
-accepts unknown keys without assigning them a meaning:
+An alarm, a call and a setting change can all arrive on the same MQTT
+route. Pass the **decoded callback payload** to the helpers in
+`pyezvizapi.push.notifications`. They return an event or `None` (not a
+match). **No match does not mean off.** No helper sends a command.
 
 ```python
 from pyezvizapi.push.notifications import normalize_device_status_event
@@ -340,72 +314,79 @@ def on_message(payload):
         properties[event.property_id] = event.value
 ```
 
-Pass `on_message` as the `on_message_callback` to `client.get_mqtt_client()`.
-This example keeps the last **received** value for each property, not a
-confirmed snapshot. Use a queue or lock if sharing it across threads.
+Pass `on_message` as `on_message_callback` to `client.get_mqtt_client()`.
+The example keeps the last **received** value for each property. Limit
+the devices and keys you retain in a long-running application; use a queue
+or lock across threads. The SDK's `messages_by_device` still stores only the
+latest notification per device. An alarm can replace a switch report there.
 
-A `DeviceStatusEvent` requires a decoded `devStatus` object, an alphanumeric
-`deviceSerial` (1–32 ASCII characters), a nonblank `key`, a `value` field
-and a `localIndex` string of 1–10 ASCII digits without leading zeros.
-The helper converts the index to an integer channel (`"0"` is device-wide
-on this Husky). A nonzero index does not establish support for a particular
-model. An explicit JSON null becomes `None` **in the event**; a missing
-value or invalid report returns no event. Lists and objects are copied.
-Numbers, strings and booleans are not coerced. Optional metadata is
-`None` when absent or of the wrong type. Treat the fields as private.
-A property report is not a write receipt.
+A synthetic decoded report:
+
+```json
+{"ext":{"x-type":"devStatus","deviceSerial":"TESTCAM001","localIndex":"0","key":"switch_22","value":false}}
+```
+
+`normalize_device_status_event` returns a `DeviceStatusEvent` even for an
+unknown key. It requires:
+
+- `ext["x-type"] == "devStatus"`, a nonblank string `key` and a present
+  `value`. JSON null is a value (`event.value is None`), unlike a missing field.
+  Lists and objects are copied. Numbers, strings and booleans are not coerced.
+- A `deviceSerial` of 1–32 ASCII letters or digits. If `device_serial` also
+  appears, the two must agree.
+- A string `localIndex` of 1–10 ASCII digits without leading zeros. The helper
+  converts it to an integer channel. `"0"` is device-wide in the examples.
+- A nonblank string `domain` **if present**. A malformed domain cannot turn a
+  feature into an unqualified switch or defence report.
+
+Invalid identities and values too deeply nested to copy yield no event.
+Keep payloads and property identifiers private. Use a fresh cloud read for
+initial state, missed updates and reconnects. A report is not a write receipt
+or proof of availability.
 
 ### Feature domains and timestamps
 
-`event.property_id` is the tuple `(serial, channel, domain, key)`.
-Its optional `domain` comes from a nonblank string in `ext.domain`, **not**
-the MQTT topic number. Two domains can use the same key. Changes to the
-value or timestamps do not change the property ID. This does not change
-`messages_by_device`: that cache still holds only the latest notification
-per device.
+`event.property_id` is `(serial, channel, domain, key)`. A feature's
+`ext.domain` is unrelated to the numeric MQTT route. It distinguishes
+same-named properties across domains; absent domains become `None`.
+`ext.version` is preserved as a string when present, not used to infer the
+domain. Both inline and JSON-encoded `ext` objects are supported.
 
-The Android app's v4 `devStatus` handler reads a feature domain and key
-together. For example, `BatteryMgr` / `BatteryStatus` also names a
-[cloud battery read](battery-controls.md). This is an app reference,
-not evidence of a battery report on the Husky. The v3 handler recognizes
-keys including `power_status`, `lock_status` and `defence_setting`.
-The SDK preserves `ext.version` as `event.version` when it is a string,
-but uses the presence of a domain, not a version number, to distinguish
-qualified properties. A qualified `switch_3` or `defence_setting` is a
-generic property, not a legacy LED or defence report.
-
-Three independent optional integer fields stay in wire units:
-`event.timestamp` from `ext.timestamp`, `event.message_server_time` from
-`ext.messageServerTime` and `event.push_time` from the outer `pushTime`.
-None substitutes for another. Do not infer ordering across those clocks.
-
-### One H9c indicator change, two reports
-
-On one H9c, switching the main status LED off and back on twice produced
-**two** `devStatus` callbacks per change on `9000/1`. Both used
-`localIndex: "0"`. The off reports differed as follows:
+One H9c indicator change produced **two properties** on channel 0:
 
 | Version | Domain | Key | JSON value |
 | --- | --- | --- | --- |
 | `v3` | absent | `switch_3` | `false` |
 | `v4` | `IndicatorLight` | `IndicatorLightCfg` | `{"enabled": false, "mode": "lightKeepOn"}` |
 
-When the LED was switched back on, both booleans were `true`. The mode
-stayed `lightKeepOn` throughout. Both reports carried `messageServerTime`
-and `pushTime`; only v4 carried `timestamp`. The v4 callback followed v3
-by 245–484 ms in these four pairs. Do not rely on that order, wait for a
-second report, or count the pair as two changes.
+Only the first matches the LED helper. Do not count two changes, depend on
+arrival order or wait for a second report. Other settings may send only one
+report or none. See the [device observations](channel99-evidence.md).
 
-Use `normalize_status_led_event` for the unqualified switch. It returns
-`None` for the v4 report, **not** an off state. Use the
-[per-property callback](#reading-any-device-status-report) to retain both
-reports: by the time you check `messages_by_device`, the feature object
-may already have replaced the switch.
+Three independent optional integer fields stay in wire units:
+`event.timestamp` from `ext.timestamp`, `event.message_server_time` from
+`ext.messageServerTime` and `event.push_time` from the outer `pushTime`.
+Missing or mistyped metadata becomes `None`. Do not substitute one clock
+for another or assume they identify the instant a setting took effect.
 
-In the second cycle the cloud feature snapshot initially lagged the
-switch on both changes, then agreed with the reports. Other switch IDs
-(`1`, `21`, `31`, `32`, `38` and `42`) also appeared in the first cycle
-and matched later reads. Only switch 3 was changed deliberately.
+### Switch and defence reports
+
+For an unqualified `switch_<id>` key, `event.switch_id` is the numeric ID.
+The parser accepts 1–10 ASCII digits starting with 1–9, so `switch_03`
+cannot alias the LED. `event.switch_type` resolves the ID against
+[`DeviceSwitchType`](device-switches.md) or returns `None` for an unknown ID.
+A report for `switch_98765` with index `"2"` and integer value `0` keeps
+ID `98765`, channel `2` and the integer `0`. It is **not** a boolean report.
+
+| Helper | Accepts | Returns on a match |
+| --- | --- | --- |
+| `normalize_switch_status_event` | Known unqualified switch, JSON boolean | `SwitchStatusEvent` with `switch_type` on the reported channel |
+| `normalize_status_led_event` | Unqualified `switch_3`, channel 0, JSON boolean | `StatusLedEvent` |
+| `normalize_defence_setting_event` | Unqualified `defence_setting`, channel 0, integer `value.status` of 0 or 1 | `DefenceSettingEvent` |
+
+All three expose `serial`, `channel` and `enabled`. Match both serial and
+channel before updating state. Defence is not a motion event or Do Not
+Disturb. A known switch ID establishes neither device capability nor delivery.
 
 ### Tracing routes without logging payloads
 
@@ -423,8 +404,9 @@ After envelope validation but **before** route dispatch, it records numeric
 domain and command (0–65535, otherwise `other`) and body byte count.
 For decoded notifications it also reports the family (including short
 numeric CSV codes), and for `devStatus` the value type and, for objects,
-the distinct top-level member types. Only `defence_setting` and
-`switch_<1–4 digits>` are named; other keys become `other`. Inspect the
+the distinct top-level member types. Only unqualified `defence_setting`
+and canonical `switch_<id>` keys up to four digits are named. All other
+keys, including domain-qualified keys, become `other`. Inspect the
 event locally to identify a new key. The logger omits topics, serials, raw
 values, message timestamps and request IDs. Do not enable general MQTT
 debug logging when collecting a redacted trace.
@@ -437,163 +419,3 @@ reply and do not produce a notification callback. These boundaries are
 tested with synthetic frames, not a live Husky binary report. A missing
 log entry does not rule out traffic outside this subscription or frames
 rejected before envelope validation.
-
-### Two control bodies on one route
-
-One live Channel-99 session delivered two `1000/1` messages and then a
-`9000/1` notification. All three had integer `Seq` and `isCrypto`, string
-`CmdVer` and `Compress`, and no `MsgType` in the decoded metadata. This
-describes one trace, not additional required fields.
-
-| Body on `1000/1` | Observed JSON fields | SDK behavior |
-| --- | --- | --- |
-| `HttpDNS` | `enable` (integer), `httpDNS` (string), `exception` (array; sampled entry has a string `addr`) | Does not change name resolution or keepalive. |
-| `KeepAlive` | `Interval` (integer) | Updates the MQTT keepalive, not device state. |
-
-Inspect the object, not the order or length. Neither control is a device
-event. Synthetic tests replay both orders with a cached notification.
-
-### Camera-side evidence and limits
-
-In eleven capture windows on one Husky, all 223 camera-originated PUBLISH
-messages had RETAIN set and all 64 sent to the camera had it clear. Both
-directions used QoS 0. This is not a routing rule. Even the LED switch
-result and report arrived in both orders, so neither RETAIN nor arrival
-order distinguishes a result from a state update.
-
-The [public EZIoT device sender](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/das_transport.c#L1068-L1086)
-sets RETAIN for both roles and writes a separate
-[`MsgType` (1 request, 2 response)](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/sdk_kernel_def.h#L105-L106).
-Its [sequence handling](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/ezdev_sdk_kernel.c#L410-L436)
-allocates a new `Seq` for a non-response and preserves the supplied one
-for a response. This is reference behavior, not a decode of Husky tone
-messages. Do not require device-sender metadata on incoming app frames.
-
-The [reference command definitions](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/dev_protocol_def.h#L66-L96)
-also match the observed switch command numbers (`0x490B` = 18699 and
-`0x490C` = 18700). Two other startup exchanges have candidate meanings:
-`1000/13433` matches an LBS redirect request and `6000/10339` followed by
-`6000/10340` matches an upgrade query and response. The latter is not
-evidence that firmware was installed. Neither body was decoded on the Husky.
-
-### Air Husky notifications on one subscription
-
-A passive Channel-99 session received a Husky alarm on the same MQTT message
-route (`9000/1`) used for the LED reports. The alarm carried CSV family `1`
-in `ext`; the SDK decoded it as camera channel `1`, alarm code `10002`, a
-timestamp, and a message ID. The LED report used a JSON object in `ext`.
-Branch on the decoded payload, not the MQTT route.
-
-The LED callbacks also carried integer `pushTime` in the notification and
-integer `messageServerTime` inside `ext`, alongside a string `ext.version`.
-The SDK preserves them in the decoded callback. Neither timestamp has been
-verified as the instant the camera applied the change. Do not confuse
-`ext.version` with the outer envelope's `CmdVer` or require a particular
-version string to recognize a report.
-
-Use the callback to process both kinds of notification. `messages_by_device`
-is a latest-message cache, not a history or per-property state store: an alarm
-can replace the last LED message and vice versa. An alarm does not change LED
-state. The synthetic mixed-stream test covers both arrival orders without
-reusing live account data.
-
-### Air Husky status LED
-
-Pass the decoded Channel-99 callback payload to
-`pyezvizapi.push.notifications.normalize_status_led_event(payload)`. It
-returns a read-only `StatusLedEvent` with the device serial, channel 0 and an
-`enabled` boolean, or `None` when the payload is not a recognized LED report.
-It recognizes the observed `devStatus` / `switch_3` message with a string
-`localIndex` of `"0"` and a JSON boolean value. Missing or unrecognized
-fields do not mean off.
-
-On one Air Husky, off/on writes through `EzvizClient.set_switch()` produced
-matching push values and matching fresh cloud reads. This verifies cloud
-notification delivery after an SDK write, not support across camera models
-or delivery after changes from a different client. Match the report's serial
-to your device. Keep cloud readback for initial state, missed notifications
-and reconnects; a push update does not establish current availability.
-
-Cloud writes still use HTTPS. Channel 99 is the cloud notification path; this
-does not establish permission to publish camera commands through it. For
-verified direct MQTT LED commands on an enrolled Husky, see the
-[self-hosted server](selfhosted.md#opt-in-husky-status-led).
-
-### Switch reports
-
-Use `normalize_device_status_event(payload)` to inspect a property without
-assuming that it is an on/off setting. For an unqualified `switch_<id>` key,
-`event.switch_id` is the numeric ID. The parser accepts 1–10 ASCII digits,
-starting with 1–9, so a malformed key such as `switch_03` cannot alias the
-LED. Other keys remain available as generic properties with no switch ID.
-`event.switch_type` resolves the ID against
-[`DeviceSwitchType`](device-switches.md) or returns `None` for an unknown ID.
-
-For example, a synthetic report with key `switch_98765`, index `"2"` and value
-`0` keeps ID `98765`, channel `2` and the integer `0`. No switch name or
-boolean state is inferred. The redacted logger intentionally accepts fewer
-digits than the parser; inspect the event locally for the original key.
-
-For on/off controls, `normalize_switch_status_event(payload)` returns a
-`SwitchStatusEvent` only for a known ID and a JSON boolean. It preserves
-the reported channel. Match both serial and channel before updating state.
-The LED-specific helper still accepts only channel 0; `defence_setting`
-is a separate object, not a switch. None of these helpers sends a command.
-
-### Additional Air Husky settings
-
-Five switches on one Air Husky produced matching off/on `9000/1` reports
-and fresh cloud reads. All had `x-type: devStatus`, `localIndex: "0"` and
-boolean values. This is evidence for the format, **not** a guarantee
-that every enum member, firmware or channel sends a notification.
-
-| Key | SDK switch | Setting | Change made through |
-| --- | --- | --- | --- |
-| `switch_1` | `ALARM_TONE` | Voice Prompt | SDK |
-| `switch_3` | `LIGHT` | Status LED | SDK |
-| `switch_10` | `INFRARED_LIGHT` | Infrared Light | SDK |
-| `switch_22` | `SOUND` | Sound | EZVIZ app |
-| `switch_702` | `LOGO_WATERMARK` | Logo Watermark | SDK |
-
-Voice Prompt and Logo Watermark sometimes reported the new state before
-the first **matching** cloud read. If the first read is stale, allow time
-for it to converge rather than resending the write. The alarm sound mode
-remained Silent during both tests. Infrared Light reports the setting,
-not whether the camera is presently illuminating a scene.
-
-The app's **Alarm Notification** toggle and the SDK's
-`set_camera_defence()` both produced `devStatus` with
-`key: defence_setting` and `localIndex: "0"`. The API test verified
-`value.status` as integer `0` (off) and `1` (on), matching fresh reads of
-`STATUS.globalStatus`. The object's other observed members, `actor` and
-`type`, were strings; their meanings are not inferred.
-`NODISTURB.alarmEnable` stayed unchanged. This is not a motion event,
-a detection algorithm setting, or a Do Not Disturb report.
-
-Use `normalize_defence_setting_event(payload)` for the evidenced binary report.
-Other status codes remain unknown to this helper.
-
-In separate SDK tests, fresh reads confirmed both the change and the
-restoration for Do Not Disturb (`NODISTURB.alarmEnable`), motion sensitivity
-(type 0), device offline notifications (`deviceInfos.offlineNotify`) and
-notification cooldown. No matching Husky report arrived on the subscribed
-Channel-99 feed during those windows. Device offline notifications are a
-preference, not an online/offline transition or channel switch 26. Keep
-readback for these settings.
-
-### Alarm tone is not the Sound switch
-
-Across six observed tone changes on one Husky, each `2000/13331` was followed
-by both `2000/13332` and `2000/13333`, in either order. Both were QoS 0
-PUBLISH packets with the retain flag set, not MQTT PUBACK packets. In two
-cloud startup traces the Husky also sent `2000/13333` with no preceding
-`2000/13331` on the observed connection. Do not count it as proof of a new
-write or infer the tone from its timing.
-
-In a separate three-minute app test, the Channel-99 subscription stayed
-ready without reconnecting. Before SDK filtering, only `1000/1` and
-`9000/1` arrived. No decoded notification reported a tone change, although
-cloud reads showed Silent, Soft and Silent again. This is a result for
-that subscription and window, not a claim about all firmware or clients.
-Neither `switch_1` nor `switch_22` reports the selected
-[alarm sound mode](audio-controls.md#reported-alarm-sound-modes) in these tests.

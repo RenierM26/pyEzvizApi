@@ -134,7 +134,7 @@ def decode_notification(payload: bytes) -> dict[str, Any]:
             raise ValueError("Notification must be an object")
         if isinstance(data.get("ext"), str):
             data["ext"] = _decode_ext(data["ext"])
-    except (UnicodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise PyEzvizError("Unable to decode MQTT message") from error
     return data
 
@@ -184,30 +184,50 @@ def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEve
     """Extract a devStatus property from a decoded notification, including unknown keys.
 
     Preserve JSON types (including explicit null) and snapshot mutable values.
-    Optional metadata is reported in wire units, without coercion.
+    Reject ambiguous identities and values too deep to copy. Times are
+    optional and reported in wire units, without coercion.
     """
     ext = payload.get("ext")
     if not isinstance(ext, Mapping) or ext.get("x-type") != "devStatus":
         return None
     serial, index, key = ext.get("deviceSerial"), ext.get("localIndex"), ext.get("key")
-    if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
+    # The raw cache prefers device_serial. Never derive a property for a
+    # different device from the same notification.
+    if (
+        not isinstance(serial, str)
+        or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial)
+        or ext.get("device_serial", serial) != serial
+    ):
         return None
-    if not isinstance(index, str) or not re.fullmatch(r"0|[1-9][0-9]{0,9}", index):
+    if (
+        not isinstance(index, str)
+        or not re.fullmatch(r"0|[1-9][0-9]{0,9}", index)
+        or not isinstance(key, str)
+        or not key.strip()
+        or "value" not in ext
+    ):
         return None
-    if not isinstance(key, str) or not key.strip() or "value" not in ext:
+    # The domain is part of the identity, not optional metadata we can
+    # silently drop: that would turn a malformed feature into a legacy switch.
+    domain = ext.get("domain")
+    if "domain" in ext and (not isinstance(domain, str) or not domain.strip()):
+        return None
+    try:
+        value = deepcopy(ext["value"])
+    except RecursionError:
+        # Decoding JSON uses less stack than copying its nested containers.
         return None
     server_time, push_time = ext.get("messageServerTime"), payload.get("pushTime")
-    version = ext.get("version")
-    domain, timestamp = ext.get("domain"), ext.get("timestamp")
+    version, timestamp = ext.get("version"), ext.get("timestamp")
     return DeviceStatusEvent(
         serial=serial,
         channel=int(index),
         key=key,
-        value=deepcopy(ext["value"]),
+        value=value,
         message_server_time=server_time if type(server_time) is int else None,
         push_time=push_time if type(push_time) is int else None,
         version=version if isinstance(version, str) else None,
-        domain=domain if isinstance(domain, str) and domain.strip() else None,
+        domain=domain,
         timestamp=timestamp if type(timestamp) is int else None,
     )
 
@@ -216,8 +236,8 @@ def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEve
 class StatusLedEvent:
     """Cloud push report for the device-wide status LED, not a command result."""
 
-    serial: str
-    enabled: bool
+    serial: str = field(repr=False)
+    enabled: bool = field(repr=False)
     channel: Literal[0] = 0
 
 
@@ -225,9 +245,9 @@ class StatusLedEvent:
 class SwitchStatusEvent:
     """Boolean report for a known switch, not a capability or write result."""
 
-    serial: str
+    serial: str = field(repr=False)
     switch_type: DeviceSwitchType
-    enabled: bool
+    enabled: bool = field(repr=False)
     channel: int = 0
 
 
@@ -246,7 +266,7 @@ def normalize_switch_status_event(payload: Mapping[str, Any]) -> SwitchStatusEve
 
 
 def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | None:
-    """Recognize the switch-3 report observed on the Air Husky."""
+    """Recognize the device-wide switch-3 report observed on the Air Husky and H9c."""
     event = normalize_switch_status_event(payload)
     if event is None or event.channel != 0 or event.switch_type is not DeviceSwitchType.LIGHT:
         return None
@@ -257,8 +277,8 @@ def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | N
 class DefenceSettingEvent:
     """Reported binary defence setting, not a motion event or DND state."""
 
-    serial: str
-    enabled: bool
+    serial: str = field(repr=False)
+    enabled: bool = field(repr=False)
     channel: Literal[0] = 0
 
 

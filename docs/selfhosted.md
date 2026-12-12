@@ -104,3 +104,13 @@ on one Husky camera verified authentication and a physically observed LED
 off/on round trip. An independent LED state report was not observed during
 that trial, so an acknowledgment does not establish the reported LED state.
 Other camera features and models are not qualified.
+
+The Husky's AUTH-I uses the observed `01 02 00` marker followed by separate
+mode and length bytes. This is an AUTH-I layout, not device detection, and
+does not change credential proof verification. Command routing is configured
+independently; the marker does not imply an MQTT route.
+
+An [independent DB1 cloud capture](https://github.com/BaQs/pyEzviz/issues/61#issuecomment-1021450214)
+also observed `1001/18699` for the status LED. That corroborates the topic
+only; it does not establish DB1 local control, its AUTH-I layout, or a
+default route for other cameras.

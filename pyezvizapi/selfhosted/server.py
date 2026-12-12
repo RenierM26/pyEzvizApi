@@ -48,18 +48,24 @@ TOPIC_SWITCH_REPORT = (1100, 12355)
 TOPIC_NET_STATUS = (1100, 12354)
 TOPIC_TIME_QUERY = (1100, 12319)
 TOPIC_SWITCH_RESULT = (1100, 18700)
+_SWITCH_COMMAND_CS_T30 = (1100, 18699)
+_SWITCH_COMMAND_CAMERA_LED = (1001, 18699)
 
 
 class DeviceProfile(Enum):
     """Explicit routing for a verified device family."""
 
-    CS_T30 = 1100
-    HUSKY = 1001
+    CS_T30 = "cs_t30"
+    HUSKY = "husky"
 
     def switch_topic(self, subserial: str, switch_type: int) -> str:
-        if self is DeviceProfile.HUSKY and switch_type != SWITCH_STATUS_LED:
-            raise ValueError("The Husky profile supports only the status LED")
-        return f"/{subserial}/{self.value}/18699"
+        if self is DeviceProfile.HUSKY:
+            if switch_type != SWITCH_STATUS_LED:
+                raise ValueError("The Husky profile supports only the status LED")
+            domain, command = _SWITCH_COMMAND_CAMERA_LED
+        else:
+            domain, command = _SWITCH_COMMAND_CS_T30
+        return f"/{subserial}/{domain}/{command}"
 
 
 class DeviceNotConnected(ConnectionError):

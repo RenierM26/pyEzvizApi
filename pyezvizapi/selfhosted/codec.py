@@ -78,7 +78,7 @@ CONNACK_ACCEPTED = 0
 CONNACK_REAUTHENTICATE = 0x0B
 
 _OK_HEADERS = (b"\x01\x01\x00", b"\x01\x00\x00", b"\x01\x03\x00")
-_HUSKY_AUTH_I_HEADER = b"\x01\x02\x00"
+_AUTH_I_MODE_LENGTH_HEADER_0102 = b"\x01\x02\x00"
 _SIGNATURE_LENGTH = 32
 _DEVICE_ID_LENGTH = 32
 
@@ -126,10 +126,10 @@ def parse_full_auth_i(payload: bytes) -> AuthRequest:
     adds an auth-mode byte (``01 03 00 <mode> <len> ...``). The Husky
     uses the same layout with marker ``01 02 00`` in AUTH-I only.
     """
-    husky = payload[:3] == _HUSKY_AUTH_I_HEADER
-    if not husky:
+    mode_length_variant = payload[:3] == _AUTH_I_MODE_LENGTH_HEADER_0102
+    if not mode_length_variant:
         _check_header(payload)
-    offset = 4 if husky or payload[1] == 3 else 3
+    offset = 4 if mode_length_variant or payload[1] == 3 else 3
     if len(payload) <= offset:
         raise ValueError("Truncated AUTH-I")
     size = payload[offset]

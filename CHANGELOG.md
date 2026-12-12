@@ -13,7 +13,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
 
-- Normalize [Air Husky status LED notifications](docs/channel99.md#air-husky-status-led)
+- Normalize [Air Husky status LED and Sound notifications](docs/channel99.md#air-husky-status-led)
   received over Channel 99 without changing the cloud command transport.
 
 ### Changed

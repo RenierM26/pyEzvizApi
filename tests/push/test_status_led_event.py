@@ -4,10 +4,13 @@ import json
 
 import pytest
 
+from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.push.notifications import (
     StatusLedEvent,
+    SwitchStatusEvent,
     decode_notification,
     normalize_status_led_event,
+    normalize_switch_status_event,
 )
 
 
@@ -64,3 +67,17 @@ def test_ack_and_alarm_are_not_led_reports() -> None:
     assert normalize_status_led_event({"code": 200, "enabled": False}) is None
     assert normalize_status_led_event({"ext": {"channel_type": 1, "status_flag": 0}}) is None
     assert normalize_status_led_event({"ext": []}) is None
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_sound_event_is_separate_from_led(enabled: bool) -> None:
+    payload = {"ext": {**_ext(enabled), "key": "switch_22"}}
+    assert normalize_switch_status_event(payload) == SwitchStatusEvent(
+        "TESTCAM001", DeviceSwitchType.SOUND, enabled
+    )
+    assert normalize_status_led_event(payload) is None
+
+
+@pytest.mark.parametrize("key", ["switch_10", "defence_setting", ["switch_22"]])
+def test_generic_normalizer_does_not_guess_unverified_properties(key: object) -> None:
+    assert normalize_switch_status_event({"ext": {**_ext(), "key": key}}) is None

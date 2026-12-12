@@ -14,6 +14,7 @@ import json
 import re
 from typing import Any, Final, Literal
 
+from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.exceptions import PyEzvizError
 
 # Field names in the comma-separated ``ext`` payload from EZVIZ.
@@ -146,23 +147,44 @@ class StatusLedEvent:
     channel: Literal[0] = 0
 
 
-def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | None:
-    """Recognize the switch-3 report observed on the Air Husky.
+@dataclass(frozen=True)
+class SwitchStatusEvent:
+    """Cloud push report for a verified device-wide switch."""
 
-    Pass an already decoded Channel-99 notification, such as a callback payload.
-    Do not infer a value from an ACK, an alarm, a different switch, or missing fields.
-    """
+    serial: str
+    switch_type: DeviceSwitchType
+    enabled: bool
+    channel: Literal[0] = 0
+
+
+_VERIFIED_SWITCH_KEYS = {
+    "switch_3": DeviceSwitchType.LIGHT,
+    "switch_22": DeviceSwitchType.SOUND,
+}
+
+
+def normalize_switch_status_event(payload: Mapping[str, Any]) -> SwitchStatusEvent | None:
+    """Recognize verified Air Husky LED and Sound push reports."""
     ext = payload.get("ext")
-    if (
-        not isinstance(ext, Mapping)
-        or ext.get("x-type") != "devStatus"
-        or ext.get("key") != "switch_3"
-        or ext.get("localIndex") != "0"
-    ):
+    if not isinstance(ext, Mapping) or ext.get("x-type") != "devStatus":
+        return None
+    if ext.get("localIndex") != "0":
+        return None
+    key = ext.get("key")
+    switch_type = _VERIFIED_SWITCH_KEYS.get(key) if isinstance(key, str) else None
+    if switch_type is None:
         return None
     serial, enabled = ext.get("deviceSerial"), ext.get("value")
     if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
         return None
     if not isinstance(enabled, bool):
         return None
-    return StatusLedEvent(serial, enabled)
+    return SwitchStatusEvent(serial, switch_type, enabled)
+
+
+def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | None:
+    """Recognize the switch-3 report observed on the Air Husky."""
+    event = normalize_switch_status_event(payload)
+    if event is None or event.switch_type is not DeviceSwitchType.LIGHT:
+        return None
+    return StatusLedEvent(event.serial, event.enabled)

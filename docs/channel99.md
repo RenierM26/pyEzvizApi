@@ -331,3 +331,20 @@ Cloud writes still use HTTPS. Channel 99 is the cloud notification path; this
 does not establish permission to publish camera commands through it. For
 verified direct MQTT LED commands on an enrolled Husky, see the
 [self-hosted server](selfhosted.md#opt-in-husky-status-led).
+
+### Additional Air Husky settings
+
+Pass a decoded callback payload to
+`pyezvizapi.push.notifications.normalize_switch_status_event(payload)`
+to recognize the status LED (`switch_3`) and Sound (`switch_22`). It returns
+a typed report with the serial, switch type, channel and boolean state.
+Both Sound changes made in the EZVIZ app matched fresh cloud reads. The
+LED-specific helper remains available.
+
+A separate app test toggled **Alarm Notification**. Each toggle produced
+`devStatus` with `key: defence_setting`, `localIndex: "0"`, and an object
+in `value`, not a boolean. This does not establish that motion detection
+itself was disabled. The object members were not recorded, so the SDK does
+not decode this as a switch or infer an enabled state. Infrared Light
+(`switch_10`) was seen in push but was not independently verified against
+cloud readback during those toggles.

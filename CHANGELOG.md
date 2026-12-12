@@ -5,6 +5,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+### Added
+
+- Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
+  devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
+  the label serial and verification code.
+
 ### Fixed
 
 - Recover international EZVIZ Channel-99 sessions once after supported long-link

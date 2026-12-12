@@ -78,6 +78,7 @@ CONNACK_ACCEPTED = 0
 CONNACK_REAUTHENTICATE = 0x0B
 
 _OK_HEADERS = (b"\x01\x01\x00", b"\x01\x00\x00", b"\x01\x03\x00")
+_HUSKY_AUTH_I_HEADER = b"\x01\x02\x00"
 _SIGNATURE_LENGTH = 32
 _DEVICE_ID_LENGTH = 32
 
@@ -122,10 +123,13 @@ def parse_full_auth_i(payload: bytes) -> AuthRequest:
     """Parse AUTH-I.
 
     Devices send ``01 01 00 <len> <sn> <r1> <sig>``; the mobile client variant
-    adds an auth-mode byte (``01 03 00 <mode> <len> ...``). Both are accepted.
+    adds an auth-mode byte (``01 03 00 <mode> <len> ...``). The Husky
+    uses the same layout with marker ``01 02 00`` in AUTH-I only.
     """
-    _check_header(payload)
-    offset = 4 if payload[1] == 3 else 3
+    husky = payload[:3] == _HUSKY_AUTH_I_HEADER
+    if not husky:
+        _check_header(payload)
+    offset = 4 if husky or payload[1] == 3 else 3
     if len(payload) <= offset:
         raise ValueError("Truncated AUTH-I")
     size = payload[offset]
@@ -400,7 +404,7 @@ def decode_publish(first_byte: int, body: bytes, session_key: bytes) -> DevicePu
 
 
 def switch_request(subserial: str, switch_type: int, enabled: bool) -> str:
-    """XML body for ``/<sn>/1100/18699`` (set one switch)."""
+    """XML body for setting one switch."""
     return (
         '<?xml version="1.0" encoding="utf-8" ?><Request>'
         f"<DevSerial>{subserial}</DevSerial><Authorization></Authorization>"

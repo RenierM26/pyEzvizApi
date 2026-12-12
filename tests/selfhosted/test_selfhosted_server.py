@@ -24,6 +24,7 @@ from pyezvizapi.selfhosted import (
     SWITCH_STATUS_LED,
     DeviceCommandError,
     DeviceNotConnected,
+    DeviceProfile,
     SelfHostedServer,
     codec,
     server as server_module,
@@ -139,8 +140,9 @@ def _strip_header(frame: bytes) -> bytes:
     return frame[index + 1 :]
 
 
-def _device_auth_i(random_1: int) -> bytes:
-    body = bytes([1, 1, 0, len(SERIAL)]) + SERIAL.encode() + bytes([random_1])
+def _device_auth_i(random_1: int, *, husky: bool = False) -> bytes:
+    marker = bytes([1, 2, 0, 0]) if husky else bytes([1, 1, 0])
+    body = marker + bytes([len(SERIAL)]) + SERIAL.encode() + bytes([random_1])
     body += client.signature(SERIAL.encode() + bytes([random_1]), SHARED)
     return client.header(1, len(body)) + body
 
@@ -166,6 +168,7 @@ class FakePlug:
 
     def __init__(self, lbs_port: int) -> None:
         self.lbs_port = lbs_port
+        self.husky = False
         self.device_id: bytes | None = None
         self.master: bytes | None = None
         self.session_key: bytes | None = None
@@ -197,7 +200,7 @@ class FakePlug:
                 writer.write(client.refresh_iii(self.master, random_b))
             else:
                 self.lbs_log.append("full")
-                writer.write(_device_auth_i(0x31))
+                writer.write(_device_auth_i(0x31, husky=self.husky))
                 command, payload = await _read(reader)
                 assert command >> 4 == 2
                 random_2 = client.authentication_ii(payload, SERIAL.encode(), SHARED, 0x31)
@@ -708,5 +711,40 @@ def test_command_acknowledgment_does_not_replace_reported_state() -> None:
         )
         await command
         assert SWITCH_STATUS_LED not in state.switches
+
+    _run(scenario)
+
+
+def test_husky_auth_i_retains_signature_and_length_checks() -> None:
+    body = _device_auth_i(7, husky=True)[2:]
+    assert codec.parse_full_auth_i(body).verify(SHARED)
+    changed = body[:-1] + bytes([body[-1] ^ 1])
+    assert not codec.parse_full_auth_i(changed).verify(SHARED)
+    with pytest.raises(ValueError, match="length"):
+        codec.parse_full_auth_i(body[:-1])
+
+
+def test_husky_profile_routes_only_led_and_does_not_infer_state() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, _updates: list[str]) -> None:
+        server.add_device(SERIAL, CODE, profile=DeviceProfile.HUSKY)
+        device.husky = True
+        await device.authenticate()
+        assert await device.connect() == codec.CONNACK_ACCEPTED
+        assert device.reader is not None and device.session_key is not None
+
+        with pytest.raises(ValueError, match="only the status LED"):
+            await server.set_switch(SERIAL, SWITCH_RELAY, True)
+
+        task = asyncio.create_task(server.set_switch(SERIAL, SWITCH_STATUS_LED, False))
+        first, body = await _read(device.reader)
+        request = codec.decode_publish(first, body, device.session_key)
+        assert request.topic == f"/{SERIAL}/1001/18699"
+        assert request.sequence is not None
+        assert b'Channel="0" Enable="0" Type="3"' in request.body
+        await device.publish(
+            "/1100/18700", request.sequence, "<Response><Result>0</Result></Response>"
+        )
+        await task
+        assert SWITCH_STATUS_LED not in server.state(SERIAL).switches
 
     _run(scenario)

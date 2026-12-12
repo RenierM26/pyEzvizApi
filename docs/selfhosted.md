@@ -80,3 +80,15 @@ Offline tests run an emulated device built from the client codec. The
 handshake, DAS session, commands, pushed state and restart recovery were also
 verified live against a CS-T30 on a LAN without internet access. Other
 `ezDevSDK` devices are expected to share the transport but are untested.
+
+## Opt-in Husky status LED
+
+Pass `profiles={serial: DeviceProfile.HUSKY}` to `SelfHostedServer`, or
+`profile=DeviceProfile.HUSKY` to `add_device()`. Import `DeviceProfile` from
+`pyezvizapi.selfhosted`. Omit the profile to retain the CS-T30 command route.
+
+Only `SWITCH_STATUS_LED` is supported by the Husky profile. A local lab trial
+on one Husky camera verified authentication and a physically observed LED
+off/on round trip. An independent LED state report was not observed during
+that trial, so an acknowledgment does not establish the reported LED state.
+Other camera features and models are not qualified.

@@ -468,19 +468,46 @@ does not establish permission to publish camera commands through it. For
 verified direct MQTT LED commands on an enrolled Husky, see the
 [self-hosted server](selfhosted.md#opt-in-husky-status-led).
 
+### Switch reports
+
+Use `normalize_device_status_event(payload)` to inspect a property without
+assuming that it is an on/off setting. For a key of the form `switch_<id>`,
+`event.switch_id` is the numeric ID. The parser accepts 1–10 ASCII digits,
+starting with 1–9, so a malformed key such as `switch_03` cannot alias the
+LED. Other keys remain available as generic properties with no switch ID.
+`event.switch_type` resolves the ID against
+[`DeviceSwitchType`](device-switches.md) or returns `None` for an unknown ID.
+
+For example, a synthetic report with key `switch_98765`, index `"2"` and value
+`0` keeps ID `98765`, channel `2` and the integer `0`. No switch name or
+boolean state is inferred. The redacted logger intentionally accepts fewer
+digits than the parser; inspect the event locally for the original key.
+
+For on/off controls, `normalize_switch_status_event(payload)` returns a
+`SwitchStatusEvent` only for a known ID and a JSON boolean. It preserves
+the reported channel. Match both serial and channel before updating state.
+The LED-specific helper still accepts only channel 0; `defence_setting`
+is a separate object, not a switch. None of these helpers sends a command.
+
 ### Additional Air Husky settings
 
-Pass a decoded callback payload to
-`pyezvizapi.push.notifications.normalize_switch_status_event(payload)`
-to recognize the status LED (`switch_3`), Infrared Light (`switch_10`) and
-Sound (`switch_22`). It returns a typed report with the serial, switch type,
-channel 0 and boolean state. Both Sound changes made in the EZVIZ app
-matched fresh cloud reads. The LED-specific helper remains available.
+Five switches on one Air Husky produced matching off/on `9000/1` reports
+and fresh cloud reads. All had `x-type: devStatus`, `localIndex: "0"` and
+boolean values. This is evidence for the format, **not** a guarantee
+that every enum member, firmware or channel sends a notification.
 
-On the same Husky, switching Infrared Light off and back on through
-`set_switch()` produced two `9000/1` reports with `localIndex: "0"` and
-boolean values `false` then `true`. Both matched fresh channel-0 switch
-reads on one uninterrupted subscription. This reports the **setting**,
+| Key | SDK switch | Setting | Change made through |
+| --- | --- | --- | --- |
+| `switch_1` | `ALARM_TONE` | Voice Prompt | SDK |
+| `switch_3` | `LIGHT` | Status LED | SDK |
+| `switch_10` | `INFRARED_LIGHT` | Infrared Light | SDK |
+| `switch_22` | `SOUND` | Sound | EZVIZ app |
+| `switch_702` | `LOGO_WATERMARK` | Logo Watermark | SDK |
+
+Voice Prompt and Logo Watermark sometimes reported the new state before
+the first **matching** cloud read. If the first read is stale, allow time
+for it to converge rather than resending the write. The alarm sound mode
+remained Silent during both tests. Infrared Light reports the setting,
 not whether the camera is presently illuminating a scene.
 
 The app's **Alarm Notification** toggle and the SDK's
@@ -494,6 +521,14 @@ a detection algorithm setting, or a Do Not Disturb report.
 
 Use `normalize_defence_setting_event(payload)` for the evidenced binary report.
 Other status codes remain unknown to this helper.
+
+In separate SDK tests, fresh reads confirmed both the change and the
+restoration for Do Not Disturb (`NODISTURB.alarmEnable`), motion sensitivity
+(type 0), device offline notifications (`deviceInfos.offlineNotify`) and
+notification cooldown. No matching Husky report arrived on the subscribed
+Channel-99 feed during those windows. Device offline notifications are a
+preference, not an online/offline transition or channel switch 26. Keep
+readback for these settings.
 
 ### Alarm tone is not the Sound switch
 
@@ -509,4 +544,5 @@ ready without reconnecting. Before SDK filtering, only `1000/1` and
 `9000/1` arrived. No decoded notification reported a tone change, although
 cloud reads showed Silent, Soft and Silent again. This is a result for
 that subscription and window, not a claim about all firmware or clients.
-Do not interpret `switch_22` as [alarm sound mode](audio-controls.md#reported-alarm-sound-modes).
+Neither `switch_1` nor `switch_22` reports the selected
+[alarm sound mode](audio-controls.md#reported-alarm-sound-modes) in these tests.

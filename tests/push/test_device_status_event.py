@@ -4,11 +4,14 @@ import json
 
 import pytest
 
+from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.push.notifications import (
     DeviceStatusEvent,
+    SwitchStatusEvent,
     decode_notification,
     normalize_defence_setting_event,
     normalize_device_status_event,
+    normalize_status_led_event,
     normalize_switch_status_event,
 )
 
@@ -87,3 +90,72 @@ def test_invalid_property_is_not_a_report(field: str, bad: object) -> None:
 @pytest.mark.parametrize("ext", [None, [], {"channel_type": 1}, {"channel_type": 14}])
 def test_non_status_notifications_are_not_properties(ext: object) -> None:
     assert normalize_device_status_event({"ext": ext}) is None
+
+
+@pytest.mark.parametrize("switch", list(DeviceSwitchType))
+def test_switch_id_resolution_is_independent_of_live_delivery(switch: DeviceSwitchType) -> None:
+    """Synthetic enum coverage, not evidence that a model sends these reports."""
+    payload = {"ext": {**_ext(), "key": f"switch_{switch.value}", "value": False}}
+    event = normalize_device_status_event(payload)
+    assert event is not None
+    assert event.switch_id == switch.value
+    assert event.switch_type is switch
+    assert normalize_switch_status_event(payload) == SwitchStatusEvent(
+        "TESTCAM001", switch, False, channel=12
+    )
+    assert normalize_status_led_event(payload) is None
+    assert normalize_defence_setting_event(payload) is None
+
+
+@pytest.mark.parametrize("value", [False, 0, "1", None, {"nested": [1, False]}])
+def test_unknown_switch_retains_id_channel_and_original_value(value: object) -> None:
+    payload = {"ext": {**_ext(), "key": "switch_98765", "value": value}}
+    event = normalize_device_status_event(payload)
+    assert event is not None
+    assert event.switch_id == 98765
+    assert event.switch_type is None
+    assert event.channel == 12
+    assert event.value == value
+    assert type(event.value) is type(value)
+    assert normalize_switch_status_event(payload) is None
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, 2, 1.0, "true", [], {"status": 1}])
+def test_non_boolean_switch_is_not_an_on_off_report(value: object) -> None:
+    payload = {"ext": {**_ext(), "key": "switch_451", "value": value}}
+    event = normalize_device_status_event(payload)
+    assert event is not None
+    assert event.switch_type is DeviceSwitchType.DETECTION_TYPE
+    assert event.value == value
+    assert type(event.value) is type(value)
+    assert normalize_switch_status_event(payload) is None
+    assert normalize_defence_setting_event(payload) is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "defence_setting",
+        "SWITCH_3",
+        "switch_",
+        "switch_0",
+        "switch_03",
+        "switch_-3",
+        "switch_+3",
+        "switch_3.0",
+        "switch_\uff13",
+        " switch_3",
+        "switch_3\n",
+        "switch_3_more",
+        "switch_1_2",
+        pytest.param("switch_" + "1" * 5000, id="oversized"),
+    ],
+)
+def test_other_keys_remain_generic_properties(key: str) -> None:
+    payload = {"ext": {**_ext(), "localIndex": "0", "key": key, "value": True}}
+    event = normalize_device_status_event(payload)
+    assert event is not None and event.key == key
+    assert event.switch_id is None
+    assert event.switch_type is None
+    assert normalize_switch_status_event(payload) is None
+    assert normalize_status_led_event(payload) is None

@@ -151,6 +151,25 @@ class DeviceStatusEvent:
     push_time: int | None = None
     version: str | None = field(default=None, repr=False)
 
+    @property
+    def switch_id(self) -> int | None:
+        """Return a canonical numeric switch ID, even if the SDK has no name for it."""
+        # Bound the decimal conversion just as for localIndex. Avoid aliases
+        # such as switch_03 or Unicode digits matching a known switch.
+        match = re.fullmatch(r"switch_([1-9][0-9]{0,9})", self.key)
+        return int(match[1]) if match else None
+
+    @property
+    def switch_type(self) -> DeviceSwitchType | None:
+        """Look up the ID without inferring support, delivery or a boolean value."""
+        switch_id = self.switch_id
+        if switch_id is None:
+            return None
+        try:
+            return DeviceSwitchType(switch_id)
+        except ValueError:
+            return None
+
 
 def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEvent | None:
     """Extract a devStatus property from a decoded notification, including unknown keys.
@@ -192,36 +211,32 @@ class StatusLedEvent:
 
 @dataclass(frozen=True)
 class SwitchStatusEvent:
-    """Cloud push report for a verified device-wide switch."""
+    """Boolean report for a known switch, not a capability or write result."""
 
     serial: str
     switch_type: DeviceSwitchType
     enabled: bool
-    channel: Literal[0] = 0
-
-
-_VERIFIED_SWITCH_KEYS = {
-    "switch_3": DeviceSwitchType.LIGHT,
-    "switch_10": DeviceSwitchType.INFRARED_LIGHT,
-    "switch_22": DeviceSwitchType.SOUND,
-}
+    channel: int = 0
 
 
 def normalize_switch_status_event(payload: Mapping[str, Any]) -> SwitchStatusEvent | None:
-    """Recognize verified device-wide Air Husky switch reports."""
+    """Recognize boolean reports for any DeviceSwitchType on the reported channel.
+
+    Use normalize_device_status_event for unknown IDs and non-boolean values.
+    """
     event = normalize_device_status_event(payload)
-    if event is None or event.channel != 0 or not isinstance(event.value, bool):
+    if event is None or not isinstance(event.value, bool):
         return None
-    switch_type = _VERIFIED_SWITCH_KEYS.get(event.key)
+    switch_type = event.switch_type
     if switch_type is None:
         return None
-    return SwitchStatusEvent(event.serial, switch_type, event.value)
+    return SwitchStatusEvent(event.serial, switch_type, event.value, event.channel)
 
 
 def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | None:
     """Recognize the switch-3 report observed on the Air Husky."""
     event = normalize_switch_status_event(payload)
-    if event is None or event.switch_type is not DeviceSwitchType.LIGHT:
+    if event is None or event.channel != 0 or event.switch_type is not DeviceSwitchType.LIGHT:
         return None
     return StatusLedEvent(event.serial, event.enabled)
 

@@ -358,7 +358,16 @@ def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> 
             SwitchStatusEvent("TESTCAM001", DeviceSwitchType.INFRARED_LIGHT, True),
             None,
         ),
+        ("switch_1", False, SwitchStatusEvent("TESTCAM001", DeviceSwitchType.ALARM_TONE, False), None),
+        (
+            "switch_702",
+            True,
+            SwitchStatusEvent("TESTCAM001", DeviceSwitchType.LOGO_WATERMARK, True),
+            None,
+        ),
         ("switch_999", True, None, None),
+        ("switch_451", 2, None, None),
+        ("future_property", {"status": 1}, None, None),
     ],
 )
 def test_husky_notification_dispatch_is_separate_from_setting_recognition(
@@ -393,7 +402,15 @@ def test_husky_notification_dispatch_is_separate_from_setting_recognition(
     seen.assert_called_once_with({"ext": ext})
     decoded = seen.call_args.args[0]
     assert sdk.messages_by_device["TESTCAM001"] == decoded
-    assert normalize_device_status_event(decoded) == DeviceStatusEvent("TESTCAM001", 0, key, value)
+    event = normalize_device_status_event(decoded)
+    assert event == DeviceStatusEvent("TESTCAM001", 0, key, value)
+    assert event is not None
+    if key == "switch_999":
+        assert event.switch_id == 999
+        assert event.switch_type is None
+    if key == "switch_451":
+        assert event.switch_type is DeviceSwitchType.DETECTION_TYPE
+        assert type(event.value) is int
     assert normalize_switch_status_event(decoded) == switch
     assert normalize_defence_setting_event(decoded) == defence
     assert normalize_status_led_event(decoded) is None

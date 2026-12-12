@@ -13,9 +13,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
-  with `DeviceStatusEvent`, including unfamiliar properties. Add verified Air Husky
-  helpers for the status LED, Infrared Light, Sound and Alarm Notification
-  (defence), and optional redacted MQTT structure logs.
+  with `DeviceStatusEvent`. Resolve numeric switch keys against `DeviceSwitchType`,
+  retaining unknown IDs, channels and original values. Add opt-in helpers for
+  boolean switches, the device-wide status LED and binary defence reports,
+  plus redacted MQTT structure logs.
 
 ### Changed
 

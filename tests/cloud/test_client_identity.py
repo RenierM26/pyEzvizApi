@@ -370,8 +370,8 @@ def test_push_refresh_does_not_fall_back_to_host_identity(
     push.connect()
     attempt = factories[0]()
     attempt.prepare()
-    assert [item["featureCode"] for item in registrations] == [FIRST, FIRST]
-    assert [item["sessionId"] for item in registrations] == ["session", "rotated"]
+    assert [item["featureCode"] for item in registrations] == [FIRST]
+    assert [item["sessionId"] for item in registrations] == ["session"]
     refresh = next(
         request for request in http if urlsplit(str(request.url)).path != "/v3/push/token"
     )

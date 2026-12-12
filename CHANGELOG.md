@@ -5,6 +5,28 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+### Added
+
+- Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
+  devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
+  the label serial and verification code.
+- Add an opt-in Husky profile for local status LED commands. The CS-T30
+  remains the default; command acknowledgments do not imply reported LED state.
+
+### Changed
+
+- Return read-only snapshots from the self-hosted device state API. Fetch a
+  fresh snapshot after an update instead of retaining a live state object.
+
+### Fixed
+
+- Recover international EZVIZ Channel-99 sessions once after supported long-link
+  authentication refusals, retaining saved device keys and avoiding redundant
+  push registration on reconnect.
+- Include the terminal name on saved-session refresh, follow a validated
+  international region handoff once, and handle HTTP and business-code
+  401/403 expiry consistently.
+
 ## v2.9.1 - 2026-12-06
 
 ### Fixed

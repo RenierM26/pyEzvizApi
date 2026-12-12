@@ -138,6 +138,7 @@ ANDROID_PROFILE: Final = Channel99Profile(
     registration=_immutable(_ANDROID_REGISTRATION),
     registration_path="/v3/push/token",
     app_type="ys7",
+    register_on_change=True,
 )
 
 # Ordinary account logins opt into push only through enable_channel99().

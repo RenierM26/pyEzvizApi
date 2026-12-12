@@ -12,9 +12,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   the label serial and verification code.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
-- Normalize [Air Husky Channel-99 notifications](docs/channel99.md#mqtt-topic-and-payload-map)
-  for the status LED, Sound and Alarm Notification (defence) without changing
-  the cloud command transport.
+- Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
+  with `DeviceStatusEvent`, including unfamiliar properties. Add verified Air Husky
+  helpers for the status LED, Infrared Light, Sound and Alarm Notification
+  (defence), and optional redacted MQTT structure logs.
 
 ### Changed
 

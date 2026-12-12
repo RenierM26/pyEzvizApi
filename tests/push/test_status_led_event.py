@@ -70,14 +70,18 @@ def test_ack_and_alarm_are_not_led_reports() -> None:
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_sound_event_is_separate_from_led(enabled: bool) -> None:
-    payload = {"ext": {**_ext(enabled), "key": "switch_22"}}
+@pytest.mark.parametrize(
+    ("key", "switch"),
+    [("switch_22", DeviceSwitchType.SOUND), ("switch_10", DeviceSwitchType.INFRARED_LIGHT)],
+)
+def test_non_led_switch_reports(key: str, switch: DeviceSwitchType, enabled: bool) -> None:
+    payload = {"ext": {**_ext(enabled), "key": key}}
     assert normalize_switch_status_event(payload) == SwitchStatusEvent(
-        "TESTCAM001", DeviceSwitchType.SOUND, enabled
+        "TESTCAM001", switch, enabled
     )
     assert normalize_status_led_event(payload) is None
 
 
-@pytest.mark.parametrize("key", ["switch_10", "defence_setting", ["switch_22"]])
-def test_generic_normalizer_does_not_guess_unverified_properties(key: object) -> None:
+@pytest.mark.parametrize("key", ["switch_999", "defence_setting", ["switch_22"]])
+def test_switch_normalizer_does_not_guess_unverified_properties(key: object) -> None:
     assert normalize_switch_status_event({"ext": {**_ext(), "key": key}}) is None

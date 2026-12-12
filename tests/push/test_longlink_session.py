@@ -3,6 +3,8 @@
 
 from collections.abc import Callable
 import json
+import logging
+import struct
 from threading import Event
 from typing import cast
 from unittest.mock import Mock
@@ -21,9 +23,11 @@ from pyezvizapi.push.longlink.session import Channel99Session
 from pyezvizapi.push.mqtt import MQTTClient
 from pyezvizapi.push.notifications import (
     DefenceSettingEvent,
+    DeviceStatusEvent,
     StatusLedEvent,
     SwitchStatusEvent,
     normalize_defence_setting_event,
+    normalize_device_status_event,
     normalize_status_led_event,
     normalize_switch_status_event,
 )
@@ -155,6 +159,9 @@ def test_control_bodies_do_not_replace_a_device_notification(dns_first: bool) ->
 
     assert broker._keepalive == 30
     seen.assert_called_once_with(notification)
+    assert normalize_device_status_event(seen.call_args.args[0]) == DeviceStatusEvent(
+        serial, 0, "switch_3", True, 123450, 123456, "synthetic"
+    )
     assert normalize_status_led_event(seen.call_args.args[0]) == StatusLedEvent(serial, True)
     broker.publish.assert_not_called()
 
@@ -345,7 +352,13 @@ def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> 
     [
         ("switch_22", False, SwitchStatusEvent("TESTCAM001", DeviceSwitchType.SOUND, False), None),
         ("defence_setting", {"status": 1}, None, DefenceSettingEvent("TESTCAM001", True)),
-        ("switch_10", True, None, None),
+        (
+            "switch_10",
+            True,
+            SwitchStatusEvent("TESTCAM001", DeviceSwitchType.INFRARED_LIGHT, True),
+            None,
+        ),
+        ("switch_999", True, None, None),
     ],
 )
 def test_husky_notification_dispatch_is_separate_from_setting_recognition(
@@ -380,7 +393,102 @@ def test_husky_notification_dispatch_is_separate_from_setting_recognition(
     seen.assert_called_once_with({"ext": ext})
     decoded = seen.call_args.args[0]
     assert sdk.messages_by_device["TESTCAM001"] == decoded
+    assert normalize_device_status_event(decoded) == DeviceStatusEvent("TESTCAM001", 0, key, value)
     assert normalize_switch_status_event(decoded) == switch
     assert normalize_defence_setting_event(decoded) == defence
     assert normalize_status_led_event(decoded) is None
+    broker.publish.assert_not_called()
+
+
+def _structure_message(domain: int, command: int, body: bytes) -> mqtt.MQTTMessage:
+    metadata = b'{"Seq":17,"CmdVer":"private-version"}'
+    frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
+    return make_message(f"/{SERIAL.decode()}/{domain}/{command}", frame)
+
+
+def test_structure_diagnostics_redact_topic_and_unknown_fields(caplog) -> None:
+    seen, broker = Mock(), Mock()
+    ext = {
+        "x-type": "devStatus",
+        "deviceSerial": "TESTCAM001",
+        "localIndex": "0",
+        "key": "private-key",
+        "value": {"status": 1, "private-field": "private-value"},
+    }
+    body = json.dumps({"ext": json.dumps(ext)}).encode()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        caplog.set_level(logging.INFO, logger="pyezvizapi.push.structure")
+        connection._receive(broker, _structure_message(9999, 5, body), KEY)
+        assert not caplog.messages
+        caplog.set_level(logging.DEBUG, logger="pyezvizapi.push.structure")
+        connection._receive(broker, _structure_message(9999, 5, body), KEY)
+        connection._receive(broker, _structure_message(1000, 1, b"{}"), KEY)
+        seen.assert_not_called()
+        assert not sdk.messages_by_device
+        connection._receive(broker, _structure_message(9000, 1, body), KEY)
+    seen.assert_called_once_with({"ext": ext})
+    broker.publish.assert_not_called()
+    assert caplog.messages == [
+        f"envelope domain=9999 command=5 bytes={len(body)}",
+        "envelope domain=1000 command=1 bytes=2",
+        f"envelope domain=9000 command=1 bytes={len(body)}",
+        "notification family=devStatus key=other value_type=object[integer,string]",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("ext", "expected"),
+    [
+        ("1,private", "1"),
+        ("14,private", "14"),
+        ("42,private", "42"),
+        ("private,private", "other"),
+        (
+            {"x-type": "devStatus", "key": "switch_999", "value": False},
+            "devStatus key=switch_999 value_type=boolean",
+        ),
+        (
+            {"x-type": "devStatus", "key": "switch_987654321", "value": None},
+            "devStatus key=other value_type=null",
+        ),
+        ({"x-type": "devStatus", "key": ["private"]}, "devStatus key=other value_type=missing"),
+        ({"x-type": "private"}, "other"),
+        ([], "other"),
+    ],
+)
+def test_structure_diagnostics_classify_without_logging_content(ext, expected, caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="pyezvizapi.push.structure")
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http)
+        sdk._handle_payload(json.dumps({"ext": ext}).encode())
+    assert caplog.messages == [f"notification family={expected}"]
+
+
+@pytest.mark.parametrize("command", [0x5FFF, 0x6000, 0x6FFF, 0x7000])
+def test_mobile_range_traces_lengths_without_delivering_notification(command: int, caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="pyezvizapi.push.structure")
+    seen, broker = Mock(), Mock()
+    header = struct.pack(">IIIII32sI", 0, 7, 8, 3, 5, b"private-id", 0)
+    body = header + b"abcdefghtrailing"
+    session(seen)._receive(broker, _structure_message(9000, command, body), KEY)
+    seen.assert_not_called()
+    expected = [f"envelope domain=9000 command={command} bytes={len(body)}"]
+    if 0x6000 <= command <= 0x6FFF:
+        expected.append("mobile first_bytes=3 second_bytes=5 trailing_bytes=8")
+        topic, payload = wire.encode_application_ack(KEY, 9000, command + 1, 17)
+        broker.publish.assert_called_once_with(topic, payload, qos=0)
+    else:
+        broker.publish.assert_not_called()
+    assert caplog.messages == expected
+
+
+@pytest.mark.parametrize("cut", [1, 9])
+def test_truncated_mobile_frames_do_not_send_replies(cut: int) -> None:
+    seen, broker = Mock(), Mock()
+    body = struct.pack(">IIIII32sI", 0, 7, 8, 3, 5, b"private-id", 0) + b"abcdefgh"
+    with pytest.raises(ValueError, match="Truncated mobile"):
+        session(seen)._receive(broker, _structure_message(9000, 0x6000, body[:-cut]), KEY)
+    seen.assert_not_called()
     broker.publish.assert_not_called()

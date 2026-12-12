@@ -323,10 +323,69 @@ A synthetic example after decoding:
 {"ext":{"x-type":"devStatus","deviceSerial":"TESTCAM001","localIndex":"0","key":"switch_22","value":false}}
 ```
 
-An unrecognized `devStatus` key can still reach the callback even if every
-setting helper returns `None`. Conversely, callback silence does not prove
-the broker sent no message: the session dispatches by domain and command
-before notification decoding.
+### Reading any device status report
+
+Use the decoded callback to collect individual properties. This helper
+accepts unknown keys without assigning them a meaning:
+
+```python
+from pyezvizapi.push.notifications import normalize_device_status_event
+
+properties = {}
+
+
+def on_message(payload):
+    event = normalize_device_status_event(payload)
+    if event is not None:
+        properties[event.serial, event.channel, event.key] = event.value
+```
+
+Pass `on_message` as the `on_message_callback` to `client.get_mqtt_client()`.
+This example keeps the last **received** value for each property, not a
+confirmed snapshot. Use a queue or lock if sharing it across threads.
+
+A `DeviceStatusEvent` requires a decoded `devStatus` object, an alphanumeric
+`deviceSerial` (1–32 ASCII characters), a nonblank `key`, a `value` field
+and a `localIndex` string of 1–10 ASCII digits without leading zeros.
+The helper converts the index to an integer channel (`"0"` is device-wide
+on this Husky). A nonzero index does not establish support for a particular
+model. An explicit JSON null becomes `None` **in the event**; a missing
+value or invalid report returns no event. Lists and objects are copied.
+Numbers, strings and booleans are not coerced. Optional `message_server_time`,
+`push_time` and `version` preserve the wire fields described below, or
+are `None` if absent or of the wrong type. Treat the fields as private.
+A property report is not a write receipt.
+
+### Tracing routes without logging payloads
+
+A callback alone cannot distinguish an unhandled route from no delivery.
+Enable just the structure logger, with an application log handler that
+accepts debug records:
+
+```python
+import logging
+
+logging.getLogger("pyezvizapi.push.structure").setLevel(logging.DEBUG)
+```
+
+After envelope validation but **before** route dispatch, it records numeric
+domain and command (0–65535, otherwise `other`) and body byte count.
+For decoded notifications it also reports the family (including short
+numeric CSV codes), and for `devStatus` the value type and, for objects,
+the distinct top-level member types. Only `defence_setting` and
+`switch_<1–4 digits>` are named; other keys become `other`. Inspect the
+event locally to identify a new key. The logger omits topics, serials, raw
+values, message timestamps and request IDs. Do not enable general MQTT
+debug logging when collecting a redacted trace.
+
+Binary messages under domain `9000`, commands `0x6000` through `0x6fff`,
+have a separate path. A 56-byte header declares two segment lengths; the
+trace reports the validated segment lengths and remaining byte count,
+not the opaque ID or contents. Valid frames keep the existing application
+reply and do not produce a notification callback. These boundaries are
+tested with synthetic frames, not a live Husky binary report. A missing
+log entry does not rule out traffic outside this subscription or frames
+rejected before envelope validation.
 
 ### Two control bodies on one route
 
@@ -413,10 +472,16 @@ verified direct MQTT LED commands on an enrolled Husky, see the
 
 Pass a decoded callback payload to
 `pyezvizapi.push.notifications.normalize_switch_status_event(payload)`
-to recognize the status LED (`switch_3`) and Sound (`switch_22`). It returns
-a typed report with the serial, switch type, channel and boolean state.
-Both Sound changes made in the EZVIZ app matched fresh cloud reads. The
-LED-specific helper remains available.
+to recognize the status LED (`switch_3`), Infrared Light (`switch_10`) and
+Sound (`switch_22`). It returns a typed report with the serial, switch type,
+channel 0 and boolean state. Both Sound changes made in the EZVIZ app
+matched fresh cloud reads. The LED-specific helper remains available.
+
+On the same Husky, switching Infrared Light off and back on through
+`set_switch()` produced two `9000/1` reports with `localIndex: "0"` and
+boolean values `false` then `true`. Both matched fresh channel-0 switch
+reads on one uninterrupted subscription. This reports the **setting**,
+not whether the camera is presently illuminating a scene.
 
 The app's **Alarm Notification** toggle and the SDK's
 `set_camera_defence()` both produced `devStatus` with
@@ -428,8 +493,7 @@ The app's **Alarm Notification** toggle and the SDK's
 a detection algorithm setting, or a Do Not Disturb report.
 
 Use `normalize_defence_setting_event(payload)` for the evidenced binary report.
-Other status codes remain unknown to this helper. Infrared Light (`switch_10`)
-was seen in push but not independently verified against cloud readback.
+Other status codes remain unknown to this helper.
 
 ### Alarm tone is not the Sound switch
 

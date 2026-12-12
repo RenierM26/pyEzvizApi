@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 import json
 import re
 from typing import Any, Final, Literal
@@ -139,6 +140,48 @@ def decode_notification(payload: bytes) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
+class DeviceStatusEvent:
+    """One reported property, with no implied setting semantics or write result."""
+
+    serial: str = field(repr=False)
+    channel: int
+    key: str = field(repr=False)
+    value: object = field(repr=False)
+    message_server_time: int | None = None
+    push_time: int | None = None
+    version: str | None = field(default=None, repr=False)
+
+
+def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEvent | None:
+    """Extract a devStatus property from a decoded notification, including unknown keys.
+
+    Preserve JSON types (including explicit null) and snapshot mutable values.
+    Optional metadata is reported in wire units, without coercion.
+    """
+    ext = payload.get("ext")
+    if not isinstance(ext, Mapping) or ext.get("x-type") != "devStatus":
+        return None
+    serial, index, key = ext.get("deviceSerial"), ext.get("localIndex"), ext.get("key")
+    if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
+        return None
+    if not isinstance(index, str) or not re.fullmatch(r"0|[1-9][0-9]{0,9}", index):
+        return None
+    if not isinstance(key, str) or not key.strip() or "value" not in ext:
+        return None
+    server_time, push_time = ext.get("messageServerTime"), payload.get("pushTime")
+    version = ext.get("version")
+    return DeviceStatusEvent(
+        serial=serial,
+        channel=int(index),
+        key=key,
+        value=deepcopy(ext["value"]),
+        message_server_time=server_time if type(server_time) is int else None,
+        push_time=push_time if type(push_time) is int else None,
+        version=version if isinstance(version, str) else None,
+    )
+
+
+@dataclass(frozen=True)
 class StatusLedEvent:
     """Cloud push report for the device-wide status LED, not a command result."""
 
@@ -159,27 +202,20 @@ class SwitchStatusEvent:
 
 _VERIFIED_SWITCH_KEYS = {
     "switch_3": DeviceSwitchType.LIGHT,
+    "switch_10": DeviceSwitchType.INFRARED_LIGHT,
     "switch_22": DeviceSwitchType.SOUND,
 }
 
 
 def normalize_switch_status_event(payload: Mapping[str, Any]) -> SwitchStatusEvent | None:
-    """Recognize verified Air Husky LED and Sound push reports."""
-    ext = payload.get("ext")
-    if not isinstance(ext, Mapping) or ext.get("x-type") != "devStatus":
+    """Recognize verified device-wide Air Husky switch reports."""
+    event = normalize_device_status_event(payload)
+    if event is None or event.channel != 0 or not isinstance(event.value, bool):
         return None
-    if ext.get("localIndex") != "0":
-        return None
-    key = ext.get("key")
-    switch_type = _VERIFIED_SWITCH_KEYS.get(key) if isinstance(key, str) else None
+    switch_type = _VERIFIED_SWITCH_KEYS.get(event.key)
     if switch_type is None:
         return None
-    serial, enabled = ext.get("deviceSerial"), ext.get("value")
-    if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
-        return None
-    if not isinstance(enabled, bool):
-        return None
-    return SwitchStatusEvent(serial, switch_type, enabled)
+    return SwitchStatusEvent(event.serial, switch_type, event.value)
 
 
 def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | None:
@@ -201,20 +237,12 @@ class DefenceSettingEvent:
 
 def normalize_defence_setting_event(payload: Mapping[str, Any]) -> DefenceSettingEvent | None:
     """Recognize the binary device-wide defence update observed on the Air Husky."""
-    ext = payload.get("ext")
-    if (
-        not isinstance(ext, Mapping)
-        or ext.get("x-type") != "devStatus"
-        or ext.get("key") != "defence_setting"
-        or ext.get("localIndex") != "0"
-    ):
+    event = normalize_device_status_event(payload)
+    if event is None or event.channel != 0 or event.key != "defence_setting":
         return None
-    serial, value = ext.get("deviceSerial"), ext.get("value")
-    if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
+    if not isinstance(event.value, Mapping):
         return None
-    if not isinstance(value, Mapping):
-        return None
-    status = value.get("status")
+    status = event.value.get("status")
     if type(status) is not int or status not in (0, 1):
         return None
-    return DefenceSettingEvent(serial, bool(status))
+    return DefenceSettingEvent(event.serial, bool(status))

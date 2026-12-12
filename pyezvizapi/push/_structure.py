@@ -1,0 +1,69 @@
+"""Opt-in MQTT structure diagnostics. Never log untrusted text or raw bodies."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import logging
+import re
+from typing import Any
+
+_LOGGER = logging.getLogger("pyezvizapi.push.structure")
+
+
+_VALUE_TYPES = {
+    type(None): "null",
+    bool: "boolean",
+    int: "integer",
+    float: "float",
+    str: "string",
+    dict: "object",
+    list: "array",
+}
+
+
+def trace_envelope(domain: int, command: int, size: int) -> None:
+    """Include even unhandled routes without logging the identifying topic prefix."""
+    _LOGGER.debug(
+        "envelope domain=%s command=%s bytes=%d",
+        domain if 0 <= domain <= 65535 else "other",
+        command if 0 <= command <= 65535 else "other",
+        size,
+    )
+
+
+def trace_mobile(mobile: Mapping[str, Any]) -> None:
+    """Describe validated segment boundaries, not the opaque ID or contents."""
+    _LOGGER.debug(
+        "mobile first_bytes=%d second_bytes=%d trailing_bytes=%d",
+        len(mobile["first"]),
+        len(mobile["second"]),
+        len(mobile["trailing"]),
+    )
+
+
+def trace_notification(payload: Mapping[str, Any]) -> None:
+    """Classify decoded notifications before cache and callback dispatch."""
+    if not _LOGGER.isEnabledFor(logging.DEBUG):
+        return
+    ext = payload.get("ext")
+    if not isinstance(ext, Mapping):
+        _LOGGER.debug("notification family=other")
+        return
+    if ext.get("x-type") == "devStatus":
+        key = ext.get("key")
+        if not isinstance(key, str) or not re.fullmatch(r"switch_[0-9]{1,4}|defence_setting", key):
+            key = "other"
+        value = ext.get("value")
+        kind = _VALUE_TYPES.get(type(value), "other") if "value" in ext else "missing"
+        if isinstance(value, dict):
+            kinds = {_VALUE_TYPES.get(type(item), "other") for item in value.values()}
+            kind += "[" + ",".join(sorted(kinds)) + "]"
+        _LOGGER.debug("notification family=devStatus key=%s value_type=%s", key, kind)
+        return
+    family = ext.get("channel_type")
+    if type(family) is int and family in (1, 14):
+        _LOGGER.debug("notification family=%d", family)
+    elif isinstance(family, str) and re.fullmatch(r"[0-9]{1,4}", family):
+        _LOGGER.debug("notification family=%s", family)
+    else:
+        _LOGGER.debug("notification family=other")

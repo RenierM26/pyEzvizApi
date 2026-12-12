@@ -13,6 +13,7 @@ import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
 from pyezvizapi.exceptions import EzvizPushFatalError, EzvizTokenPersistenceError
+from pyezvizapi.push._structure import trace_envelope, trace_mobile
 from pyezvizapi.push.longlink import codec as wire
 from pyezvizapi.push.longlink.auth import LongLinkSessionRejected, PushCredentials, authenticate
 from pyezvizapi.push.longlink.transport import LbsConnection
@@ -295,6 +296,7 @@ class Channel99Session:
         payload = bytes(message.payload)
         event = wire.decode_event_envelope(message.topic, payload, key, self.serial)
         domain, command = event["domain"], event["command"]
+        trace_envelope(domain, command, len(event["body"]))
         if domain == 1000 and command == 1:
             interval = wire.control_keepalive(event["body"])
             if interval is not None:
@@ -302,8 +304,13 @@ class Channel99Session:
                 set_keepalive(client, interval)
         elif domain == 9000 and command == 1:
             body = event["body"].rstrip(b"\0")
-            if not isinstance(json.loads(body), dict):
-                raise ValueError("Push event must be a JSON object")
+            # Once the envelope is valid, discard a malformed notification
+            # without restarting the transport or publishing an application reply.
+            try:
+                if not isinstance(json.loads(body), dict):
+                    return
+            except (ValueError, RecursionError):
+                return
             # The channel-99 broker closes the connection when a direct JSON
             # notification is answered on /9000/2. The native mobile handler's
             # queued XML response is not evidence that this login may publish it.
@@ -311,7 +318,7 @@ class Channel99Session:
             self.on_message(body)
         elif domain == 9000 and 0x6000 <= command <= 0x6FFF:
             # These native mobile messages have not yet been observed live.
-            wire.decode_mobile_body(event["body"])
+            trace_mobile(wire.decode_mobile_body(event["body"]))
             topic, payload = wire.encode_application_ack(
                 key, domain, command + 1, event["sequence"]
             )

@@ -46,6 +46,7 @@ from pyezvizapi.exceptions import (
     HTTPError,
     PyEzvizError,
 )
+from pyezvizapi.push._structure import trace_notification
 from pyezvizapi.push.longlink.profile import synchronize_http_headers
 from pyezvizapi.push.longlink.session import Channel99Session
 from pyezvizapi.push.longlink.worker import PushWorker
@@ -512,25 +513,11 @@ class MQTTClient:
             _LOGGER.warning("MQTT decode error: msg=%s", str(err))
             return
 
+        trace_notification(decoded)
         ext: dict[str, Any] = decoded.get("ext", {}) if isinstance(decoded.get("ext"), dict) else {}
         device_serial = ext.get("device_serial") or ext.get("deviceSerial")
-        alert_code = ext.get("alert_type_code")
-        msg_id = ext.get("msgId")
-
         if isinstance(device_serial, str) and device_serial:
             self._cache_message(device_serial, decoded)
-            _LOGGER.debug(
-                "MQTT msg: serial=%s alert_code=%s msg_id=%s",
-                device_serial,
-                alert_code,
-                msg_id,
-            )
-        else:
-            _LOGGER.debug(
-                "MQTT message missing serial: alert_code=%s msg_id=%s",
-                alert_code,
-                msg_id,
-            )
 
         if self._on_message_callback:
             try:

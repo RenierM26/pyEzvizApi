@@ -260,11 +260,11 @@ cannot replace an already-recorded permanent refusal.
 
 ## Notification decoding
 
-`push.notifications` is a pure, credential-free decoder. The historical
-`MQTTClient.decode_mqtt_message` method delegates to it; decoding no longer stops
-the connection on a malformed notification. Invalid JSON, UTF-8 and non-object
-roots raise a safe `PyEzvizError`; the payload handler discards that notification
-without shutting down the worker. Framing/broker failures retain their own
+`pyezvizapi.push.notifications` is a pure, credential-free decoder.
+`MQTTClient.decode_mqtt_message` delegates to it. Invalid JSON, invalid
+UTF-8, excessive JSON nesting and non-object roots raise a safe
+`PyEzvizError`. The receiver discards malformed notifications without
+shutting down the worker. Framing and broker failures retain their own
 transport recovery policy.
 
 The retained Android 7.4.1 push parser distinguishes these ext layouts:
@@ -294,3 +294,128 @@ identity, credential persistence, subscriptions and acknowledgement policy are
 unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
+
+### Reading any device status report
+
+An alarm, a call and a setting change can all arrive on the same MQTT
+route. Pass the **decoded callback payload** to the helpers in
+`pyezvizapi.push.notifications`. They return an event or `None` (not a
+match). **No match does not mean off.** No helper sends a command.
+
+```python
+from pyezvizapi.push.notifications import normalize_device_status_event
+
+properties = {}
+
+
+def on_message(payload):
+    event = normalize_device_status_event(payload)
+    if event is not None:
+        properties[event.property_id] = event.value
+```
+
+Pass `on_message` as `on_message_callback` to `client.get_mqtt_client()`.
+The example keeps the last **received** value for each property. Limit
+the devices and keys you retain in a long-running application; use a queue
+or lock across threads. The SDK's `messages_by_device` still stores only the
+latest notification per device. An alarm can replace a switch report there.
+
+A synthetic decoded report:
+
+```json
+{"ext":{"x-type":"devStatus","deviceSerial":"TESTCAM001","localIndex":"0","key":"switch_22","value":false}}
+```
+
+`normalize_device_status_event` returns a `DeviceStatusEvent` even for an
+unknown key. It requires:
+
+- `ext["x-type"] == "devStatus"`, a nonblank string `key` and a present
+  `value`. JSON null is a value (`event.value is None`), unlike a missing field.
+  Lists and objects are copied. Numbers, strings and booleans are not coerced.
+- A `deviceSerial` of 1–32 ASCII letters or digits. If `device_serial` also
+  appears, the two must agree.
+- A string `localIndex` of 1–10 ASCII digits without leading zeros. The helper
+  converts it to an integer channel. `"0"` is device-wide in the examples.
+- A nonblank string `domain` **if present**. A malformed domain cannot turn a
+  feature into an unqualified switch or defence report.
+
+Invalid identities and values too deeply nested to copy yield no event.
+Keep payloads and property identifiers private. Use a fresh cloud read for
+initial state, missed updates and reconnects. A report is not a write receipt
+or proof of availability.
+
+### Feature domains and timestamps
+
+`event.property_id` is `(serial, channel, domain, key)`. A feature's
+`ext.domain` is unrelated to the numeric MQTT route. It distinguishes
+same-named properties across domains; absent domains become `None`.
+`ext.version` is preserved as a string when present, not used to infer the
+domain. Both inline and JSON-encoded `ext` objects are supported.
+
+One H9c indicator change produced **two properties** on channel 0:
+
+| Version | Domain | Key | JSON value |
+| --- | --- | --- | --- |
+| `v3` | absent | `switch_3` | `false` |
+| `v4` | `IndicatorLight` | `IndicatorLightCfg` | `{"enabled": false, "mode": "lightKeepOn"}` |
+
+Only the first matches the LED helper. Do not count two changes, depend on
+arrival order or wait for a second report. Other settings may send only one
+report or none. See the [device observations](channel99-evidence.md).
+
+Three independent optional integer fields stay in wire units:
+`event.timestamp` from `ext.timestamp`, `event.message_server_time` from
+`ext.messageServerTime` and `event.push_time` from the outer `pushTime`.
+Missing or mistyped metadata becomes `None`. Do not substitute one clock
+for another or assume they identify the instant a setting took effect.
+
+### Switch and defence reports
+
+For an unqualified `switch_<id>` key, `event.switch_id` is the numeric ID.
+The parser accepts 1–10 ASCII digits starting with 1–9, so `switch_03`
+cannot alias the LED. `event.switch_type` resolves the ID against
+[`DeviceSwitchType`](device-switches.md) or returns `None` for an unknown ID.
+A report for `switch_98765` with index `"2"` and integer value `0` keeps
+ID `98765`, channel `2` and the integer `0`. It is **not** a boolean report.
+
+| Helper | Accepts | Returns on a match |
+| --- | --- | --- |
+| `normalize_switch_status_event` | Known unqualified switch, JSON boolean | `SwitchStatusEvent` with `switch_type` on the reported channel |
+| `normalize_status_led_event` | Unqualified `switch_3`, channel 0, JSON boolean | `StatusLedEvent` |
+| `normalize_defence_setting_event` | Unqualified `defence_setting`, channel 0, integer `value.status` of 0 or 1 | `DefenceSettingEvent` |
+
+All three expose `serial`, `channel` and `enabled`. Match both serial and
+channel before updating state. Defence is not a motion event or Do Not
+Disturb. A known switch ID establishes neither device capability nor delivery.
+
+### Tracing routes without logging payloads
+
+A callback alone cannot distinguish an unhandled route from no delivery.
+Enable just the structure logger, with an application log handler that
+accepts debug records:
+
+```python
+import logging
+
+logging.getLogger("pyezvizapi.push.structure").setLevel(logging.DEBUG)
+```
+
+After envelope validation but **before** route dispatch, it records numeric
+domain and command (0–65535, otherwise `other`) and body byte count.
+For decoded notifications it also reports the family (including short
+numeric CSV codes), and for `devStatus` the value type and, for objects,
+the distinct top-level member types. Only unqualified `defence_setting`
+and canonical `switch_<id>` keys up to four digits are named. All other
+keys, including domain-qualified keys, become `other`. Inspect the
+event locally to identify a new key. The logger omits topics, serials, raw
+values, message timestamps and request IDs. Do not enable general MQTT
+debug logging when collecting a redacted trace.
+
+Binary messages under domain `9000`, commands `0x6000` through `0x6fff`,
+have a separate path. A 56-byte header declares two segment lengths; the
+trace reports the validated segment lengths and remaining byte count,
+not the opaque ID or contents. Valid frames keep the existing application
+reply and do not produce a notification callback. These boundaries are
+tested with synthetic frames, not a live Husky binary report. A missing
+log entry does not rule out traffic outside this subscription or frames
+rejected before envelope validation.

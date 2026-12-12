@@ -91,6 +91,7 @@ external source proposals. They are not current import contracts, universal
 installation recipes, an unimplemented backlog, or evidence of deployment.
 Paths are retained so existing links and source-review bundles remain usable.
 
+- [Channel-99 device observations and protocol evidence](channel99-evidence.md)
 - [Finite HLS/WebRTC source-review bundle](consumer-runtime-review/README.md)
 - [Automatic receiver and authenticated client qualification](consumer-runtime-review/automatic-client-qualification.md)
 - [Independent HLS startup under the optional native Opus profile](consumer-runtime-review/hls-independent-fallback.md)

@@ -150,10 +150,19 @@ class DeviceStatusEvent:
     message_server_time: int | None = None
     push_time: int | None = None
     version: str | None = field(default=None, repr=False)
+    domain: str | None = field(default=None, repr=False)
+    timestamp: int | None = field(default=None, repr=False)
+
+    @property
+    def property_id(self) -> tuple[str, int, str | None, str]:
+        """Identify a property across updates, including its optional feature domain."""
+        return self.serial, self.channel, self.domain, self.key
 
     @property
     def switch_id(self) -> int | None:
-        """Return a canonical numeric switch ID, even if the SDK has no name for it."""
+        """Return an unqualified switch ID, even if the SDK has no name for it."""
+        if self.domain is not None:
+            return None
         # Bound the decimal conversion just as for localIndex. Avoid aliases
         # such as switch_03 or Unicode digits matching a known switch.
         match = re.fullmatch(r"switch_([1-9][0-9]{0,9})", self.key)
@@ -189,6 +198,7 @@ def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEve
         return None
     server_time, push_time = ext.get("messageServerTime"), payload.get("pushTime")
     version = ext.get("version")
+    domain, timestamp = ext.get("domain"), ext.get("timestamp")
     return DeviceStatusEvent(
         serial=serial,
         channel=int(index),
@@ -197,6 +207,8 @@ def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEve
         message_server_time=server_time if type(server_time) is int else None,
         push_time=push_time if type(push_time) is int else None,
         version=version if isinstance(version, str) else None,
+        domain=domain if isinstance(domain, str) and domain.strip() else None,
+        timestamp=timestamp if type(timestamp) is int else None,
     )
 
 
@@ -253,9 +265,9 @@ class DefenceSettingEvent:
 def normalize_defence_setting_event(payload: Mapping[str, Any]) -> DefenceSettingEvent | None:
     """Recognize the binary device-wide defence update observed on the Air Husky."""
     event = normalize_device_status_event(payload)
-    if event is None or event.channel != 0 or event.key != "defence_setting":
+    if event is None or event.channel != 0 or event.domain is not None:
         return None
-    if not isinstance(event.value, Mapping):
+    if event.key != "defence_setting" or not isinstance(event.value, Mapping):
         return None
     status = event.value.get("status")
     if type(status) is not int or status not in (0, 1):

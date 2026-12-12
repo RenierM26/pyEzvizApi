@@ -114,6 +114,44 @@ def test_control_message_changes_keepalive_without_callback() -> None:
     client.publish.assert_not_called()
 
 
+@pytest.mark.parametrize("encode_ext", [False, True])
+def test_feature_domains_survive_notification_dispatch(encode_ext: bool) -> None:
+    """A feature namespace belongs to ext, not the MQTT route or the latest-message cache."""
+    serial = "TESTCAM001"
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    properties = {}
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        connection = session(sdk._handle_payload)
+        for seq, domain in enumerate(("BatteryMgr", "OtherDomain"), start=1):
+            ext = {
+                "x-type": "devStatus",
+                "version": "v4",
+                "deviceSerial": serial,
+                "localIndex": "1",
+                "domain": domain,
+                "key": "BatteryStatus",
+                "timestamp": 123,
+                "value": {"example": 17},
+            }
+            body = json.dumps({"ext": json.dumps(ext) if encode_ext else ext}).encode()
+            metadata = json.dumps({"Seq": seq, "CmdVer": "1.0"}).encode()
+            frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
+            connection._receive(broker, make_message(f"/{SERIAL.decode()}/9000/1", frame), KEY)
+            assert len(received) == seq
+            assert received[-1] == sdk.messages_by_device[serial] == {"ext": ext}
+            event = normalize_device_status_event(received[-1])
+            assert event is not None and event.timestamp == 123
+            properties[event.property_id] = event.value
+
+    assert properties == {
+        (serial, 1, "BatteryMgr", "BatteryStatus"): {"example": 17},
+        (serial, 1, "OtherDomain", "BatteryStatus"): {"example": 17},
+    }
+    broker.publish.assert_not_called()
+
+
 @pytest.mark.parametrize("dns_first", [True, False])
 def test_control_bodies_do_not_replace_a_device_notification(dns_first: bool) -> None:
     """A control with no Interval leaves the negotiated keepalive unchanged."""

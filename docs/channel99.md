@@ -337,7 +337,7 @@ properties = {}
 def on_message(payload):
     event = normalize_device_status_event(payload)
     if event is not None:
-        properties[event.serial, event.channel, event.key] = event.value
+        properties[event.property_id] = event.value
 ```
 
 Pass `on_message` as the `on_message_callback` to `client.get_mqtt_client()`.
@@ -351,10 +351,33 @@ The helper converts the index to an integer channel (`"0"` is device-wide
 on this Husky). A nonzero index does not establish support for a particular
 model. An explicit JSON null becomes `None` **in the event**; a missing
 value or invalid report returns no event. Lists and objects are copied.
-Numbers, strings and booleans are not coerced. Optional `message_server_time`,
-`push_time` and `version` preserve the wire fields described below, or
-are `None` if absent or of the wrong type. Treat the fields as private.
+Numbers, strings and booleans are not coerced. Optional metadata is
+`None` when absent or of the wrong type. Treat the fields as private.
 A property report is not a write receipt.
+
+### Feature domains and timestamps
+
+`event.property_id` is the tuple `(serial, channel, domain, key)`.
+Its optional `domain` comes from a nonblank string in `ext.domain`, **not**
+the MQTT topic number. Two domains can use the same key. Changes to the
+value or timestamps do not change the property ID. This does not change
+`messages_by_device`: that cache still holds only the latest notification
+per device.
+
+The Android app's v4 `devStatus` handler reads a feature domain and key
+together. For example, `BatteryMgr` / `BatteryStatus` also names a
+[cloud battery read](battery-controls.md). This is an app reference,
+not evidence of a battery report on the Husky. The v3 handler recognizes
+keys including `power_status`, `lock_status` and `defence_setting`.
+The SDK preserves `ext.version` as `event.version` when it is a string,
+but uses the presence of a domain, not a version number, to distinguish
+qualified properties. A qualified `switch_3` or `defence_setting` is a
+generic property, not a legacy LED or defence report.
+
+Three independent optional integer fields stay in wire units:
+`event.timestamp` from `ext.timestamp`, `event.message_server_time` from
+`ext.messageServerTime` and `event.push_time` from the outer `pushTime`.
+None substitutes for another. Do not infer ordering across those clocks.
 
 ### Tracing routes without logging payloads
 
@@ -471,7 +494,7 @@ verified direct MQTT LED commands on an enrolled Husky, see the
 ### Switch reports
 
 Use `normalize_device_status_event(payload)` to inspect a property without
-assuming that it is an on/off setting. For a key of the form `switch_<id>`,
+assuming that it is an on/off setting. For an unqualified `switch_<id>` key,
 `event.switch_id` is the numeric ID. The parser accepts 1–10 ASCII digits,
 starting with 1–9, so a malformed key such as `switch_03` cannot alias the
 LED. Other keys remain available as generic properties with no switch ID.

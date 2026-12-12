@@ -41,19 +41,85 @@ def test_unknown_property_preserves_wire_types(value: object, encoded: bool) -> 
     assert normalize_defence_setting_event(decoded) is None
 
 
+@pytest.mark.parametrize("encoded", [False, True])
+def test_v4_feature_identity_and_timestamps(encoded: bool) -> None:
+    ext = {
+        **_ext(),
+        "version": "v4",
+        "domain": "BatteryMgr",
+        "key": "BatteryStatus",
+        "value": {"example": 17},
+        "timestamp": 123,
+        "messageServerTime": 456,
+    }
+
+    def report(**changes: object) -> DeviceStatusEvent:
+        fields = {**ext, **changes}
+        raw = json.dumps({"pushTime": 789, "ext": json.dumps(fields) if encoded else fields})
+        event = normalize_device_status_event(decode_notification(raw.encode()))
+        assert event is not None
+        return event
+
+    event = report()
+    assert event.property_id == ("TESTCAM001", 12, "BatteryMgr", "BatteryStatus")
+    assert event.domain == "BatteryMgr"
+    assert (event.timestamp, event.message_server_time, event.push_time) == (123, 456, 789)
+    assert event.value == {"example": 17}
+    other = report(domain="OtherDomain")
+    assert event != other
+    assert event.property_id != other.property_id
+    updated = report(timestamp=0)
+    assert updated.timestamp == 0
+    assert event != updated
+    assert event.property_id == updated.property_id
+
+
+@pytest.mark.parametrize("version", [None, "v3", "v4"])
+def test_unqualified_switch_keeps_legacy_identity(version: str | None) -> None:
+    ext = {**_ext(), "version": version, "key": "switch_3", "value": True}
+    event = normalize_device_status_event({"ext": ext})
+    assert event is not None
+    assert event.property_id == ("TESTCAM001", 12, None, "switch_3")
+    assert event.switch_type is DeviceSwitchType.LIGHT
+
+
+@pytest.mark.parametrize(("key", "value"), [("switch_3", True), ("defence_setting", {"status": 1})])
+def test_qualified_properties_are_not_legacy_controls(key: str, value: object) -> None:
+    ext = {**_ext(), "localIndex": "0", "domain": "OtherDomain", "key": key, "value": value}
+    payload = {"ext": ext}
+    event = normalize_device_status_event(payload)
+    assert event is not None and event.domain == "OtherDomain"
+    assert event.switch_id is None
+    assert event.switch_type is None
+    assert normalize_switch_status_event(payload) is None
+    assert normalize_status_led_event(payload) is None
+    assert normalize_defence_setting_event(payload) is None
+
+
 def test_property_is_detached_from_callback_and_redacted_in_repr() -> None:
     value = {"nested": ["private"]}
-    ext = {**_ext(), "value": value, "version": "untrusted"}
+    ext = {**_ext(), "value": value, "version": "untrusted", "domain": "sensitive"}
     event = normalize_device_status_event({"ext": ext})
     assert event is not None
     value["nested"].clear()
     assert event.value == {"nested": ["private"]}
-    for token in ("TESTCAM001", "private", "future_property", "untrusted"):
+    for token in ("TESTCAM001", "private", "future_property", "untrusted", "sensitive"):
         assert token not in repr(event)
 
 
-def test_invalid_optional_metadata_does_not_invalidate_property() -> None:
-    ext = {**_ext(), "messageServerTime": False, "version": 1}
+@pytest.mark.parametrize(
+    ("domain", "timestamp"), [(42, False), ([], True), ("", 1.0), ("  ", "123"), (None, None)]
+)
+def test_invalid_optional_metadata_does_not_invalidate_property(
+    domain: object, timestamp: object
+) -> None:
+    ext = {
+        **_ext(),
+        "messageServerTime": False,
+        "version": 1,
+        "domain": domain,
+        "timestamp": timestamp,
+    }
     event = normalize_device_status_event({"ext": ext, "pushTime": "123"})
     assert event == DeviceStatusEvent("TESTCAM001", 12, "future_property", None)
 

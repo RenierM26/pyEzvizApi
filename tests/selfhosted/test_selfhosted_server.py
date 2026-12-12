@@ -789,3 +789,40 @@ def test_snapshots_distinguish_unknown_off_and_offline() -> None:
         assert not before_report.switches
 
     _run(scenario)
+
+
+@pytest.mark.parametrize("ending", ["stop", "peer", "replace"])
+def test_das_retirement_fails_inflight_command_once(ending: str) -> None:
+    async def scenario(server: SelfHostedServer, plug: FakePlug, updates: list[str]) -> None:
+        await plug.authenticate()
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+        old_reader, old_writer = plug.reader, plug.writer
+        assert old_reader is not None and old_writer is not None
+        updates.clear()
+
+        command = asyncio.create_task(server.set_switch(SERIAL, SWITCH_RELAY, True))
+        packet_type, _ = await _read(old_reader)
+        assert packet_type >> 4 == 3
+
+        if ending == "stop":
+            await server.stop()
+        elif ending == "peer":
+            await plug.close()
+        else:
+            await plug.authenticate()
+            assert await plug.connect() == codec.CONNACK_ACCEPTED
+
+        with pytest.raises(DeviceNotConnected):
+            await command
+        assert await old_reader.read() == b""
+        await _until(lambda: len(updates) >= 1)
+        assert updates == [SERIAL]
+        assert server.state(SERIAL).connected is (ending == "replace")
+
+        old_writer.close()
+        if ending == "replace":
+            plug.run()
+            await server.set_switch(SERIAL, SWITCH_RELAY, True)
+            assert plug.relay
+
+    _run(scenario)

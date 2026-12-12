@@ -324,15 +324,15 @@ class SelfHostedServer:
         replaces it at once).
         """
         connection, session.connection = session.connection, None
-        if connection is not None:
-            _close(connection.writer)
+        if connection is None:
+            return
+        _close(connection.writer)
         for future in session.pending.values():
             if not future.done():
                 future.set_exception(DeviceNotConnected(session.state.subserial))
-        if connection is not None and session.state.connected:
-            session.state.connected = False
-            if publish:
-                self._notify(session.state.subserial)
+        session.state.connected = False
+        if publish:
+            self._notify(session.state.subserial)
 
     @staticmethod
     def _issue_key(session: _Session, session_key: bytes) -> None:
@@ -511,15 +511,11 @@ class SelfHostedServer:
             _LOGGER.warning("DAS %s protocol error: %s", peer, err)
         finally:
             self._writers.discard(writer)
-            _close(writer)
             if session is not None and connection is not None and session.connection is connection:
-                session.connection = None
-                session.state.connected = False
-                for future in session.pending.values():
-                    if not future.done():
-                        future.set_exception(DeviceNotConnected(session.state.subserial))
-                self._notify(session.state.subserial)
+                self._retire(session)
                 _LOGGER.info("DAS: %s disconnected", session.state.subserial)
+            elif not writer.is_closing():
+                _close(writer)
 
     def _das_accept(self, packet: codec.ConnectPacket) -> tuple[_Session, bytes] | None:
         """Return the session and key for a CONNECT that proves an unused key."""

@@ -1,4 +1,4 @@
-"""Narrow codecs for observed Husky settings, separate from switch XML."""
+"""Strict XML codecs for the opt-in Husky switch and settings profiles."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from xml.sax.saxutils import escape
 from pyezvizapi.constants import SoundMode
 
 _DISALLOWED_XML = (b"<!", b"\0")
+# Match the decimal bound used by Channel-99 DeviceStatusEvent.switch_id.
+MAX_SWITCH_ID = 9_999_999_999
 SENSITIVITY_QUERY = (1100, 18783)
 SENSITIVITY_REPLY = (1100, 18784)
 SENSITIVITY_REPORT = (1100, 12336)
@@ -46,10 +48,10 @@ def tone_request(operation_code: str, mode: SoundMode) -> str:
 def _xml(body: bytes, root_name: str) -> ET.Element:
     raw = body.rstrip(b"\0")
     if len(raw) > 4096 or any(marker in raw for marker in _DISALLOWED_XML):
-        raise ValueError("Invalid settings payload")
+        raise ValueError("Invalid Husky payload")
     root = ET.fromstring(raw.decode("utf-8"))
     if root.tag != root_name or root.attrib:
-        raise ValueError("Unexpected settings root")
+        raise ValueError("Unexpected Husky root")
     return root
 
 
@@ -59,7 +61,7 @@ def _children(parent: ET.Element, *tags: str) -> None:
         or (parent.text or "").strip()
         or any((el.tail or "").strip() for el in parent)
     ):
-        raise ValueError("Unexpected settings fields")
+        raise ValueError("Unexpected Husky fields")
 
 
 def _text(node: ET.Element) -> str:
@@ -84,16 +86,50 @@ def parse_reply(body: bytes, *, sensitivity: bool) -> tuple[int, int | None]:
     """Return the result and, on a successful query only, the wire level."""
     root = _xml(body, "Response")
     if not len(root) or root[0].tag != "Result":
-        raise ValueError("Missing settings result")
+        raise ValueError("Missing Husky result")
     raw = _text(root[0])
     if not re.fullmatch(r"-?[0-9]{1,10}", raw):
-        raise ValueError("Invalid settings result")
+        raise ValueError("Invalid Husky result")
     result = int(raw)
     if result or not sensitivity:
         _children(root, "Result")
         return result, None
     _children(root, "Result", "Algorithm")
     return result, _level(root[1], "Type")
+
+
+def parse_switch_report(body: bytes, subserial: str) -> dict[int, bool]:
+    """Read channel-0 boolean switches from a report, never from an echoed write."""
+    root = _xml(body, "Request")
+    fields = {child.tag: child for child in root}
+    if len(fields) != len(root) or fields.keys() - {"DevSerial", "Authorization", "Type", "Params"}:
+        raise ValueError("Unexpected switch report fields")
+    if "DevSerial" in fields and _text(fields["DevSerial"]) != subserial:
+        raise ValueError("Unexpected switch report serial")
+    if "Type" in fields and _text(fields["Type"]) != "SWITCHENABLE":
+        raise ValueError("Unexpected switch report type")
+    params = fields.get("Params")
+    if params is None or params.attrib:
+        raise ValueError("Missing switch parameters")
+
+    changes: dict[int, bool] = {}
+    for item in params.findall("Switch"):
+        kind = item.get("Type", "")
+        enable = item.get("Enable")
+        if (
+            item.get("Channel") != "0"
+            or not re.fullmatch(r"[1-9][0-9]{0,9}", kind)
+            or enable not in ("0", "1")
+            or len(item)
+            or (item.text or "").strip()
+        ):
+            continue
+        switch_id = int(kind)
+        enabled = enable == "1"
+        if switch_id in changes and changes[switch_id] != enabled:
+            raise ValueError("Conflicting switch report")
+        changes[switch_id] = enabled
+    return changes
 
 
 def parse_sensitivity_report(body: bytes, subserial: str) -> int:

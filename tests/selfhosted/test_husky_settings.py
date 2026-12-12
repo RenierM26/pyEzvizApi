@@ -1,4 +1,4 @@
-"""Loopback-only Husky trial using synthetic operation fields and an independent peer."""
+"""Loopback-only Husky trials using synthetic operation fields and an independent peer."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import struct
 
 import pytest
 
-from pyezvizapi.constants import SoundMode
+from pyezvizapi.constants import DeviceSwitchType, SoundMode
 from pyezvizapi.push.longlink import codec as client
 from pyezvizapi.selfhosted import (
     DeviceCommandError,
@@ -33,8 +33,12 @@ REPORT = (
 TONE = f'<Request><DevSerial>{SERIAL}</DevSerial><Enable>1</Enable><Sound Type="2"/></Request>'
 
 
-async def _connect(server: SelfHostedServer, device: FakePlug) -> None:
-    server.add_device(SERIAL, CODE, profile=DeviceProfile.HUSKY_SETTINGS_TRIAL)
+async def _connect(
+    server: SelfHostedServer,
+    device: FakePlug,
+    profile: DeviceProfile = DeviceProfile.HUSKY_SETTINGS_TRIAL,
+) -> None:
+    server.add_device(SERIAL, CODE, profile=profile)
     device.husky = True
     await device.authenticate()
     assert await device.connect() == codec.CONNACK_ACCEPTED
@@ -263,5 +267,121 @@ def test_expired_tone_request_does_not_write() -> None:
         assert await query == 5
         # A PING barrier also proves there was no intervening tone PUBLISH.
         await _send(device, "/1100/18784", seq, ANSWER)
+
+    _run(scenario)
+
+
+def test_husky_numeric_switch_layout() -> None:
+    """Test the wire layout only; an SDK name does not mean the camera supports it."""
+    for kind in [*(switch.value for switch in DeviceSwitchType), 98765, 9_999_999_999]:
+        topic = DeviceProfile.HUSKY_SWITCH_TRIAL.switch_topic(SERIAL, kind)
+        assert topic == f"/{SERIAL}/1001/18699"
+        body = codec.switch_request(SERIAL, kind, True)
+        assert f'<Switch Channel="0" Enable="1" Type="{kind}"/>' in body
+        report = (
+            f'<Request><Params><Switch Type="{kind}" Channel="0" Enable="1"/></Params></Request>'
+        )
+        assert _settings.parse_switch_report(report.encode(), SERIAL) == {kind: True}
+
+
+@pytest.mark.parametrize("domain", [1100, 3100])
+def test_trial_switch_result_requires_a_single_matching_response(domain: int) -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device, DeviceProfile.HUSKY_SWITCH_TRIAL)
+        updates.clear()
+        task = asyncio.create_task(server.set_switch(SERIAL, 98765, False))
+        seq = await _switch_command(device)
+        topic = f"/{domain}/18700"
+        for bad in (
+            "<Request><Result>0</Result></Request>",
+            "<Response><Result>0</Result><Result>-1</Result></Response>",
+            "<Response><Result>0<Extra/></Result></Response>",
+            "<Response><Result>0</Result><Algorithm/></Response>",
+        ):
+            await _send(device, topic, seq, bad)
+            assert not task.done()
+        await _send(device, topic, seq, ACK, role=1)
+        assert not task.done()
+        await _send(device, topic, seq, "<Response><Result>-3</Result></Response>")
+        with pytest.raises(DeviceCommandError) as err:
+            await task
+        assert err.value.result == -3
+        assert not server.state(SERIAL).switches and not updates
+
+    _run(scenario)
+
+
+async def _switch_command(device: FakePlug) -> int:
+    assert device.reader and device.session_key
+    first, payload = await _read(device.reader)
+    req = codec.decode_publish(first, payload, device.session_key)
+    assert req.topic == f"/{SERIAL}/1001/18699" and req.sequence is not None
+    return req.sequence
+
+
+def test_trial_switch_reports_require_consistent_identity_and_values() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device, DeviceProfile.HUSKY_SWITCH_TRIAL)
+        updates.clear()
+        topic = "/3100/12355"
+        report = device.report()
+        for bad in (
+            report.replace(SERIAL, "OTHER"),
+            report.replace("SWITCHENABLE", "AlgorithmInfo"),
+            report.replace("Request", "Response"),
+            report.replace("<Params>", "<Params/><Params>"),
+            report.replace("<DevSerial>", "<DevSerial>OTHER</DevSerial><DevSerial>"),
+            report.replace("</Params>", '<Switch Type="14" Channel="0" Enable="1"/></Params>'),
+            codec.switch_request(SERIAL, 14, True),
+        ):
+            await _send(device, topic, 43, bad, role=1)
+            assert not updates and not server.state(SERIAL).switches
+        await _send(device, topic, 44, report, role=2)
+        await _send(device, topic, 45, report, role=True)
+        assert not updates
+        await _send(device, topic, 46, report, role=1)
+        assert server.state(SERIAL).switches == {14: False}
+        assert updates == [SERIAL]
+
+    _run(scenario)
+
+
+def test_trial_switch_reconnect_requires_new_reports() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device, DeviceProfile.HUSKY_SWITCH_TRIAL)
+        await _send(device, "/1100/12355", 42, device.report(), role=1)
+        previous = server.state(SERIAL)
+        assert previous.switches == {14: False}
+        replacement = FakePlug(device.lbs_port)
+        try:
+            replacement.husky = True
+            await replacement.authenticate()
+            assert await replacement.connect() == codec.CONNACK_ACCEPTED
+            assert server.state(SERIAL).connected and not server.state(SERIAL).switches
+            assert previous.switches == {14: False}
+            await _send(replacement, "/3100/12355", 44, replacement.report(), role=1)
+            assert server.state(SERIAL).switches == {14: False}
+        finally:
+            await replacement.close()
+
+    _run(scenario)
+
+
+def test_cancelled_switch_cannot_complete_its_successor() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device, DeviceProfile.HUSKY_SWITCH_TRIAL)
+        first = asyncio.create_task(server.set_switch(SERIAL, 702, False))
+        old_seq = await _switch_command(device)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(server.set_switch(SERIAL, 702, True))
+        seq = await _switch_command(device)
+        assert seq != old_seq
+        await _send(device, "/3100/18700", old_seq, ACK)
+        assert not second.done()
+        await _send(device, "/1100/18700", seq, ACK)
+        await second
+        assert not server.state(SERIAL).switches
 
     _run(scenario)

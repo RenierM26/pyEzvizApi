@@ -70,17 +70,20 @@ class DeviceProfile(Enum):
     HUSKY_SETTINGS_TRIAL = "husky_settings_trial"
 
     def switch_topic(self, subserial: str, switch_type: int) -> str:
-        if self in (DeviceProfile.HUSKY, DeviceProfile.HUSKY_SETTINGS_TRIAL):
-            if switch_type != SWITCH_STATUS_LED:
+        if self is DeviceProfile.CS_T30:
+            domain, command = _SWITCH_COMMAND_CS_T30
+        else:
+            if self in _TRIAL_PROFILES and (
+                type(switch_type) is not int or not 1 <= switch_type <= _settings.MAX_SWITCH_ID
+            ):
+                raise ValueError("Expected a positive switch ID of at most ten digits")
+            if self is not DeviceProfile.HUSKY_SWITCH_TRIAL and switch_type != SWITCH_STATUS_LED:
                 raise ValueError("The Husky profile supports only the status LED")
             domain, command = _SWITCH_COMMAND_CAMERA
-        elif self is DeviceProfile.HUSKY_SWITCH_TRIAL:
-            if type(switch_type) is not int or not 1 <= switch_type <= codec.MAX_SWITCH_ID:
-                raise ValueError("Expected a positive switch ID of at most ten digits")
-            domain, command = _SWITCH_COMMAND_CAMERA
-        else:
-            domain, command = _SWITCH_COMMAND_CS_T30
         return f"/{subserial}/{domain}/{command}"
+
+
+_TRIAL_PROFILES = (DeviceProfile.HUSKY_SWITCH_TRIAL, DeviceProfile.HUSKY_SETTINGS_TRIAL)
 
 
 class DeviceNotConnected(ConnectionError):
@@ -307,10 +310,10 @@ class SelfHostedServer:
         *,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Set one switch (``SWITCH_RELAY``, ``SWITCH_STATUS_LED``, ...) and wait for the result."""
+        """Wait for the switch result, not a report. The deadline includes queue time."""
         session = self._sessions[subserial]
         topic = session.profile.switch_topic(subserial, switch_type)
-        if session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL and type(enabled) is not bool:
+        if session.profile in _TRIAL_PROFILES and type(enabled) is not bool:
             raise ValueError("Expected a boolean switch value")
         await self._exchange(
             session,
@@ -330,7 +333,11 @@ class SelfHostedServer:
     async def get_motion_sensitivity(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
     ) -> int:
-        """Query channel 1, type 0 (wire scale 1-6); do not change reported state."""
+        """Read channel 1, type 0 (wire scale 1-6) on the Husky settings trial.
+
+        Supply an operation code separately from the label verification code.
+        The returned level does not change the last independently reported state.
+        """
         session = self._settings_session(subserial)
         domain, command = _settings.SENSITIVITY_QUERY
         level = await self._exchange(
@@ -353,7 +360,11 @@ class SelfHostedServer:
         operation_code: str,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Request Soft or Silent and wait for a result, not a state report."""
+        """Request a persistent Soft or Silent mode, not immediate sound playback.
+
+        Only the Husky settings trial accepts this call. A result is not a state
+        report; a timeout does not establish whether the device applied the change.
+        """
         session = self._settings_session(subserial)
         domain, command = _settings.TONE_SET
         await self._exchange(
@@ -602,8 +613,11 @@ class SelfHostedServer:
             if self._closing or session.connection is not connection:
                 return
             state = session.state
-            state.motion_sensitivity = None
-            state.alarm_tone = None
+            if session.profile in _TRIAL_PROFILES:
+                # Never present a previous connection's reports as fresh state.
+                state.switches.clear()
+                state.motion_sensitivity = None
+                state.alarm_tone = None
             state.connected = True
             state.last_seen = self._clock()
             self._notify(state.subserial)
@@ -704,22 +718,41 @@ class SelfHostedServer:
     def _handle_switch_publish(
         self, session: _Session, publish: codec.DevicePublish, topic: tuple[int, int]
     ) -> None:
-        trial = session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
+        if (
+            topic in (_TRIAL_RESULT, _TRIAL_REPORT)
+            and session.profile is not DeviceProfile.HUSKY_SWITCH_TRIAL
+        ):
+            return
+        trial = session.profile in _TRIAL_PROFILES
+        is_result = topic in (TOPIC_SWITCH_RESULT, _TRIAL_RESULT)
         if trial:
             if publish.topic != f"/{topic[0]}/{topic[1]}":
                 return
-        elif topic in (_TRIAL_RESULT, _TRIAL_REPORT):
-            return
+            # Accept switch envelopes without MsgType, but never a conflicting role.
+            if "MsgType" in publish.metadata:
+                role = publish.metadata["MsgType"]
+                if type(role) is not int or role != (2 if is_result else 1):
+                    return
         try:
-            if topic in (TOPIC_SWITCH_RESULT, _TRIAL_RESULT):
-                if publish.sequence is not None:
-                    # Both allowed result topics identify the same pending switch
-                    # command. Never match a settings reply by sequence alone.
-                    future = session.pending.get((TOPIC_SWITCH_RESULT, publish.sequence))
-                    if future is not None and not future.done():
-                        future.set_result((codec.parse_result(publish.body), None))
+            if is_result:
+                if publish.sequence is None:
+                    return
+                # Both permitted switch aliases share a pending key. A settings
+                # reply with the same sequence must never complete this command.
+                future = session.pending.get((TOPIC_SWITCH_RESULT, publish.sequence))
+                if future is not None and not future.done():
+                    reply = (
+                        _settings.parse_reply(publish.body, sensitivity=False)
+                        if trial
+                        else (codec.parse_result(publish.body), None)
+                    )
+                    future.set_result(reply)
                 return
-            changes = codec.parse_switch_report(publish.body, channel=0 if trial else None)
+            changes = (
+                _settings.parse_switch_report(publish.body, session.state.subserial)
+                if trial
+                else codec.parse_switch_report(publish.body)
+            )
         except (ParseError, ValueError, LookupError):
             if not trial:
                 raise

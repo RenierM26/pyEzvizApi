@@ -7,19 +7,16 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
-- Add an opt-in [Husky settings trial](docs/selfhosted.md#experimental-husky-settings)
-  for motion sensitivity reads, Soft/Silent alarm tone requests and independent
-  reports. Calls require a caller-supplied operation code. Tone responses
-  acknowledge requests without updating reported state.
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
-- Add a separate experimental [Husky switch profile](docs/selfhosted.md#experimental-husky-switch-routing)
-  for numeric boolean switch IDs, with replies and reports on either the
-  1100 or 3100 domain. Only the LED and logo watermark were verified
-  visually on one camera.
+- Add two [experimental Husky profiles](docs/selfhosted.md#choosing-a-device-profile).
+  One accepts numeric boolean switch IDs with replies and reports on domains
+  1100 and 3100. The other reads motion sensitivity and requests Soft or
+  Silent alarm mode with a caller-supplied operation code. Both distinguish
+  command results from independent reports and reset reported state on reconnect.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.

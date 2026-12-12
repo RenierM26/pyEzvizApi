@@ -43,6 +43,11 @@ device's `devinfo`) and `network`. `set_switch()` waits for the device's
 `TimeoutError` if the result does not arrive in time. Success acknowledges the
 request; only an independent device report updates the server's switch state.
 
+For all profiles, the command timeout covers waiting for earlier commands on
+the same device, sending the request and receiving its reply. A queued call
+cannot move to a replacement connection. A timeout after sending leaves the
+outcome unknown. Check the device before deciding whether to retry.
+
 `state(serial)` and `add_device()` return read-only, point-in-time
 `DeviceState` snapshots. Call `state(serial)` again after an `on_update`
 notification rather than caching a snapshot as a live view. The mappings are
@@ -91,13 +96,27 @@ handshake, DAS session, commands, pushed state and restart recovery were also
 verified live against a CS-T30 on a LAN without internet access. For
 Husky validation and limitations, see below. Other models are unqualified.
 
+## Choosing a device profile
+
+Choose one profile per device with `profiles={serial: DeviceProfile.HUSKY}`
+in the constructor or the `profile` argument to `add_device()`. Profiles are
+not combined or detected automatically. Adding the same serial again drops
+the existing connection and resets its state.
+
+| `DeviceProfile` | Available commands |
+| --- | --- |
+| `CS_T30` (default) | Smart plug switches |
+| [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
+| [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
+| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, motion sensitivity read, Soft/Silent alarm tone requests |
+
+Both trial profiles are experimental. They start each new connection with
+empty switch state and no reported settings. They send no commands to
+change a setting on connection.
+
 ## Opt-in Husky status LED
 
-Pass `profiles={serial: DeviceProfile.HUSKY}` to `SelfHostedServer`, or
-`profile=DeviceProfile.HUSKY` to `add_device()`. Import `DeviceProfile` from
-`pyezvizapi.selfhosted`. Omit the profile to retain the CS-T30 command route.
-
-For example, with an enrolled Husky and `server` already started:
+For example, to add a Husky to a running server:
 
 ```python
 from pyezvizapi.selfhosted import SWITCH_STATUS_LED, DeviceProfile
@@ -112,8 +131,6 @@ Only `SWITCH_STATUS_LED` is supported by the Husky profile. An absent
 on one Husky camera verified authentication and a physically observed LED
 off/on round trip. An independent LED state report was not observed during
 that trial, so an acknowledgment does not establish the reported LED state.
-The experimental profiles below are separate opt-ins, not extensions of
-`DeviceProfile.HUSKY`.
 
 The Husky's AUTH-I uses the observed `01 02 00` marker followed by separate
 mode and length bytes. This is an AUTH-I layout, not device detection, and
@@ -150,18 +167,23 @@ explicit channel 0 and `Enable="0"` or `Enable="1"` updates
 `server.state(serial).switches`. Reports can arrive before a result or
 without a command. An absent ID means unknown, not off.
 
-The following examples are observations, not a routing table or a list of
-all supported switches:
+The trial checks the message role when present. A switch reply must contain
+a single numeric result. Reports with a mismatched device serial, a conflicting
+report type or contradictory values for the same switch are ignored. A
+channel-0 write echoed back to the server is not a report.
+
+The following topics were observed on one cloud-connected Husky. The roles
+are inferred from the exchanges, not a fixed routing table or a list of
+supported switches:
 
 | Switch (ID) | Result topic | State report topic |
 | --- | --- | --- |
 | Voice prompt (1), status LED (3) | `/1100/18700` | `/1100/12355` |
 | Infrared light (10), sound (22), logo watermark (702) | `/3100/18700` | `/3100/12355` |
 
-These routes were observed on one cloud-connected Husky. Voice prompt is
-not alarm sound mode. Both directions of each non-LED toggle were checked
-against cloud reads and Channel-99 booleans. Those notifications are not
-DAS command results.
+Voice prompt is not alarm sound mode. Cloud reads and Channel-99 booleans
+confirmed both directions of each non-LED toggle. Those notifications are
+not DAS command results.
 
 On the local server, the camera acknowledged both watermark commands on
 `/3100/18700`. The logo disappeared and reappeared on the video feed.
@@ -171,17 +193,15 @@ have only been tested locally with an emulated device.
 
 ## Experimental Husky settings
 
-`DeviceProfile.HUSKY_SETTINGS_TRIAL` is an explicit, development-only
-profile. It retains the normal Husky LED route, not the broader switch
-trial. No setting is queried or written on connection. The other profiles
-neither issue these commands nor consume their reports.
+Only `DeviceProfile.HUSKY_SETTINGS_TRIAL` can issue these settings commands
+and consume their reports. Both examples assume a connected device with
+this profile. Supply a separately authorized `operation_code` (1–128 printable
+ASCII characters, excluding spaces), not the printed verification code.
+The server does not fetch or store it.
 
-The examples below assume a connected device configured with this profile.
-Both calls require a separately authorized, caller-supplied `operation_code`.
-This is not the printed verification code. The server does not fetch or
-save it. The hardware trials used a fresh CAS operation code for each
-session. They did not establish whether the camera requires that code or
-whether it can be reused. Never log credentials or replay captured values.
+The hardware trials used a fresh CAS operation code for each session.
+They did not establish whether the camera requires that code or whether
+it can be reused. Never log credentials or replay captured values.
 Use synthetic values for loopback tests.
 
 ```python
@@ -207,9 +227,7 @@ resulting mode. A timeout is an unknown outcome, not a reason to retry.
 
 On the same authenticated connection, replies must match the full
 topic, sequence and reply role. Malformed and unrelated messages do not
-complete a command. Nonzero results raise `DeviceCommandError`. The
-command timeout includes waiting for the device lock. Queued commands
-are not transferred to a replacement connection.
+complete a command. Nonzero results raise `DeviceCommandError`.
 
 Only independent reports update `server.state(serial).motion_sensitivity`
 (`1100/12336`, AlgorithmInfo with channel 1 and subtype 0) or

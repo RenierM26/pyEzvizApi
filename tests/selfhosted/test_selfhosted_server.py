@@ -18,7 +18,6 @@ import struct
 
 import pytest
 
-from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.push.longlink import codec as client
 from pyezvizapi.selfhosted import (
     SWITCH_RELAY,
@@ -856,16 +855,6 @@ def test_husky_switch_trial_is_explicit_and_scoped() -> None:
         with pytest.raises(ValueError, match="positive switch ID"):
             DeviceProfile.HUSKY_SWITCH_TRIAL.switch_topic(SERIAL, kind)
     assert DeviceProfile.CS_T30.switch_topic(SERIAL, 14) == f"/{SERIAL}/1100/18699"
-
-
-def test_husky_numeric_switch_layout() -> None:
-    """Test encoding only; an SDK name does not mean the camera supports it."""
-    for kind in [*(switch.value for switch in DeviceSwitchType), 98765, 9_999_999_999]:
-        topic = DeviceProfile.HUSKY_SWITCH_TRIAL.switch_topic(SERIAL, kind)
-        assert topic == f"/{SERIAL}/1001/18699"
-        body = codec.switch_request(SERIAL, kind, True)
-        assert f'<Switch Channel="0" Enable="1" Type="{kind}"/>' in body
-        assert codec.parse_switch_report(body.encode(), channel=0) == {kind: True}
 
 
 def test_husky_trial_unsolicited_switches_and_rejection() -> None:

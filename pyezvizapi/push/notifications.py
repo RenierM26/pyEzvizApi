@@ -7,9 +7,12 @@ aliases, not evidence that every notification uses the same positional schema.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 import json
-from typing import Any, Final
+import re
+from typing import Any, Final, Literal
 
 from pyezvizapi.exceptions import PyEzvizError
 
@@ -132,3 +135,34 @@ def decode_notification(payload: bytes) -> dict[str, Any]:
     except (UnicodeError, ValueError) as error:
         raise PyEzvizError("Unable to decode MQTT message") from error
     return data
+
+
+@dataclass(frozen=True)
+class StatusLedEvent:
+    """Cloud push report for the device-wide status LED, not a command result."""
+
+    serial: str
+    enabled: bool
+    channel: Literal[0] = 0
+
+
+def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | None:
+    """Recognize the switch-3 report observed on the Air Husky.
+
+    Pass an already decoded Channel-99 notification, such as a callback payload.
+    Do not infer a value from an ACK, an alarm, a different switch, or missing fields.
+    """
+    ext = payload.get("ext")
+    if (
+        not isinstance(ext, Mapping)
+        or ext.get("x-type") != "devStatus"
+        or ext.get("key") != "switch_3"
+        or ext.get("localIndex") != "0"
+    ):
+        return None
+    serial, enabled = ext.get("deviceSerial"), ext.get("value")
+    if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
+        return None
+    if not isinstance(enabled, bool):
+        return None
+    return StatusLedEvent(serial, enabled)

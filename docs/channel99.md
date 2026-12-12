@@ -294,3 +294,25 @@ identity, credential persistence, subscriptions and acknowledgement policy are
 unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
+
+### Air Husky status LED
+
+Pass the decoded Channel-99 callback payload to
+`pyezvizapi.push.notifications.normalize_status_led_event(payload)`. It
+returns a read-only `StatusLedEvent` with the device serial, channel 0 and an
+`enabled` boolean, or `None` when the payload is not a recognized LED report.
+It recognizes the observed `devStatus` / `switch_3` message with a string
+`localIndex` of `"0"` and a JSON boolean value. Missing or unrecognized
+fields do not mean off.
+
+On one Air Husky, off/on writes through `EzvizClient.set_switch()` produced
+matching push values and matching fresh cloud reads. This verifies cloud
+notification delivery after an SDK write, not support across camera models
+or delivery after changes from a different client. Match the report's serial
+to your device. Keep cloud readback for initial state, missed notifications
+and reconnects; a push update does not establish current availability.
+
+Cloud writes still use HTTPS. Channel 99 is the cloud notification path; this
+does not establish permission to publish camera commands through it. For
+verified direct MQTT LED commands on an enrolled Husky, see the
+[self-hosted server](selfhosted.md#opt-in-husky-status-led).

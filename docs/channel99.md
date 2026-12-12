@@ -295,6 +295,21 @@ unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
 
+### Air Husky notifications on one subscription
+
+A passive Channel-99 session received a Husky alarm on the same MQTT message
+route (`9000/1`) used for the LED reports. The alarm carried CSV family `1`
+in `ext`; the SDK decoded it as camera channel `1`, alarm code `10002`, a
+timestamp, and a message ID. The LED report used a JSON object in `ext`.
+Branch on the decoded payload, not the MQTT route. The `1000/1` control
+frames seen on the same connection are not device callbacks.
+
+Use the callback to process both kinds of notification. `messages_by_device`
+is a latest-message cache, not a history or per-property state store: an alarm
+can replace the last LED message and vice versa. An alarm does not change LED
+state. The synthetic mixed-stream test covers both arrival orders without
+reusing live account data.
+
 ### Air Husky status LED
 
 Pass the decoded Channel-99 callback payload to

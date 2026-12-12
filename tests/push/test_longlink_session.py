@@ -18,6 +18,7 @@ from pyezvizapi.push.longlink import codec as wire
 from pyezvizapi.push.longlink.auth import PushCredentials
 from pyezvizapi.push.longlink.session import Channel99Session
 from pyezvizapi.push.mqtt import MQTTClient
+from pyezvizapi.push.notifications import StatusLedEvent, normalize_status_led_event
 from pyezvizapi.push.paho import set_keepalive
 
 SERIAL = b"MOBILE:ys7:synthetic-user:synthetic-phone"
@@ -235,4 +236,47 @@ def test_encrypted_intercom_notification_reaches_decoded_cache_without_reply(fam
         assert event.event_id == "event-id"
     else:
         assert event is None
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("alarm_first", [True, False])
+def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> None:
+    """Encrypted mixed events keep distinct schemas regardless of arrival order."""
+    serial = "TESTCAM001"
+    alarm = ",".join(
+        ["1", "2026-12-12 11:00:00", serial, "1", "10002", "", "", "", "", "0",
+         "synthetic-file", "", "", "", "", "synthetic-message"]
+    )
+    led = {
+        "x-type": "devStatus",
+        "deviceSerial": serial,
+        "localIndex": "0",
+        "key": "switch_3",
+        "value": False,
+    }
+    payloads = [alarm, led] if alarm_first else [led, alarm]
+    seen = Mock()
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        topic = f"/{SERIAL.decode()}/9000/1"
+        for seq, ext in enumerate(payloads, start=1):
+            metadata = json.dumps({"Seq": seq, "CmdVer": "1.0"}).encode()
+            body = json.dumps({"ext": ext}).encode()
+            frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
+            connection._receive(broker, make_message(topic, frame), KEY)
+
+    assert seen.call_count == 2
+    received_alarm, received_led = [
+        call.args[0] for call in (seen.call_args_list if alarm_first else seen.call_args_list[::-1])
+    ]
+    assert received_alarm["ext"]["channel_type"] == 1
+    assert received_alarm["ext"]["channel_no"] == 1
+    assert received_alarm["ext"]["alert_type_code"] == 10002
+    assert received_alarm["ext"]["msgId"] == "synthetic-message"
+    assert normalize_status_led_event(received_alarm) is None
+    assert received_led["ext"] == led
+    assert normalize_status_led_event(received_led) == StatusLedEvent(serial, False)
+    assert sdk.messages_by_device[serial] == seen.call_args.args[0]
     broker.publish.assert_not_called()

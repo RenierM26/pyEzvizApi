@@ -427,11 +427,13 @@ def _xml(body: bytes) -> ElementTree.Element:
     return ElementTree.fromstring(body.rstrip(b"\0"))
 
 
-def parse_switch_report(body: bytes) -> dict[int, bool]:
-    """Parse a ``SWITCHENABLE`` report (``/1100/12355``) into ``{type: enabled}``."""
+def parse_switch_report(body: bytes, *, channel: int | None = None) -> dict[int, bool]:
+    """Parse a switch report, optionally requiring an explicit matching channel."""
     root = _xml(body)
     result: dict[int, bool] = {}
     for item in root.iter("Switch"):
+        if channel is not None and item.get("Channel") != str(channel):
+            continue
         kind = item.get("Type")
         enable = item.get("Enable")
         if kind is not None and kind.isdigit() and enable in ("0", "1"):

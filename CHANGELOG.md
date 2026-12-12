@@ -12,6 +12,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   the label serial and verification code.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
+- Add a separate experimental [Husky switch profile](docs/selfhosted.md#experimental-husky-switch-routing)
+  for testing domain-specific replies. Non-LED commands are emulated only.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.

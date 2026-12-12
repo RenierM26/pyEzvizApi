@@ -123,3 +123,29 @@ An [independent DB1 cloud capture](https://github.com/BaQs/pyEzviz/issues/61#iss
 also observed `1001/18699` for the status LED. That corroborates the topic
 only; it does not establish DB1 local control, its AUTH-I layout, or a
 default route for other cameras.
+
+## Experimental Husky switch routing
+
+`DeviceProfile.HUSKY_SWITCH_TRIAL` is an opt-in lab profile, separate from
+`HUSKY`. It reuses the status LED request XML and sends only the following
+switch types on `/<sn>/1001/18699`. Pass integer switch IDs to `set_switch`.
+The trial expects the **reply domain to depend on the switch**, not on the
+request domain.
+
+| Switch (ID) | Candidate result | Candidate state report |
+| --- | --- | --- |
+| Voice prompt (1), status LED (3) | `/1100/18700` | `/1100/12355` |
+| Infrared light (10), sound (22), logo watermark (702) | `/3100/18700` | `/3100/12355` |
+
+These are **topic observations on one cloud-connected Husky**, not proof of
+the encrypted payload format or local control. Voice prompt is not alarm
+sound mode. Both directions of each non-LED toggle were checked against
+cloud reads and matching Channel-99 booleans. Those notifications are not
+DAS command results. Only the LED has been verified with a physical device
+on the local server.
+
+Emulated devices exercise the candidate XML with both arrival orders. A
+result must match the expected topic and sequence; it never updates state.
+Only a separate report for the switch's expected domain and explicit channel
+0 updates trial state. Missing reports mean unknown state, not a negative
+result. Do not use this profile for unattended control.

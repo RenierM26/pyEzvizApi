@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import time
+from types import MappingProxyType
 from typing import Any
 
 from . import codec
@@ -80,9 +81,35 @@ class DeviceCommandError(RuntimeError):
         super().__init__(f"Device rejected command (Result={result})")
 
 
-@dataclass
+def _freeze_json(value: Any) -> Any:
+    """Detach and freeze the JSON containers in device info."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_json(item) for item in value)
+    return value
+
+
+@dataclass(frozen=True)
 class DeviceState:
-    """Public, read-only view of one device (mutated only by the server)."""
+    """Read-only snapshot of the last reports and link state of one device."""
+
+    subserial: str
+    connected: bool = False
+    switches: Mapping[int, bool] = field(default_factory=dict)
+    info: Mapping[str, Any] = field(default_factory=dict)
+    network: Mapping[str, str] = field(default_factory=dict)
+    last_seen: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "switches", MappingProxyType(dict(self.switches)))
+        object.__setattr__(self, "info", _freeze_json(self.info))
+        object.__setattr__(self, "network", MappingProxyType(dict(self.network)))
+
+
+@dataclass
+class _DeviceState:
+    """Mutable state owned by the server."""
 
     subserial: str
     connected: bool = False
@@ -103,7 +130,7 @@ class _Connection:
 @dataclass
 class _Session:
     shared: bytes
-    state: DeviceState
+    state: _DeviceState
     profile: DeviceProfile
     device_id: bytes | None = None
     master: bytes | None = None
@@ -167,7 +194,7 @@ class SelfHostedServer:
         self._sessions = {
             serial: _Session(
                 codec.share_key_for(serial, code),
-                DeviceState(serial),
+                _DeviceState(serial),
                 profiles.get(serial, DeviceProfile.CS_T30),
             )
             for serial, code in devices.items()
@@ -224,10 +251,10 @@ class SelfHostedServer:
         """Serve one more device; replaces the keys of an existing one."""
         self.remove_device(subserial)
         session = _Session(
-            codec.share_key_for(subserial, verification_code), DeviceState(subserial), profile
+            codec.share_key_for(subserial, verification_code), _DeviceState(subserial), profile
         )
         self._sessions[subserial] = session
-        return session.state
+        return self.state(subserial)
 
     def remove_device(self, subserial: str) -> None:
         """Stop serving a device and drop its connection, if any."""
@@ -236,8 +263,16 @@ class SelfHostedServer:
             self._retire(session)
 
     def state(self, subserial: str) -> DeviceState:
-        """Return the live state object of a configured device."""
-        return self._sessions[subserial].state
+        """Return a point-in-time snapshot of a configured device."""
+        state = self._sessions[subserial].state
+        return DeviceState(
+            subserial=state.subserial,
+            connected=state.connected,
+            switches=state.switches,
+            info=state.info,
+            network=state.network,
+            last_seen=state.last_seen,
+        )
 
     @property
     def subserials(self) -> list[str]:

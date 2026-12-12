@@ -25,6 +25,7 @@ from pyezvizapi.selfhosted import (
     DeviceCommandError,
     DeviceNotConnected,
     DeviceProfile,
+    DeviceState,
     SelfHostedServer,
     codec,
     server as server_module,
@@ -343,13 +344,13 @@ def test_full_session_and_switch_command() -> None:
         assert state.connected
         assert state.info["DevType"] == "CS-T30-10A-EU"
         await plug.publish("/1100/12355", 1, plug.report())
-        await _until(lambda: SWITCH_RELAY in state.switches)
-        assert state.switches == {SWITCH_RELAY: False}
+        await _until(lambda: SWITCH_RELAY in server.state(SERIAL).switches)
+        assert server.state(SERIAL).switches == {SWITCH_RELAY: False}
         plug.run()
         await server.set_switch(SERIAL, SWITCH_RELAY, True)
         assert plug.relay
-        await _until(lambda: state.switches.get(SWITCH_RELAY) is True)
-        assert state.switches[SWITCH_RELAY] is True
+        await _until(lambda: server.state(SERIAL).switches.get(SWITCH_RELAY) is True)
+        assert server.state(SERIAL).switches[SWITCH_RELAY] is True
         assert updates.count(SERIAL) >= 3
 
     _run(scenario)
@@ -539,13 +540,13 @@ def test_key_rotation_keeps_live_link_until_new_key_is_proven() -> None:
         # Traffic under the old key on the old link is still served normally.
         plug.session_key, plug.relay = old_key, True
         await plug.publish("/1100/12355", 5, plug.report())
-        await _until(lambda: state.switches.get(SWITCH_RELAY) is True)
+        await _until(lambda: server.state(SERIAL).switches.get(SWITCH_RELAY) is True)
         # Proving the new key replaces the old link.
         plug.session_key = new_key
         assert await plug.connect() == codec.CONNACK_ACCEPTED
         # Old link: the PUBACK for the stale publish, then the server closes it.
         assert await old_reader.read() == codec.puback(plug.mid)
-        assert state.connected
+        assert server.state(SERIAL).connected
         plug.run()
         await server.set_switch(SERIAL, SWITCH_RELAY, False)
         assert plug.relay is False
@@ -686,18 +687,17 @@ def test_command_acknowledgment_does_not_replace_reported_state() -> None:
         await plug.authenticate()
         assert await plug.connect() == codec.CONNACK_ACCEPTED
         assert plug.reader is not None and plug.session_key is not None
-        state = server.state(SERIAL)
         command = asyncio.create_task(server.set_switch(SERIAL, SWITCH_RELAY, True))
         first, payload = await _read(plug.reader)
         request = codec.decode_publish(first, payload, plug.session_key)
         assert request.sequence is not None
         await plug.publish("/1100/12355", 1, plug.report())
-        await _until(lambda: state.switches.get(SWITCH_RELAY) is False)
+        await _until(lambda: server.state(SERIAL).switches.get(SWITCH_RELAY) is False)
         await plug.publish(
             "/1100/18700", request.sequence, "<Response><Result>0</Result></Response>"
         )
         await command
-        assert state.switches[SWITCH_RELAY] is False
+        assert server.state(SERIAL).switches[SWITCH_RELAY] is False
 
         command = asyncio.create_task(server.set_switch(SERIAL, SWITCH_STATUS_LED, True))
         while True:
@@ -710,7 +710,7 @@ def test_command_acknowledgment_does_not_replace_reported_state() -> None:
             "/1100/18700", request.sequence, "<Response><Result>0</Result></Response>"
         )
         await command
-        assert SWITCH_STATUS_LED not in state.switches
+        assert SWITCH_STATUS_LED not in server.state(SERIAL).switches
 
     _run(scenario)
 
@@ -746,5 +746,38 @@ def test_husky_profile_routes_only_led_and_does_not_infer_state() -> None:
         )
         await task
         assert SWITCH_STATUS_LED not in server.state(SERIAL).switches
+
+    _run(scenario)
+
+
+def test_device_state_recursively_detaches_json_containers() -> None:
+    source = {"Nested": [{"enabled": False}]}
+    snapshot = DeviceState(SERIAL, info=source)
+    source["Nested"][0]["enabled"] = True
+    assert snapshot.info["Nested"][0]["enabled"] is False
+    with pytest.raises(TypeError):
+        snapshot.info["Nested"][0]["enabled"] = True
+    assert isinstance(snapshot.info["Nested"], tuple)
+
+
+def test_snapshots_distinguish_unknown_off_and_offline() -> None:
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        initial = server.add_device(SERIAL, CODE)
+        await plug.authenticate()
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+        before_report = server.state(SERIAL)
+        assert before_report.connected
+        assert SWITCH_RELAY not in before_report.switches
+
+        await plug.publish("/1100/12355", 1, plug.report())
+        await _until(lambda: server.state(SERIAL).switches.get(SWITCH_RELAY) is False)
+        reported = server.state(SERIAL)
+        await plug.close()
+        await _until(lambda: not server.state(SERIAL).connected)
+        offline = server.state(SERIAL)
+        assert offline.switches[SWITCH_RELAY] is False
+        assert reported.connected and not offline.connected
+        assert not initial.connected and not initial.switches
+        assert not before_report.switches
 
     _run(scenario)

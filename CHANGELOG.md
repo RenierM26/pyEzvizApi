@@ -13,6 +13,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add an opt-in Husky profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
 
+### Changed
+
+- Return read-only snapshots from the self-hosted device state API. Fetch a
+  fresh snapshot after an update instead of retaining a live state object.
+
 ### Fixed
 
 - Recover international EZVIZ Channel-99 sessions once after supported long-link

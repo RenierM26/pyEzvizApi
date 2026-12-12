@@ -41,7 +41,14 @@ payload encryption is not TLS.
 device's `devinfo`) and `network`. `set_switch()` waits for the device's
 `Result`; it raises `DeviceNotConnected` or `DeviceCommandError`, or
 `TimeoutError` if the result does not arrive in time. Success acknowledges the
-request; only an independent device report updates `DeviceState.switches`.
+request; only an independent device report updates the server's switch state.
+
+`state(serial)` and `add_device()` return read-only, point-in-time
+`DeviceState` snapshots. Call `state(serial)` again after an `on_update`
+notification rather than caching a snapshot as a live view. The mappings are
+read-only; nested device-info arrays are tuples. A missing switch key is
+unknown, while `False` is a reported off value. Disconnecting keeps the last
+reported values but sets `connected` to false; treat those values as stale.
 
 ## Protocol summary
 

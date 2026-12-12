@@ -7,6 +7,7 @@ from .server import (
     SWITCH_STATUS_LED,
     DeviceCommandError,
     DeviceNotConnected,
+    DeviceProfile,
     DeviceState,
     SelfHostedServer,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "SWITCH_STATUS_LED",
     "DeviceCommandError",
     "DeviceNotConnected",
+    "DeviceProfile",
     "DeviceState",
     "SelfHostedServer",
 ]

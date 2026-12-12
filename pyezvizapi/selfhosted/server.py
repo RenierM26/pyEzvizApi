@@ -18,6 +18,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
+from enum import Enum
 import json
 import logging
 import os
@@ -47,6 +48,24 @@ TOPIC_SWITCH_REPORT = (1100, 12355)
 TOPIC_NET_STATUS = (1100, 12354)
 TOPIC_TIME_QUERY = (1100, 12319)
 TOPIC_SWITCH_RESULT = (1100, 18700)
+_SWITCH_COMMAND_CS_T30 = (1100, 18699)
+_SWITCH_COMMAND_CAMERA_LED = (1001, 18699)
+
+
+class DeviceProfile(Enum):
+    """Explicit routing for a verified device family."""
+
+    CS_T30 = "cs_t30"
+    HUSKY = "husky"
+
+    def switch_topic(self, subserial: str, switch_type: int) -> str:
+        if self is DeviceProfile.HUSKY:
+            if switch_type != SWITCH_STATUS_LED:
+                raise ValueError("The Husky profile supports only the status LED")
+            domain, command = _SWITCH_COMMAND_CAMERA_LED
+        else:
+            domain, command = _SWITCH_COMMAND_CS_T30
+        return f"/{subserial}/{domain}/{command}"
 
 
 class DeviceNotConnected(ConnectionError):
@@ -85,6 +104,7 @@ class _Connection:
 class _Session:
     shared: bytes
     state: DeviceState
+    profile: DeviceProfile
     device_id: bytes | None = None
     master: bytes | None = None
     # Keys issued by recent LBS authentications and not yet used. Each admits
@@ -133,6 +153,7 @@ class SelfHostedServer:
         devices: Mapping[str, str],
         *,
         das_address: str,
+        profiles: Mapping[str, DeviceProfile] | None = None,
         host: str | None = None,
         lbs_port: int = DEFAULT_LBS_PORT,
         das_port: int = DEFAULT_DAS_PORT,
@@ -140,8 +161,15 @@ class SelfHostedServer:
         on_update: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
+        profiles = profiles or {}
+        if profiles.keys() - devices.keys():
+            raise ValueError("Profiles require a configured device")
         self._sessions = {
-            serial: _Session(codec.share_key_for(serial, code), DeviceState(serial))
+            serial: _Session(
+                codec.share_key_for(serial, code),
+                DeviceState(serial),
+                profiles.get(serial, DeviceProfile.CS_T30),
+            )
             for serial, code in devices.items()
         }
         self.das_address = das_address
@@ -186,11 +214,17 @@ class SelfHostedServer:
 
     # ----------------------------------------------------------------- public API
 
-    def add_device(self, subserial: str, verification_code: str) -> DeviceState:
+    def add_device(
+        self,
+        subserial: str,
+        verification_code: str,
+        *,
+        profile: DeviceProfile = DeviceProfile.CS_T30,
+    ) -> DeviceState:
         """Serve one more device; replaces the keys of an existing one."""
         self.remove_device(subserial)
         session = _Session(
-            codec.share_key_for(subserial, verification_code), DeviceState(subserial)
+            codec.share_key_for(subserial, verification_code), DeviceState(subserial), profile
         )
         self._sessions[subserial] = session
         return session.state
@@ -219,6 +253,7 @@ class SelfHostedServer:
     ) -> None:
         """Set one switch (``SWITCH_RELAY``, ``SWITCH_STATUS_LED``, ...) and wait for the result."""
         session = self._sessions[subserial]
+        topic = session.profile.switch_topic(subserial, switch_type)
         async with session.lock:
             connection = session.connection
             if connection is None or connection.writer.is_closing():
@@ -231,7 +266,7 @@ class SelfHostedServer:
             try:
                 writer.write(
                     codec.encode_publish(
-                        f"/{subserial}/1100/18699",
+                        topic,
                         key,
                         sequence,
                         codec.switch_request(subserial, switch_type, enabled),

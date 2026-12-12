@@ -72,11 +72,45 @@ Commands pending on a replaced or stopped connection fail with
 Device topics handled: `/1100/12355` switch report (`Type` 14 relay, 3 status
 LED), `/1100/12354` network status, `/1100/12319` time query (answered on
 `/<sn>/1100/12320`), `/<sn>/1100/18699` set switch, answered on `/1100/18700`
-with the same `Seq`.
+with the same `Seq`. The Husky profile sends LED commands on
+`/<sn>/1001/18699` and uses the same result topic.
 
 ## Validation boundary
 
 Offline tests run an emulated device built from the client codec. The
 handshake, DAS session, commands, pushed state and restart recovery were also
-verified live against a CS-T30 on a LAN without internet access. Other
-`ezDevSDK` devices are expected to share the transport but are untested.
+verified live against a CS-T30 on a LAN without internet access. For
+Husky validation and limitations, see below. Other models are unqualified.
+
+## Opt-in Husky status LED
+
+Pass `profiles={serial: DeviceProfile.HUSKY}` to `SelfHostedServer`, or
+`profile=DeviceProfile.HUSKY` to `add_device()`. Import `DeviceProfile` from
+`pyezvizapi.selfhosted`. Omit the profile to retain the CS-T30 command route.
+
+For example, with an enrolled Husky and `server` already started:
+
+```python
+from pyezvizapi.selfhosted import SWITCH_STATUS_LED, DeviceProfile
+
+server.add_device("Q12345678", "ABCDEF", profile=DeviceProfile.HUSKY)
+# Once server.state("Q12345678").connected is true:
+await server.set_switch("Q12345678", SWITCH_STATUS_LED, False)
+```
+
+Only `SWITCH_STATUS_LED` is supported by the Husky profile. An absent
+`SWITCH_STATUS_LED` entry in `DeviceState.switches` means unknown, not off. A local lab trial
+on one Husky camera verified authentication and a physically observed LED
+off/on round trip. An independent LED state report was not observed during
+that trial, so an acknowledgment does not establish the reported LED state.
+Other camera features and models are not qualified.
+
+The Husky's AUTH-I uses the observed `01 02 00` marker followed by separate
+mode and length bytes. This is an AUTH-I layout, not device detection, and
+does not change credential proof verification. Command routing is configured
+independently; the marker does not imply an MQTT route.
+
+An [independent DB1 cloud capture](https://github.com/BaQs/pyEzviz/issues/61#issuecomment-1021450214)
+also observed `1001/18699` for the status LED. That corroborates the topic
+only; it does not establish DB1 local control, its AUTH-I layout, or a
+default route for other cameras.

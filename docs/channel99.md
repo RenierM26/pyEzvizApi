@@ -305,7 +305,7 @@ handled by the [self-hosted server](selfhosted.md).
 
 | Connection and direction | Observed topic shape | What the receiver sees |
 | --- | --- | --- |
-| Channel 99 to the app installation | `/<mobile identity>/1000/1` | Control; can set `KeepAlive.Interval`. No notification callback. |
+| Channel 99 to the app installation | `/<mobile identity>/1000/1` | Control: `HttpDNS` or `KeepAlive` observed. No notification callback. |
 | Channel 99 to the app installation | `/<mobile identity>/9000/1` | Direct JSON notification. Look inside `ext` for the device and event family. |
 | Cloud to Husky | `/<device>/1001/18699` | Switch command during LED changes. |
 | Husky to cloud | `/1100/18700`, `/1100/12355` | Switch result and switch report are distinct messages. |
@@ -328,14 +328,58 @@ setting helper returns `None`. Conversely, callback silence does not prove
 the broker sent no message: the session dispatches by domain and command
 before notification decoding.
 
+### Two control bodies on one route
+
+One live Channel-99 session delivered two `1000/1` messages and then a
+`9000/1` notification. All three had integer `Seq` and `isCrypto`, string
+`CmdVer` and `Compress`, and no `MsgType` in the decoded metadata. This
+describes one trace, not additional required fields.
+
+| Body on `1000/1` | Observed JSON fields | SDK behavior |
+| --- | --- | --- |
+| `HttpDNS` | `enable` (integer), `httpDNS` (string), `exception` (array; sampled entry has a string `addr`) | Does not change name resolution or keepalive. |
+| `KeepAlive` | `Interval` (integer) | Updates the MQTT keepalive, not device state. |
+
+Inspect the object, not the order or length. Neither control is a device
+event. Synthetic tests replay both orders with a cached notification.
+
+### Camera-side evidence and limits
+
+In eleven capture windows on one Husky, all 223 camera-originated PUBLISH
+messages had RETAIN set and all 64 sent to the camera had it clear. Both
+directions used QoS 0. This is not a routing rule. Even the LED switch
+result and report arrived in both orders, so neither RETAIN nor arrival
+order distinguishes a result from a state update.
+
+The [public EZIoT device sender](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/das_transport.c#L1068-L1086)
+sets RETAIN for both roles and writes a separate
+[`MsgType` (1 request, 2 response)](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/sdk_kernel_def.h#L105-L106).
+Its [sequence handling](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/ezdev_sdk_kernel.c#L410-L436)
+allocates a new `Seq` for a non-response and preserves the supplied one
+for a response. This is reference behavior, not a decode of Husky tone
+messages. Do not require device-sender metadata on incoming app frames.
+
+The [reference command definitions](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/dev_protocol_def.h#L66-L96)
+also match the observed switch command numbers (`0x490B` = 18699 and
+`0x490C` = 18700). Two other startup exchanges have candidate meanings:
+`1000/13433` matches an LBS redirect request and `6000/10339` followed by
+`6000/10340` matches an upgrade query and response. The latter is not
+evidence that firmware was installed. Neither body was decoded on the Husky.
+
 ### Air Husky notifications on one subscription
 
 A passive Channel-99 session received a Husky alarm on the same MQTT message
 route (`9000/1`) used for the LED reports. The alarm carried CSV family `1`
 in `ext`; the SDK decoded it as camera channel `1`, alarm code `10002`, a
 timestamp, and a message ID. The LED report used a JSON object in `ext`.
-Branch on the decoded payload, not the MQTT route. The `1000/1` control
-frames seen on the same connection are not device callbacks.
+Branch on the decoded payload, not the MQTT route.
+
+The LED callbacks also carried integer `pushTime` in the notification and
+integer `messageServerTime` inside `ext`, alongside a string `ext.version`.
+The SDK preserves them in the decoded callback. Neither timestamp has been
+verified as the instant the camera applied the change. Do not confuse
+`ext.version` with the outer envelope's `CmdVer` or require a particular
+version string to recognize a report.
 
 Use the callback to process both kinds of notification. `messages_by_device`
 is a latest-message cache, not a history or per-property state store: an alarm
@@ -391,10 +435,10 @@ was seen in push but not independently verified against cloud readback.
 
 Across six observed tone changes on one Husky, each `2000/13331` was followed
 by both `2000/13332` and `2000/13333`, in either order. Both were QoS 0
-PUBLISH packets with the retain flag set, not MQTT PUBACK packets. In one
-cloud startup trace the Husky also sent `2000/13333` before the first
-`2000/13331` on that connection. Do not count it as proof of a new write
-or infer the tone from its timing.
+PUBLISH packets with the retain flag set, not MQTT PUBACK packets. In two
+cloud startup traces the Husky also sent `2000/13333` with no preceding
+`2000/13331` on the observed connection. Do not count it as proof of a new
+write or infer the tone from its timing.
 
 In a separate three-minute app test, the Channel-99 subscription stayed
 ready without reconnecting. Before SDK filtering, only `1000/1` and

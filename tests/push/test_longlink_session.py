@@ -110,6 +110,55 @@ def test_control_message_changes_keepalive_without_callback() -> None:
     client.publish.assert_not_called()
 
 
+@pytest.mark.parametrize("dns_first", [True, False])
+def test_control_bodies_do_not_replace_a_device_notification(dns_first: bool) -> None:
+    """A control with no Interval leaves the negotiated keepalive unchanged."""
+    serial = "TESTCAM001"
+    notification = {
+        "pushTime": 123456,
+        "ext": {
+            "x-type": "devStatus",
+            "deviceSerial": serial,
+            "localIndex": "0",
+            "key": "switch_3",
+            "value": True,
+            "messageServerTime": 123450,
+            "version": "synthetic",
+        },
+    }
+    dns = {
+        "HttpDNS": {
+            "enable": 1,
+            "httpDNS": "resolver.invalid",
+            "exception": [{"addr": "example.invalid"}],
+        }
+    }
+    keepalive = {"KeepAlive": {"Interval": 30}}
+    controls = [dns, keepalive] if dns_first else [keepalive, dns]
+    seen = Mock()
+    broker = Mock(_keepalive=60)
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        for seq, obj in enumerate([notification, *controls], start=1):
+            metadata = json.dumps(
+                {"CmdVer": "1.0", "Seq": seq, "isCrypto": 0, "Compress": ""}
+            ).encode()
+            body = json.dumps(obj).encode()
+            frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
+            domain = 9000 if obj is notification else 1000
+            message = make_message(f"/{SERIAL.decode()}/{domain}/1", frame)
+            connection._receive(broker, message, KEY)
+            assert sdk.messages_by_device[serial] == notification
+            if obj is dns and dns_first:
+                assert broker._keepalive == 60
+
+    assert broker._keepalive == 30
+    seen.assert_called_once_with(notification)
+    assert normalize_status_led_event(seen.call_args.args[0]) == StatusLedEvent(serial, True)
+    broker.publish.assert_not_called()
+
+
 def test_stop_during_registration_prevents_later_socket_creation(monkeypatch) -> None:
     connection = session(Mock())
     connection.prepare = connection.close

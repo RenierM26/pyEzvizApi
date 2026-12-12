@@ -114,6 +114,13 @@ def test_control_message_changes_keepalive_without_callback() -> None:
     client.publish.assert_not_called()
 
 
+def _notification_message(seq: int, payload: dict[str, object]) -> mqtt.MQTTMessage:
+    metadata = json.dumps({"Seq": seq, "CmdVer": "1.0"}).encode()
+    body = json.dumps(payload).encode()
+    frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
+    return make_message(f"/{SERIAL.decode()}/9000/1", frame)
+
+
 @pytest.mark.parametrize("encode_ext", [False, True])
 def test_feature_domains_survive_notification_dispatch(encode_ext: bool) -> None:
     """A feature namespace belongs to ext, not the MQTT route or the latest-message cache."""
@@ -135,10 +142,8 @@ def test_feature_domains_survive_notification_dispatch(encode_ext: bool) -> None
                 "timestamp": 123,
                 "value": {"example": 17},
             }
-            body = json.dumps({"ext": json.dumps(ext) if encode_ext else ext}).encode()
-            metadata = json.dumps({"Seq": seq, "CmdVer": "1.0"}).encode()
-            frame = wire.encrypt(KEY, len(metadata).to_bytes(2, "big") + metadata + body)
-            connection._receive(broker, make_message(f"/{SERIAL.decode()}/9000/1", frame), KEY)
+            message = _notification_message(seq, {"ext": json.dumps(ext) if encode_ext else ext})
+            connection._receive(broker, message, KEY)
             assert len(received) == seq
             assert received[-1] == sdk.messages_by_device[serial] == {"ext": ext}
             event = normalize_device_status_event(received[-1])
@@ -149,6 +154,62 @@ def test_feature_domains_survive_notification_dispatch(encode_ext: bool) -> None
         (serial, 1, "BatteryMgr", "BatteryStatus"): {"example": 17},
         (serial, 1, "OtherDomain", "BatteryStatus"): {"example": 17},
     }
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [False, True], ids=["off", "on"])
+@pytest.mark.parametrize("feature_first", [False, True], ids=["v3-first", "v4-first"])
+def test_h9c_indicator_reports_remain_distinct(enabled: bool, feature_first: bool) -> None:
+    """One LED change can produce two callbacks, but only one legacy LED event."""
+    serial = "TESTCAM001"
+    common = {"x-type": "devStatus", "deviceSerial": serial, "localIndex": "0"}
+    switch = {
+        "pushTime": 102,
+        "ext": {
+            **common,
+            "version": "v3",
+            "key": "switch_3",
+            "value": enabled,
+            "messageServerTime": 101,
+        },
+    }
+    feature = {
+        "pushTime": 203,
+        "ext": {
+            **common,
+            "version": "v4",
+            "domain": "IndicatorLight",
+            "key": "IndicatorLightCfg",
+            "value": {"enabled": enabled, "mode": "lightKeepOn"},
+            "timestamp": 201,
+            "messageServerTime": 202,
+        },
+    }
+    reports = [feature, switch] if feature_first else [switch, feature]
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        connection = session(sdk._handle_payload)
+        for seq, report in enumerate(reports, start=1):
+            connection._receive(broker, _notification_message(seq, report), KEY)
+            assert sdk.messages_by_device[serial] == report
+
+    assert received == reports
+    legacy, qualified = received[::-1] if feature_first else received
+    v3 = normalize_device_status_event(legacy)
+    v4 = normalize_device_status_event(qualified)
+    assert v3 is not None and v3.version == "v3"
+    assert v3.property_id == (serial, 0, None, "switch_3")
+    assert v3.value is enabled
+    assert (v3.timestamp, v3.message_server_time, v3.push_time) == (None, 101, 102)
+    assert normalize_status_led_event(legacy) == StatusLedEvent(serial, enabled)
+    assert v4 is not None and v4.version == "v4"
+    assert v4.property_id == (serial, 0, "IndicatorLight", "IndicatorLightCfg")
+    assert v4.value == {"enabled": enabled, "mode": "lightKeepOn"}
+    assert (v4.timestamp, v4.message_server_time, v4.push_time) == (201, 202, 203)
+    assert normalize_switch_status_event(qualified) is None
+    assert normalize_status_led_event(qualified) is None
     broker.publish.assert_not_called()
 
 

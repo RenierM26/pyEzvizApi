@@ -379,6 +379,34 @@ Three independent optional integer fields stay in wire units:
 `ext.messageServerTime` and `event.push_time` from the outer `pushTime`.
 None substitutes for another. Do not infer ordering across those clocks.
 
+### One H9c indicator change, two reports
+
+On one H9c, switching the main status LED off and back on twice produced
+**two** `devStatus` callbacks per change on `9000/1`. Both used
+`localIndex: "0"`. The off reports differed as follows:
+
+| Version | Domain | Key | JSON value |
+| --- | --- | --- | --- |
+| `v3` | absent | `switch_3` | `false` |
+| `v4` | `IndicatorLight` | `IndicatorLightCfg` | `{"enabled": false, "mode": "lightKeepOn"}` |
+
+When the LED was switched back on, both booleans were `true`. The mode
+stayed `lightKeepOn` throughout. Both reports carried `messageServerTime`
+and `pushTime`; only v4 carried `timestamp`. The v4 callback followed v3
+by 245–484 ms in these four pairs. Do not rely on that order, wait for a
+second report, or count the pair as two changes.
+
+Use `normalize_status_led_event` for the unqualified switch. It returns
+`None` for the v4 report, **not** an off state. Use the
+[per-property callback](#reading-any-device-status-report) to retain both
+reports: by the time you check `messages_by_device`, the feature object
+may already have replaced the switch.
+
+In the second cycle the cloud feature snapshot initially lagged the
+switch on both changes, then agreed with the reports. Other switch IDs
+(`1`, `21`, `31`, `32`, `38` and `42`) also appeared in the first cycle
+and matched later reads. Only switch 3 was changed deliberately.
+
 ### Tracing routes without logging payloads
 
 A callback alone cannot distinguish an unhandled route from no delivery.

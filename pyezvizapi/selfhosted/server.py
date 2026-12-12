@@ -35,6 +35,7 @@ MAX_FRAME = 65536
 # Unused LBS keys kept per device: a replayed authentication that happens to
 # succeed cannot displace the key the genuine device has just negotiated.
 MAX_PENDING_KEYS = 4
+MAX_REFUSED_IDENTITIES = 128
 HANDSHAKE_TIMEOUT = 10.0
 COMMAND_TIMEOUT = 10.0
 
@@ -153,7 +154,7 @@ class SelfHostedServer:
         self._servers: list[asyncio.Server] = []
         self._writers: set[asyncio.StreamWriter] = set()
         self._closing = False
-        self._reported_unknown: set[str] = set()
+        self._reported_unknown: dict[str, None] = {}
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -242,11 +243,6 @@ class SelfHostedServer:
                 session.pending.pop(sequence, None)
         if result != 0:
             raise DeviceCommandError(result)
-        # The device pushes the new state right after; apply it now so callers
-        # see a consistent value even if that push is delayed.
-        if session.state.switches.get(switch_type) != enabled:
-            session.state.switches[switch_type] = enabled
-            self._notify(subserial)
 
     # ----------------------------------------------------------------- internals
 
@@ -296,18 +292,20 @@ class SelfHostedServer:
             _close(writer)
 
     async def _lbs_dialog(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        session: _Session | None = None
+        authenticated: tuple[_Session, bytes] | None = None
         while True:
             first, payload = await _read_frame(reader)
             command = first >> 4
             if command == 1:
-                session = await self._full_auth(reader, writer, payload)
+                authenticated = await self._full_auth(reader, writer, payload)
             elif command == 7:
-                session = await self._refresh(reader, writer, payload)
+                authenticated = await self._refresh(reader, writer, payload)
             elif command == 10:
-                if session is None or not session.pending_keys:
+                if authenticated is None:
                     raise ValueError("DAS lookup before authentication")
-                key = session.pending_keys[-1]  # issued on this connection
+                session, key = authenticated
+                if self._closing or self._sessions.get(session.state.subserial) is not session:
+                    return
                 codec.das_redirect_request(payload, key)
                 writer.write(codec.das_redirect_response(key, self.das_address, self.das_port))
                 await writer.drain()
@@ -320,12 +318,12 @@ class SelfHostedServer:
                 return
             else:
                 raise ValueError(f"Unexpected LBS command {command}")
-            if session is None:
+            if authenticated is None:
                 return
 
     async def _full_auth(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
-    ) -> _Session | None:
+    ) -> tuple[_Session, bytes] | None:
         request = codec.parse_full_auth_i(payload)
         session = self._sessions.get(request.subserial)
         if session is None or not request.verify(session.shared):
@@ -352,42 +350,51 @@ class SelfHostedServer:
         session.device_id, session.master = device_id, master
         self._issue_key(session, session_key)
         _LOGGER.info("LBS: %s full authentication complete", subserial)
-        return session
+        return session, session_key
 
     async def _refresh(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
-    ) -> _Session | None:
+    ) -> tuple[_Session, bytes] | None:
         refresh = codec.parse_refresh_i(payload)
         session = self._sessions.get(refresh.subserial)
         if session is None:
             self._report_refused(refresh.subserial, "unknown device")
             return None
+        master = session.master
         random_a = self._refresh_challenge(session, refresh)
-        if random_a is None or session.master is None:
+        if random_a is None or master is None:
             _LOGGER.info("LBS: %s has unknown keys, requesting full auth", refresh.subserial)
             writer.write(codec.refresh_reject())
             await writer.drain()
             return None
         random_b = os.urandom(1)[0]
         session_key = codec.new_session_key()
-        writer.write(codec.refresh_ii(session.master, random_a, random_b, session_key))
+        writer.write(codec.refresh_ii(master, random_a, random_b, session_key))
         await writer.drain()
         first, payload = await _read_frame(reader)
         if first >> 4 != 9:
             raise ValueError(f"Expected refresh confirmation, got {first >> 4}")
-        codec.parse_refresh_iii(payload, session.master, random_b)
-        if self._closing or self._sessions.get(refresh.subserial) is not session:
+        codec.parse_refresh_iii(payload, master, random_b)
+        if (
+            self._closing
+            or self._sessions.get(refresh.subserial) is not session
+            or session.master != master
+        ):
             return None
         self._issue_key(session, session_key)
         _LOGGER.info("LBS: %s fast re-authentication complete", refresh.subserial)
-        return session
+        return session, session_key
 
     def _report_refused(self, subserial: str, reason: str) -> None:
         # Other EZVIZ devices redirected by a DNS override retry every few
-        # seconds; warn once per serial so they do not flood the log.
-        log = _LOGGER.debug if subserial in self._reported_unknown else _LOGGER.warning
-        self._reported_unknown.add(subserial)
-        log("LBS: refused %s (%s)", subserial, reason)
+        # seconds; deduplicate warnings without retaining arbitrary identities.
+        if subserial in self._reported_unknown:
+            _LOGGER.debug("LBS: refused previously seen device (%s)", reason)
+        elif len(self._reported_unknown) < MAX_REFUSED_IDENTITIES:
+            self._reported_unknown[subserial] = None
+            _LOGGER.warning("LBS: refused %s (%s)", subserial, reason)
+        else:
+            _LOGGER.debug("LBS: refused device; warning cache full (%s)", reason)
 
     @staticmethod
     def _refresh_challenge(session: _Session, refresh: codec.RefreshRequest) -> int | None:
@@ -420,6 +427,8 @@ class SelfHostedServer:
             session.connection = connection
             writer.write(codec.connack(codec.CONNACK_ACCEPTED))
             await writer.drain()
+            if self._closing or session.connection is not connection:
+                return
             state = session.state
             state.connected = True
             state.last_seen = self._clock()
@@ -555,4 +564,6 @@ class SelfHostedServer:
                 session.state.network = network
                 self._notify(subserial)
         else:
-            _LOGGER.debug("DAS: %s %s %r", subserial, publish.topic, publish.body[:200])
+            _LOGGER.debug(
+                "DAS: %s unhandled command %s (%s bytes)", subserial, topic, len(publish.body)
+            )

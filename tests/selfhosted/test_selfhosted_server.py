@@ -26,6 +26,7 @@ from pyezvizapi.selfhosted import (
     DeviceNotConnected,
     SelfHostedServer,
     codec,
+    server as server_module,
 )
 
 SERIAL = "Z00000001"
@@ -176,7 +177,9 @@ class FakePlug:
         self.mid = 100
         self._task: asyncio.Task[None] | None = None
 
-    async def authenticate(self) -> None:
+    async def authenticate(
+        self, before_redirect: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
         reader, writer = await asyncio.open_connection("127.0.0.1", self.lbs_port)
         try:
             if self.device_id and self.master:
@@ -188,7 +191,7 @@ class FakePlug:
                     self.lbs_log.append(f"rejected:{payload[3]}")
                     writer.close()
                     self.master = None
-                    await self.authenticate()
+                    await self.authenticate(before_redirect)
                     return
                 random_b, self.session_key = client.refresh_ii(payload, self.master, 3)
                 writer.write(client.refresh_iii(self.master, random_b))
@@ -206,6 +209,8 @@ class FakePlug:
                 self.device_id, self.master, self.session_key = client.authentication_iv_create(
                     payload, SERIAL.encode(), SHARED, bytes([0x31, random_2, 0x33])
                 )
+            if before_redirect is not None:
+                await before_redirect()
             assert self.session_key is not None
             body = b"\x01\x01\x00" + client.encrypt(
                 self.session_key,
@@ -340,6 +345,7 @@ def test_full_session_and_switch_command() -> None:
         plug.run()
         await server.set_switch(SERIAL, SWITCH_RELAY, True)
         assert plug.relay
+        await _until(lambda: state.switches.get(SWITCH_RELAY) is True)
         assert state.switches[SWITCH_RELAY] is True
         assert updates.count(SERIAL) >= 3
 
@@ -441,8 +447,8 @@ def test_unknown_device_and_bad_code_are_refused(caplog: pytest.LogCaptureFixtur
         plug.session_key = codec.new_session_key()
         plug.das = ("127.0.0.1", server.das_port)
         assert await plug.connect() == codec.CONNACK_REAUTHENTICATE
-        warnings = [r for r in caplog.records if "Z99999999" in r.getMessage()]
-        assert [r.levelname for r in warnings] == ["WARNING", "DEBUG"]
+        refusals = [r for r in caplog.records if "(unknown device)" in r.getMessage()]
+        assert [r.levelname for r in refusals] == ["WARNING", "DEBUG"]
 
     caplog.set_level("DEBUG")
     _run(scenario)
@@ -645,3 +651,62 @@ def test_cancelled_start_releases_lbs_port(monkeypatch: pytest.MonkeyPatch) -> N
         await server.stop()
 
     asyncio.run(main())
+
+
+def test_overlapping_valid_lbs_dialogs_get_their_own_redirects() -> None:
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        await plug.authenticate()
+        second = FakePlug(plug.lbs_port)
+        second.device_id, second.master = plug.device_id, plug.master
+
+        async def finish_second_dialog() -> None:
+            await second.authenticate()
+
+        await plug.authenticate(finish_second_dialog)
+        assert second.das == plug.das == ("127.0.0.1", server.das_port)
+        assert plug.session_key != second.session_key
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+
+    _run(scenario)
+
+
+def test_refusal_warning_bookkeeping_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "MAX_REFUSED_IDENTITIES", 2)
+    server = SelfHostedServer({}, das_address="127.0.0.1")
+    for serial in ("SYNTHETIC_A", "SYNTHETIC_B", "SYNTHETIC_C"):
+        server._report_refused(serial, "not configured")  # noqa: SLF001
+    assert list(server._reported_unknown) == ["SYNTHETIC_A", "SYNTHETIC_B"]  # noqa: SLF001
+
+
+def test_command_acknowledgment_does_not_replace_reported_state() -> None:
+    async def scenario(server: SelfHostedServer, plug: FakePlug, _updates: list[str]) -> None:
+        await plug.authenticate()
+        assert await plug.connect() == codec.CONNACK_ACCEPTED
+        assert plug.reader is not None and plug.session_key is not None
+        state = server.state(SERIAL)
+        command = asyncio.create_task(server.set_switch(SERIAL, SWITCH_RELAY, True))
+        first, payload = await _read(plug.reader)
+        request = codec.decode_publish(first, payload, plug.session_key)
+        assert request.sequence is not None
+        await plug.publish("/1100/12355", 1, plug.report())
+        await _until(lambda: state.switches.get(SWITCH_RELAY) is False)
+        await plug.publish(
+            "/1100/18700", request.sequence, "<Response><Result>0</Result></Response>"
+        )
+        await command
+        assert state.switches[SWITCH_RELAY] is False
+
+        command = asyncio.create_task(server.set_switch(SERIAL, SWITCH_STATUS_LED, True))
+        while True:
+            first, payload = await _read(plug.reader)
+            if first >> 4 == 3:
+                break
+        request = codec.decode_publish(first, payload, plug.session_key)
+        assert request.sequence is not None
+        await plug.publish(
+            "/1100/18700", request.sequence, "<Response><Result>0</Result></Response>"
+        )
+        await command
+        assert SWITCH_STATUS_LED not in state.switches
+
+    _run(scenario)

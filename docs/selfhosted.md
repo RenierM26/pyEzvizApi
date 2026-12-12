@@ -20,20 +20,28 @@ async def main() -> None:
     server = SelfHostedServer(
         {"Q12345678": "ABCDEF"},  # sub-serial -> label verification code
         das_address="192.168.1.10",  # this host, as reachable by the device
-        on_update=lambda serial: print(serial, server.state(serial)),
+        host="192.168.1.10",  # bind only the trusted device-facing interface
     )
     await server.start()  # binds TCP 8666 (LBS) and 8820 (DAS)
-    await asyncio.sleep(30)  # wait for the device to connect
-    await server.set_switch("Q12345678", SWITCH_RELAY, True)
+    try:
+        await asyncio.sleep(30)  # wait for the device to connect
+        await server.set_switch("Q12345678", SWITCH_RELAY, True)
+    finally:
+        await server.stop()
 
 
 asyncio.run(main())
 ```
 
 Redirect the device's LBS host name to that address (DNS override or NAT).
+Scope the redirect to enrolled devices and restrict listener access to a trusted
+device network. Do not expose these ports to the internet. The proprietary
+payload encryption is not TLS.
 `DeviceState` exposes `connected`, `switches` (`{type: enabled}`), `info` (the
 device's `devinfo`) and `network`. `set_switch()` waits for the device's
-`Result`; it raises `DeviceNotConnected` or `DeviceCommandError`.
+`Result`; it raises `DeviceNotConnected` or `DeviceCommandError`, or
+`TimeoutError` if the result does not arrive in time. Success acknowledges the
+request; only an independent device report updates `DeviceState.switches`.
 
 ## Protocol summary
 

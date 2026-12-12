@@ -752,7 +752,15 @@ def test_husky_profile_routes_only_led_and_does_not_infer_state() -> None:
 
 def test_device_state_recursively_detaches_json_containers() -> None:
     source = {"Nested": [{"enabled": False}]}
-    snapshot = DeviceState(SERIAL, info=source)
+    switches = {SWITCH_RELAY: False}
+    network = {"IP": "192.0.2.1"}
+    snapshot = DeviceState(SERIAL, switches=switches, info=source, network=network)
+    switches[SWITCH_RELAY] = True
+    network["IP"] = "192.0.2.2"
+    assert snapshot.switches[SWITCH_RELAY] is False
+    assert snapshot.network["IP"] == "192.0.2.1"
+    for mapping in (snapshot.switches, snapshot.info, snapshot.network):
+        assert not isinstance(mapping, dict)
     source["Nested"][0]["enabled"] = True
     assert snapshot.info["Nested"][0]["enabled"] is False
     with pytest.raises(TypeError):

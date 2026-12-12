@@ -49,6 +49,8 @@ notification rather than caching a snapshot as a live view. The mappings are
 read-only; nested device-info arrays are tuples. A missing switch key is
 unknown, while `False` is a reported off value. Disconnecting keeps the last
 reported values but sets `connected` to false; treat those values as stale.
+If a device has been removed, `state(serial)` raises `KeyError`; a snapshot
+obtained before removal remains unchanged.
 
 ## Protocol summary
 

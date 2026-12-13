@@ -109,7 +109,7 @@ the existing connection and resets its state.
 | `CS_T30` (default) | Smart plug switches |
 | [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
 | [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity reads and writes, motion grid reads and writes, Soft/Silent alarm tone requests |
+| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and grid reads and writes, [wide dynamic range](#setting-wide-dynamic-range), Soft/Silent alarm tone requests |
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
@@ -234,8 +234,7 @@ Reports never add routes. The built-in LED remains on 1100.
 
 Local authentication, passive reports and these switch requests use no
 cloud API, Channel-99 subscription or CAS operation code. This does not
-establish offline provisioning for the settings queries and alarm mode
-below.
+establish offline provisioning for the settings commands below.
 
 ## Experimental Husky settings
 
@@ -345,6 +344,39 @@ not update state or trigger a query. If the command times out, read the
 grid before deciding what to do. Retrying a full replacement could
 overwrite a change made by another client.
 
+### Setting wide dynamic range
+
+On the tested Husky, wide dynamic range (WDR) and manual backlight
+compensation (BLC) share a setting. **First verify independently that BLC
+is off.** The camera can report mode 0 even with a nonzero BLC region.
+If you cannot check the region, do not send this command.
+
+```python
+# Only after checking BLC on the camera.
+await server.set_wide_dynamic_range(serial, True, operation_code=operation_code, blc_disabled=True)
+```
+
+Pass a boolean (`False` disables WDR). The server requires two matching
+reports on this connection since the last WDR attempt:
+
+- `switches_by_domain[(3100, 604)]` from the latest `3100/12355` report.
+- `reported_settings[(3100, "inverse_mode")]` from `3100/12382`, with
+  `mode=0`, `position=0` and `enable` equal to the switch value (0 or 1).
+
+A device that does not send both reports cannot use this command. The
+server checks the reports at dispatch, without querying the camera. An
+unreadable report on either topic invalidates that observation for writes.
+After each send, even a timeout or rejection, a new pair is required.
+The last reported values remain visible. Check the actual state after a
+write; do not retry automatically.
+
+The request uses `1001/18829` with type `inverse_mode`, **not** a generic
+switch write to ID 604. A matching `3100/18830` result acknowledges the
+request but does not change reported state. This is not a general
+key/value setter. Night vision, day/night switching, image levels and
+display presets remain report-only. On this build the preview handler
+marks ROI unsupported even though it can return zero.
+
 ### Reading passive reports
 
 ```python
@@ -438,7 +470,7 @@ an empty voice list, a disabled auto-online report and storage progress.
 Other accepted layouts are based on model-matched Husky firmware (build
 241111) and synthetic tests, not live observations. These reads have not
 been verified on a self-hosted camera and do not establish LC1C support.
-There are no automatic queries or new commands for these passive reports.
+Receiving a report never triggers a query or a write.
 
 ### Hardware checks on one Husky
 
@@ -463,6 +495,13 @@ The camera acknowledged both writes. Independent MQTT reads showed
 was restored byte for byte. No separate grid report was observed. This
 verifies the wire format, not physical motion response, self-hosted
 acceptance or support on other models.
+
+A cloud-connected WDR trial on the same model (build 241111) confirmed
+**off → on → off**. Both writes had a result and separate switch and
+`inverse_mode` reports. Only switch 604 changed. Independent native reads
+showed WDR changing and the BLC region staying off. The original camera
+parameters were restored byte for byte. This verifies the device MQTT
+format, not visual quality or acceptance from a self-hosted server.
 
 The tests use synthetic messages.
 The test suite needs no cloud credentials, hardware or raw captures.

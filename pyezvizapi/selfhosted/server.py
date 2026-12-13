@@ -28,7 +28,7 @@ from types import MappingProxyType
 from typing import Any
 from xml.etree.ElementTree import ParseError
 
-from pyezvizapi.constants import SoundMode
+from pyezvizapi.constants import DeviceSwitchType, SoundMode
 
 from . import _settings, codec
 from ._settings import DevicePlan, MotionDetectionArea
@@ -59,6 +59,7 @@ _SWITCH_COMMAND_CAMERA = (1001, 18699)
 # Accept either observed domain without inferring a route from the switch ID.
 _TRIAL_REPORT = (3100, 12355)
 _TRIAL_RESULT = (3100, 18700)
+_WDR_SWITCH = (3100, DeviceSwitchType.WIDE_DYNAMIC_RANGE.value)
 _SWITCH_RESULTS = frozenset((domain, 18700) for domain in _settings.SWITCH_DOMAINS)
 _QueryValue = int | MotionDetectionArea | None
 _Reply = tuple[int, _QueryValue]  # result code and optional query value
@@ -175,6 +176,24 @@ class _DeviceState:
         default_factory=dict, repr=False
     )
 
+    # Track receipt separately from public values: a repeat can be fresh
+    # evidence for a write without being a change for subscribers.
+    wdr_switch_seen: bool = False
+    wdr_status_seen: bool = False
+
+    def consume_wdr_reports(self) -> None:
+        """Require both observations on this link since the last attempt."""
+        switch = self.switches_by_domain.get(_WDR_SWITCH)
+        if (
+            not self.connected
+            or not self.wdr_switch_seen
+            or not self.wdr_status_seen
+            or switch is None
+            or self.reported_settings.get(_settings.WDR_STATUS) != _settings.wdr_value(switch)
+        ):
+            raise ValueError("Need fresh matching WDR reports in mode 0 at position 0")
+        self.wdr_switch_seen = self.wdr_status_seen = False
+
     def apply_settings_report(self, topic: tuple[int, int], body: bytes) -> bool:
         """Merge only reported values. An empty or partial report is not a reset."""
         domain, _ = topic
@@ -191,6 +210,10 @@ class _DeviceState:
         elif topic in _settings.EXTRA_SWITCH_REPORTS:
             switches = _settings.parse_switch_report(body, self.subserial, extra_domain=domain)
             changes = {(domain, k): v for k, v in switches.items()}
+            if topic == _TRIAL_REPORT:
+                # The parser skips unknown entries. Require a usable 604 in
+                # the latest switch report, not just a cached value.
+                self.wdr_switch_seen = _WDR_SWITCH in changes
             if all(self.switches_by_domain.get(k) == v for k, v in changes.items()):
                 return False
             self.switches_by_domain.update(changes)
@@ -202,6 +225,8 @@ class _DeviceState:
             self.reported_plans[plan_key] = plan
         else:
             key, value = _settings.parse_setting(topic, body, self.subserial)
+            if key == _settings.WDR_STATUS:
+                self.wdr_status_seen = True
             if self.reported_settings.get(key) == value:
                 return False
             self.reported_settings[key] = value
@@ -518,6 +543,36 @@ class SelfHostedServer:
             version="2.0",
         )
 
+    async def set_wide_dynamic_range(
+        self,
+        subserial: str,
+        enabled: bool,
+        *,
+        operation_code: str,
+        blc_disabled: bool,
+        timeout: float = COMMAND_TIMEOUT,
+    ) -> None:
+        """Request WDR on the Husky settings trial, not manual backlight compensation.
+
+        Set blc_disabled=True only after independently verifying that backlight
+        compensation is off. Mode 0 can mask an active region. Both the switch
+        and inverse_mode must have been reported since connection or the last
+        attempt. Acknowledgment does not confirm the new state.
+        """
+        session = self._settings_session(subserial)
+        if blc_disabled is not True:
+            raise ValueError("Confirm backlight compensation is disabled before setting WDR")
+        domain, command = _settings.WDR_SET
+        await self._exchange(
+            session,
+            f"/{subserial}/{domain}/{command}",
+            _settings.WDR_REPLY,
+            _settings.wdr_request(operation_code, enabled),
+            timeout,
+            version="2.0",
+            before_send=session.state.consume_wdr_reports,
+        )
+
     async def set_alarm_tone(
         self,
         subserial: str,
@@ -551,6 +606,7 @@ class SelfHostedServer:
         timeout: float,
         *,
         version: str,
+        before_send: Callable[[], None] | None = None,
     ) -> _QueryValue:
         subserial = session.state.subserial
         connection = session.connection
@@ -568,6 +624,9 @@ class SelfHostedServer:
                 or connection.writer.is_closing()
             ):
                 raise DeviceNotConnected(subserial)
+            # Reports can change while queued. Check them under the device lock.
+            if before_send is not None:
+                before_send()
             writer, key = connection.writer, connection.key
             session.sequence = session.sequence + 1 if session.sequence < 0x7FFFFFFF else 1000
             sequence = session.sequence
@@ -784,6 +843,7 @@ class SelfHostedServer:
                 state.switches.clear()
                 state.switches_by_domain.clear()
                 state.reported_settings.clear()
+                state.wdr_switch_seen = state.wdr_status_seen = False
                 state.reported_plans.clear()
                 state.motion_sensitivity = None
                 state.alarm_tone = None
@@ -965,6 +1025,12 @@ class SelfHostedServer:
             if msg_type != 1 or not state.apply_settings_report(topic, publish.body):
                 return
         except (ParseError, ValueError, LookupError):
+            # An unreadable picture report could supersede the last good value.
+            # Keep the public snapshot, but do not authorize a write with it.
+            if topic == _TRIAL_REPORT:
+                state.wdr_switch_seen = False
+            elif topic == (3100, 12382):
+                state.wdr_status_seen = False
             # No body or operation field in diagnostics, even on malformed input.
             _LOGGER.debug("Unrecognized trial settings message on %s", topic)
             return

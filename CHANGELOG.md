@@ -23,6 +23,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   named settings (including day/night), alarm span, defence, auto-online
   schedules, custom voice counts, storage progress, disk summaries and
   device plans. Reports alone never enable writes.
+- Add an experimental [wide dynamic range command](docs/selfhosted.md#setting-wide-dynamic-range)
+  to the Husky settings trial. It requires matching switch and mode reports
+  and independent confirmation that backlight compensation is off.
 - Allow [per-device switch routes](docs/selfhosted.md#per-device-switch-routes)
   on the Husky settings trial. Each additional switch ID must be configured
   with its expected result domain. No automatic writes or cloud calls.

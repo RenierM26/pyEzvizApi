@@ -28,9 +28,19 @@ AREA_QUERY = (2000, 19201)
 AREA_REPLY = (2000, 19202)
 AREA_SET = (2000, 19203)
 AREA_SET_REPLY = (2000, 19204)
+WDR_SET = (1001, 18829)
+WDR_REPLY = (3100, 18830)
+WDR_STATUS = (3100, "inverse_mode")
 _AREA_WIDTH = 22
 _AREA_HEIGHT = 18
-REPLIES = (SENSITIVITY_SET_REPLY, SENSITIVITY_REPLY, TONE_REPLY, AREA_REPLY, AREA_SET_REPLY)
+REPLIES = (
+    SENSITIVITY_SET_REPLY,
+    SENSITIVITY_REPLY,
+    TONE_REPLY,
+    AREA_REPLY,
+    AREA_SET_REPLY,
+    WDR_REPLY,
+)
 # The base 1100 switch route still uses the shared switch handler.
 SWITCH_DOMAINS = frozenset({1100, 2000, 3100, 3200, 3600, 3999})
 EXTRA_SWITCH_REPORTS = {(domain, 12355) for domain in SWITCH_DOMAINS if domain != 1100}
@@ -56,7 +66,7 @@ _STATUS_FIELDS: dict[tuple[int, str], set[str]] = {
     (3100, "NightVision_Model"): {"duration", "graphicType", "luminance"},
     (3100, "display_mode"): {"mode"},
     (3100, "image_para"): {"brightness", "contrast", "saturation", "sharpness"},
-    (3100, "inverse_mode"): {"enable", "mode", "position"},
+    WDR_STATUS: {"enable", "mode", "position"},
     (3100, "video_para"): {"MainEncode", "SubEncode", "channel"},
     (3200, "Record_Mode"): {"mode"},
     (3300, "talkMode"): {"mode"},
@@ -154,6 +164,19 @@ def sensitivity_set_request(operation_code: str, level: int) -> str:
     if type(level) is not int or not 1 <= level <= 6:
         raise ValueError("Expected an integer sensitivity level from 1 to 6")
     return _request(operation_code, f'<Algorithm Channel="1" Type="0" Value="{level}" />')
+
+
+def wdr_value(enabled: bool) -> dict[str, int]:
+    """The observed WDR configuration, not manual backlight compensation."""
+    return {"mode": 0, "enable": int(enabled), "position": 0}
+
+
+def wdr_request(operation_code: str, enabled: bool) -> str:
+    """Encode only the neutral-position inverse_mode command."""
+    if type(enabled) is not bool:
+        raise ValueError("Expected a boolean WDR value")
+    value = json.dumps(wdr_value(enabled), separators=(",", ":"))
+    return _request(operation_code, f"<Type>inverse_mode</Type><Value>{value}</Value>")
 
 
 def tone_request(operation_code: str, mode: SoundMode) -> str:

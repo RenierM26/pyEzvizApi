@@ -13,8 +13,8 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 import logging
-from threading import RLock
-from typing import Any, TypedDict, cast
+from threading import Event, RLock
+from typing import Any, Literal, TypedDict, cast
 
 import requests
 
@@ -88,8 +88,10 @@ class MqttData(TypedDict):
 # ---------------------------------------------------------------------------
 
 
-def _registration_accepted(response: requests.Response) -> bool:
-    """Return False only for an expired session; separate retries from fatal rejections."""
+def _registration_result(
+    response: requests.Response, *, retry_business_404: bool
+) -> Literal["accepted", "expired", "retry"]:
+    """Distinguish a missing mainland registration from an HTTP 404."""
     code: int | None = response.status_code
     if 200 <= response.status_code < 300:
         try:
@@ -97,9 +99,11 @@ def _registration_accepted(response: requests.Response) -> bool:
         except PyEzvizError:
             raise EzvizPushFatalError("Invalid channel-99 registration response") from None
         if code == 200:
-            return True
+            return "accepted"
+        if code == 404 and retry_business_404:
+            return "retry"
     if code in (401, 403):
-        return False
+        return "expired"
     if is_temporary_status(code):
         raise PyEzvizError("Channel-99 registration temporarily unavailable")
     raise EzvizPushFatalError("Channel-99 registration rejected")
@@ -325,16 +329,24 @@ class MQTTClient:
             state = deepcopy(token.get("push_state", {}))
             endpoint = _push_endpoint(token["service_urls"]) if "service_urls" in token else None
 
+        closed = Event()
+
         def current() -> bool:
             with self._token_lock:
                 return attempt.current(token)
 
         def prepare() -> tuple[str, int] | None:
             self._prepare_channel99(
-                token, save_token, current, lambda: attempt.adopt(token, refreshed=True)
+                token,
+                save_token,
+                current,
+                lambda: attempt.adopt(token, refreshed=True),
+                closed=closed,
             )
             with self._token_lock:
-                return self._channel99_endpoint(token, save_token, attempt) if current() else None
+                if closed.is_set() or not current():
+                    return None
+                return self._channel99_endpoint(token, save_token, attempt)
 
         def credentials_input() -> str:
             with self._token_lock:
@@ -367,6 +379,7 @@ class MQTTClient:
             save,
             self._handle_payload,
             prepare=prepare,
+            closed=closed,
             is_current=current,
             recover_auth=recover_auth if self._profile is ANDROID_PROFILE else None,
         )
@@ -409,17 +422,26 @@ class MQTTClient:
         save_token: Callable[[dict[str, Any]], None],
         is_current: Callable[[], bool] | None = None,
         adopt_session: Callable[[], None] | None = None,
+        *,
+        closed: Event | None = None,
     ) -> None:
-        """Register push, refreshing rejected HTTPS credentials once per attempt."""
+        """Allow one credential refresh and one independent mainland registration retry."""
+        close_event = closed if closed is not None else Event()
+
+        def cancelled() -> bool:
+            return close_event.is_set() or (is_current is not None and not is_current())
+
         with self._token_lock:
-            if is_current is not None and not is_current():
+            if cancelled():
                 return
             session = self._channel99_http_session(token)
         # Mainland EzPushUtils uses a form; international and Beans View use a query.
         as_form = self._profile.registration_as_form
-        for attempt in range(2):
+        retry_business_404 = self._profile is MAINLAND_CHANNEL99_PROFILE
+        refreshed = False
+        while True:
             with self._token_lock:
-                if is_current is not None and not is_current():
+                if cancelled():
                     return
                 marker = self._profile.registration_marker
                 if marker is not None and token.get("push_register_json") == marker:
@@ -436,7 +458,14 @@ class MQTTClient:
                 timeout=self._timeout,
                 allow_redirects=False,
             )
-            if _registration_accepted(response):
+            result = _registration_result(response, retry_business_404=retry_business_404)
+            if result == "retry":
+                retry_business_404 = False
+                # Wait outside the token lock. Recheck the binding and marker before resending.
+                if close_event.wait(5):
+                    return
+                continue
+            if result == "accepted":
                 if marker is not None:
                     with self._token_lock:
                         if is_current is None or is_current():
@@ -447,12 +476,13 @@ class MQTTClient:
             with self._token_lock:
                 # A polling login may have rotated the credential while the
                 # update was in flight. Do not refresh the replacement again.
-                if is_current is not None and not is_current():
+                if cancelled():
                     return
-                if attempt:
+                if refreshed:
                     raise EzvizPushFatalError(
                         "Channel-99 session expired; reauthentication required"
                     )
+                refreshed = True
                 self._refresh_channel99(session, token, save_token, adopt_session)
 
     def _channel99_http_session(self, token: dict[str, Any]) -> requests.Session:

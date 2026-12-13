@@ -51,6 +51,13 @@ def saved() -> dict[str, Any]:
     }
 
 
+def registration_response(code: int | str, *, status: int = 200) -> requests.Response:
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps({"meta": {"code": code}}).encode()
+    return response
+
+
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     monkeypatch.setattr("pyezvizapi.push.mqtt.PushWorker.start", lambda _: None)
@@ -114,10 +121,7 @@ def test_mainland_update_is_form_only_and_not_repeated_after_success(monkeypatch
 def test_mainland_saved_string_channel_updates_once_without_password(monkeypatch):
     token = {**saved(), "push_register_json": '[{"channel":"99"}]'}
     snapshots: list[dict[str, Any]] = []
-    response = requests.Response()
-    response.status_code = 200
-    response._content = b'{"meta":{"code":200}}'
-    send = Mock(return_value=response)
+    send = Mock(return_value=registration_response(200))
     monkeypatch.setattr(requests.Session, "send", send)
     push = MQTTClient(
         token, requests.Session(), feature_code=PHONE, on_token_updated=snapshots.append
@@ -137,6 +141,89 @@ def test_mainland_saved_string_channel_updates_once_without_password(monkeypatch
     assert parse_qs(request.body) == {"pushRegisterJson": [MARKER]}
     assert token == {**saved(), "push_register_json": MARKER}
     assert snapshots == [token]
+
+
+@pytest.mark.parametrize("second_code", [200, 404, 401])
+def test_mainland_registration_retries_business_404_only_once(monkeypatch, second_code):
+    token = saved()
+    snapshots: list[dict[str, Any]] = []
+    replies = [registration_response("404"), registration_response(second_code)]
+    if second_code == 401:
+        refreshed = registration_response(200)
+        refreshed._content = json.dumps(
+            {
+                "meta": {"code": 200},
+                "sessionInfo": {"sessionId": "rotated", "refreshSessionId": "new-refresh"},
+            }
+        ).encode()
+        replies.append(refreshed)
+    send = Mock(side_effect=replies)
+    monkeypatch.setattr(requests.Session, "send", send)
+    run = attempt(
+        MQTTClient(token, requests.Session(), feature_code=PHONE, on_token_updated=snapshots.append)
+    )
+    wait = Mock(return_value=False)
+    monkeypatch.setattr(run._closed, "wait", wait)
+    if second_code == 404:
+        with pytest.raises(EzvizPushFatalError, match="registration rejected"):
+            prepare(run)
+        assert token == saved() and not snapshots
+    else:
+        prepare(run)
+        assert token["push_register_json"] == MARKER and snapshots == [token]
+    wait.assert_called_once_with(5)
+    wire = [call.args[0] for call in send.call_args_list]
+    assert len(wire) == len(replies)
+    for request in wire[:2]:
+        assert (request.method, request.url) == ("PUT", "https://api.ys7.com/v3/push/token")
+        assert parse_qs(request.body) == {"pushRegisterJson": [MARKER]}
+        assert request.headers["sessionId"] == TOKEN
+    if second_code == 401:
+        assert urlsplit(wire[2].url).path == "/v3/apigateway/login"
+        assert run.credentials_input() == "rotated"
+
+
+def test_mainland_registration_http_404_is_fatal_without_retry(monkeypatch):
+    token = saved()
+    persist = Mock()
+    send = Mock(return_value=registration_response(404, status=404))
+    monkeypatch.setattr(requests.Session, "send", send)
+    run = attempt(
+        MQTTClient(token, requests.Session(), feature_code=PHONE, on_token_updated=persist)
+    )
+    wait = Mock(return_value=False)
+    monkeypatch.setattr(run._closed, "wait", wait)
+    with pytest.raises(EzvizPushFatalError, match="registration rejected"):
+        prepare(run)
+    wait.assert_not_called()
+    send.assert_called_once()
+    persist.assert_not_called()
+    assert token == saved()
+
+
+@pytest.mark.parametrize("shutdown", [True, False])
+def test_mainland_registration_stops_if_closed_or_superseded_during_wait(monkeypatch, shutdown):
+    token = saved()
+    persist = Mock()
+    send = Mock(return_value=registration_response(404))
+    monkeypatch.setattr(requests.Session, "send", send)
+    run = attempt(
+        MQTTClient(token, requests.Session(), feature_code=PHONE, on_token_updated=persist)
+    )
+
+    def interrupt(delay):
+        assert delay == 5
+        if shutdown:
+            run.close()
+        else:
+            token["session_id"] = "new-session"
+        return run._closed.is_set()
+
+    monkeypatch.setattr(run._closed, "wait", interrupt)
+    assert run.prepare is not None and run.prepare() is None
+    send.assert_called_once()
+    persist.assert_not_called()
+    assert "push_register_json" not in token
 
 
 def test_mainland_keys_persist_separate_brand_with_unchanged_wire_namespace():

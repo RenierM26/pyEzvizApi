@@ -9,7 +9,7 @@ installation identity requirements.
 ## Password login and compatibility
 
 This guide covers international EZVIZ and Beans View. For a mainland China
-account, use the [mainland profile](../channel99.md#mainland-china-accounts):
+account, use the [mainland sign-in guide](mainland-china.md):
 it pins the host, selects the password form before submitting credentials,
 and requires an explicit request for trusted-device verification.
 

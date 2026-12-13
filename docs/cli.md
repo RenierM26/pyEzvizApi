@@ -14,8 +14,17 @@ Use `pyezvizapi --help`, `pyezvizapi camera --help`, and
 
 Use the global `--brand ezviz-cn` option for a new mainland account login.
 It selects both the password route and the mainland host; `--region` alone
-does not. See the [mainland listener guide](channel99.md#mainland-china-accounts)
-for an interactive example, token storage and the live validation checklist.
+does not. Omit `--login-api` for automatic selection. Only `v3` and `v4`
+can be pinned for this brand. A saved token restores the brand, not the
+password version.
+
+- [Check rollout or compare account spellings](auth/mainland-china.md#diagnostics-without-login)
+  without signing in. The rollout result is a prediction, not a login test.
+- [Check password login without push](auth/mainland-china.md#check-login-without-push)
+  with hidden prompts in Python. The CLI's `pagelist` also fetches private device data.
+- [Start a mainland listener](channel99.md#mainland-china-accounts) to register
+  for push, save the token and test event delivery. Neither listener can
+  request a mainland trusted-device code interactively.
 
 ### Beans View login
 

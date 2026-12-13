@@ -62,9 +62,12 @@ finally:
 For accounts on `api.ys7.com`, construct `EzvizClient(account, password,
 brand="ezviz-cn")`; setting `url=` alone does not select the mainland
 login protocol. Use a separate private token store. The saved token restores
-the brand, not a legacy password-version override. See [mainland login and
-push](channel99.md#mainland-china-accounts) for rollout-based route selection and trusted-device
-verification limits.
+the brand, not a password-version override. A fresh `client.login()` tests
+[sign-in and discovery without push](auth/mainland-china.md#check-login-without-push).
+For notifications, start with [`enable_channel99()`](channel99.md#mainland-china-accounts)
+instead. Mainland [trusted-device verification](auth/mainland-china.md#trusted-device-verification)
+requires an explicit request and completion on the same client, not the
+international MFA example above.
 
 ### Beans View accounts
 

@@ -61,7 +61,7 @@ the Python client does not read or write the CLI token file automatically.
 - CLI token writes are atomic and owner-only where supported. Protect the parent
   directory and use appropriate host permissions/ACLs; exported tokens contain secrets.
 - The international default is `apiieu.ezvizlife.com`. For mainland China, use
-  [the explicit mainland profile](channel99.md#mainland-china-accounts) instead. For other
+  [the explicit mainland profile](auth/mainland-china.md) instead. For other
   regions, set `-r/--region` before the command when needed. A saved token retains its own API
   routing; a region flag is not an account migration tool.
 - Push migration requires account credentials/MFA, the complete persisted token

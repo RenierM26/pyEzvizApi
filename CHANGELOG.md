@@ -38,6 +38,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Allow [per-device switch routes](docs/selfhosted.md#per-device-switch-routes)
   on the Husky settings trial. Each additional switch ID must be configured
   with its expected result domain. No automatic writes or cloud calls.
+- Add [offline H80x DAS diagnostics](docs/selfhosted.md#inspecting-h80x-captures-offline)
+  to recognize 85 direction-specific topics and inspect the structure of
+  already decoded messages without exposing values or enabling commands.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.

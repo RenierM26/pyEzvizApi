@@ -97,6 +97,63 @@ handshake, DAS session, commands, pushed state and restart recovery were also
 verified live against a CS-T30 on a LAN without internet access. For
 Husky validation and limitations, see below. Other models are unqualified.
 
+## Inspecting H80x captures offline
+
+Use `pyezvizapi.selfhosted.diagnostics` to compare the structure of device
+DAS messages, not the phone's Channel-99 notifications. These helpers run
+only when called. They do not start a server, change authentication, update
+`DeviceState` or enable a command.
+
+`h80x_route` works on a topic alone, even when the body is encrypted.
+Supply the direction and sub-serial from the connection. Numeric topics
+from the device do not identify it. Unknown routes, extra path components
+and mismatched device prefixes return `None`.
+
+```python
+from pyezvizapi.selfhosted import codec
+from pyezvizapi.selfhosted.diagnostics import h80x_route, inspect_h80x_publish
+
+serial = "Z00000001"  # Synthetic example
+topic = f"/iot/{serial}/global/0/basic/shadow/set"
+assert h80x_route(topic, subserial=serial, direction="to_device") == "iot/basic/shadow/set"
+
+# In an offline analysis use the DevicePublish returned by codec.decode_publish
+# for an already authenticated session. This example uses a synthetic body.
+packet = codec.DevicePublish(
+    topic, 0, None, None, {}, b'{"state":{"desired":{"value":{"enable":true}}}}'
+)
+shape = inspect_h80x_publish(packet, subserial=serial, direction="to_device")
+assert shape is not None and "$.state.desired.value.enable:boolean" in shape.fields
+```
+
+Use `direction="from_device"` for the other side of the connection.
+Inspect the returned shape, **not the original packet**, which contains
+identifiers and plaintext. JSON paths distinguish objects, arrays and
+scalar types. XML paths use `@` for attributes; repeated elements stay
+in order. A JSON object or array inside an XML `Value` is expanded.
+Unrecognized names become `?` and their contents are omitted. No field
+values, arbitrary keys, serials, resource IDs or sequence numbers are returned.
+
+The [offline fixtures](../tests/selfhosted/test_h80x_diagnostics.py) show
+how to distinguish a single shadow object from an array, a direct patrol
+path from a wrapped one, and a panorama progress reply with repeated
+`Picl` entries from a result-only reply. The inspector preserves the
+structure it receives rather than requiring one of those layouts.
+
+Sixteen sensitive or unrelated routes are header-only (`format="omitted"`).
+Unsupported or malformed bodies, duplicate JSON keys and bodies exceeding
+16 KiB, 12 nesting levels or 256 projected fields return `format="unparsed"`
+with no partial fields. Only integer `MsgType` 1 and 2 yield `report` and
+`reply` hints; otherwise the role is `unknown`.
+
+One H80x Dual capture supplied **544 headers on 85 direction-specific
+routes** (28 to the device, 57 from it). The bodies were encrypted.
+Examples and tests use synthetic bodies informed by LC1C and Husky field
+names, not confirmed H80x schemas. Keep shadow set, set reply and report
+separate; do not infer a lens from domain 7000. A matching shape is not
+a successful write. Verify the request, same-session reply with matching
+sequence, and an independent report or read-back separately.
+
 ## Choosing a device profile
 
 Choose one profile per device with `profiles={serial: DeviceProfile.HUSKY}`

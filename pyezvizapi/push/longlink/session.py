@@ -43,6 +43,7 @@ class Channel99Session:
         on_message: Callable[[bytes], None],
         *,
         prepare: Callable[[], tuple[str, int] | None] | None = None,
+        closed: Event | None = None,
         is_current: Callable[[], bool] | None = None,
         recover_auth: Callable[[Callable[[], bool]], tuple[str, int] | None] | None = None,
     ) -> None:
@@ -56,7 +57,8 @@ class Channel99Session:
         self.recover_auth = recover_auth
         self.is_current = is_current or (lambda: True)
         self._lock = Lock()
-        self._closed = Event()
+        # Share cancellation with the owner's HTTP registration wait.
+        self._closed = closed if closed is not None else Event()
         self.ready = Event()
         self.last_connect_reason: int | None = None
         self.last_subscribe_reasons: list[int] | None = None

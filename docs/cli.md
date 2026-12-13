@@ -10,6 +10,22 @@ Use `pyezvizapi --help`, `pyezvizapi camera --help`, and
 `pyezvizapi stream local-sdk-dump --help` for the installed version's full flags.
 `python -m pyezvizapi` is an equivalent entry point.
 
+### Mainland China login
+
+Use the global `--brand ezviz-cn` option for a new mainland account login.
+It selects both the password route and the mainland host; `--region` alone
+does not. Omit `--login-api` for automatic selection. Only `v3` and `v4`
+can be pinned for this brand. A saved token restores the brand, not the
+password version.
+
+- [Check rollout or compare account spellings](auth/mainland-china.md#diagnostics-without-login)
+  without signing in. The rollout result is a prediction, not a login test.
+- [Check password login without push](auth/mainland-china.md#check-login-without-push)
+  with hidden prompts in Python. The CLI's `pagelist` also fetches private device data.
+- [Start a mainland listener](channel99.md#mainland-china-accounts) to register
+  for push, save the token and test event delivery. Neither listener can
+  request a mainland trusted-device code interactively.
+
 ### Beans View login
 
 Select the account brand **before** the command, and use a fresh private
@@ -22,7 +38,7 @@ pyezvizapi --token-file beansview.json --save-token devices status
 
 The second command restores the brand from the saved token. Existing
 unmarked tokens are EZVIZ tokens. Use the normal `--region` option if
-needed; choosing a brand does not choose a region.
+needed; Beans View keeps the international default region.
 
 For push, run the listener in a private directory. On the first run the
 standalone listener prompts for credentials without putting the password on the

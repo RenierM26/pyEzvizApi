@@ -25,7 +25,10 @@ class FakeClient:
         self.token = token
         self.login_calls: list[int | None] = []
         self.closed = False
-        self.exported_token = {"session_id": "new-session", "api_url": url}
+        self.exported_token = {
+            "session_id": "new-session",
+            "api_url": url or "apiieu.ezvizlife.com",
+        }
         self.device_infos = {"CAM123": {"deviceInfos": {"name": "Front"}}}
         self.cloud_videos_request: dict[str, Any] = {}
         self.cloud_video_details_request: dict[str, Any] = {}

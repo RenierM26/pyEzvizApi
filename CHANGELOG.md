@@ -7,6 +7,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
+  for password login, refresh and Channel-99 registration. Select the login form
+  from the app's three rollout flags and support explicitly requested trusted-device
+  codes in the Python API. A [live Y3000FVX test](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362)
+  confirmed explicit v3 login and Channel-99 callbacks. Doorbell and package
+  events remain unverified.
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.
@@ -33,6 +39,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   fresh snapshot after an update instead of retaining a live state object.
 
 ### Fixed
+
+- Stop CLI account commands before login when their token file cannot be read
+  as a nonempty JSON object; an unreadable snapshot is not a fresh login.
 
 - Recover international EZVIZ Channel-99 sessions once after supported long-link
   authentication refusals, retaining saved device keys and avoiding redundant

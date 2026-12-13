@@ -12,6 +12,126 @@ old registration endpoint. Existing polling/API operations remain available.
 The pinned `ha-ezviz` consumer has not implemented these prerequisites; see
 [HA consumer status](home-assistant.md). CLI migration does not migrate HA storage.
 
+## Mainland China accounts
+
+Use `--brand ezviz-cn` for accounts on `api.ys7.com`. If you only want to
+[check sign-in without push](auth/mainland-china.md#check-login-without-push),
+do **not** start a listener. Both listeners opt into Channel-99 during login,
+before they connect to MQTT. A regular login is not a prerequisite.
+
+### Start and restart the listener
+
+For the first run, choose a **new** token filename in a private directory.
+The standalone listener prompts for credentials and writes received events
+to the terminal and `mqtt_messages.jsonl`. Keep the token and logs private.
+This command selects the [login form automatically](auth/mainland-china.md#how-the-sdk-chooses-a-login-form):
+
+```bash
+python -m pyezvizapi.cli.mqtt_listener --brand ezviz-cn --token-file mainland-push.json
+```
+
+For a planned v3 test, add `--login-api v3` to that command **before** the
+first run. Do not switch routes after a [login refusal](auth/mainland-china.md#interpreting-a-refusal).
+A saved session takes precedence over password login; a version flag does not
+force a fresh attempt.
+
+Stop with Ctrl+C. On the same installation, reuse the saved push token
+without supplying a username or password:
+
+```bash
+pyezvizapi --token-file mainland-push.json mqtt
+```
+
+For Python consumers, use the same [durable token callback and shutdown
+procedure](#migrating-a-login) as other accounts:
+
+```python
+client = EzvizClient(account, password, brand="ezviz-cn", on_token_updated=save_token)
+client.enable_channel99()
+listener = client.get_mqtt_client(on_message_callback=on_event)
+listener.connect()
+```
+
+Here `save_token` must synchronously persist the **entire** snapshot in private
+storage and `on_event` is your callback. On shutdown, call `listener.stop()`
+before `client.close_session()`. Use a separate token store, not a token or
+push keys copied from the phone or an international account. A saved mainland
+token restores its own profile. Regular HTTP login does **not** opt into push.
+
+### Mainland registration
+
+1. **Sign in.** A fresh `enable_channel99()` sends `pushRegisterJson` in the
+   password POST. Migrating an ordinary session requires fresh credentials;
+   changing headers or editing a token is not enough. The app and SDK use
+   the same [login and push header omissions](auth/mainland-china.md#android-and-sdk-request-differences).
+2. **Discover the push service.** The SDK saves the session before discovery.
+   Channel-99 needs a valid `pushDasDomain`; `pushDasPort` defaults to `8666`
+   only when absent. The legacy `pushAddr` alone is not enough. An ordinary
+   login can succeed without a usable push endpoint.
+3. **Update registration only if needed.** Login and refresh already include
+   the initialized app's numeric `[{"channel":99}]`. A matching saved value
+   skips the form-encoded `PUT /v3/push/token`, so not seeing a PUT is normal.
+   An older string value (`[{"channel":"99"}]`) migrates on the next successful
+   push-enabled refresh or update. The SDK does not register phone-vendor tokens.
+4. **Connect and subscribe.** The worker negotiates keys with the push service
+   (LBS), then connects to the MQTT broker and subscribes. Mainland and
+   international EZVIZ share the `ys7` topic format, not saved credentials.
+
+If the registration PUT returns HTTP 2xx with `meta.code=404`, the worker
+waits five seconds and retries once, unless stopped or the session changes.
+An HTTP 404 or a second business 404 is a registration failure. This retry
+does not repeat the password login or apply to other brands.
+
+**If discovery fails after login**, keep the saved push token. On a token-only
+restart the CLI refreshes the session. A successful mainland push refresh
+drops an invalid cached endpoint, saves the rotated credentials and requests
+discovery again if needed. In Python, call `client.login()` on the restored
+push client before starting the listener. Calling `connect()` directly with
+a malformed saved endpoint still fails validation. Do not delete the token
+or copy a phone's keys to work around discovery errors.
+
+### Verify delivery and phone coexistence
+
+The standalone CLI's `Listening for MQTT messages...` line means the worker
+started, **not** that the broker accepted the subscription. In Python, check
+`listener.raise_if_failed()` periodically and inspect
+`listener.get_push_diagnostics()["state"]`. A state of `"connected"` requires
+a matching successful [subscription acknowledgement](#broker-setup-failures).
+It does not prove that a particular device sends events.
+
+In a [live Y3000FVX test on `404586a`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362),
+explicit v3 login included Channel-99 registration. No separate registration
+PUT was needed. Service discovery, the LBS handshake, MQTT connection and
+subscription acknowledgement succeeded. The SDK received **five callbacks
+from the lock in 90 seconds**. The official app stayed signed in and continued
+receiving notifications during that window.
+
+The app recorded an unanswered doorbell call alongside other activity. The
+observer could not match a callback to the press, and no package event was
+triggered. This confirms connectivity, not delivery or classification of
+either event. Saved-session restart and longer-term coexistence with the app
+still need live testing.
+
+To check individual events on a lock you own:
+
+1. Press the doorbell once without answering or unlocking. Test package
+   detection separately. Compare each action with the app's notifications
+   and the SDK callbacks **before filtering**. Record relative timing and
+   numeric event codes, including zero. Repeat with the app in the foreground
+   and in the background.
+2. Stop the listener, [restart from the saved token](#start-and-restart-the-listener)
+   and repeat. A quiet listener alone cannot tell you which stage failed.
+3. Report the SDK revision, login mode, last confirmed stage and event kinds.
+   For callbacks, share only [sanitized fields](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7675074882)
+   such as relative timing, message family, numeric codes and whether an ID
+   was present. Keep tokens, topics, raw payloads and identifiers private.
+
+**Transport limits.** Login, discovery and registration use HTTPS. The SDK's
+native LBS and MQTT connections use TCP without TLS. It verifies keyed
+handshake responses and decrypts event payloads, but does not verify a
+separate authentication tag for each notification. Do not treat a received
+event alone as authorization for a security-sensitive action.
+
 ## Beans View
 
 Channel 99 is opt-in for a Beans View account. Start with

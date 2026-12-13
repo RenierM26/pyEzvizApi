@@ -31,7 +31,7 @@ from xml.etree.ElementTree import ParseError
 from pyezvizapi.constants import SoundMode
 
 from . import _settings, codec
-from ._settings import MotionDetectionArea
+from ._settings import DevicePlan, MotionDetectionArea
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -122,9 +122,10 @@ class DeviceState:
     motion_sensitivity: int | None = None
     alarm_tone: SoundMode | None = None
     switches_by_domain: Mapping[tuple[int, int], bool] = field(default_factory=dict, repr=False)
-    reported_settings: Mapping[tuple[int, str], int | Mapping[str, int]] = field(
+    reported_settings: Mapping[tuple[int, str], _settings.SettingValue] = field(
         default_factory=dict, repr=False
     )
+    reported_plans: Mapping[tuple[int, int], DevicePlan] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "switches", MappingProxyType(dict(self.switches)))
@@ -134,6 +135,7 @@ class DeviceState:
             self, "switches_by_domain", MappingProxyType(dict(self.switches_by_domain))
         )
         object.__setattr__(self, "reported_settings", _freeze_json(self.reported_settings))
+        object.__setattr__(self, "reported_plans", MappingProxyType(dict(self.reported_plans)))
 
 
 @dataclass
@@ -149,7 +151,8 @@ class _DeviceState:
     motion_sensitivity: int | None = None
     alarm_tone: SoundMode | None = None
     switches_by_domain: dict[tuple[int, int], bool] = field(default_factory=dict)
-    reported_settings: dict[tuple[int, str], int | Mapping[str, int]] = field(default_factory=dict)
+    reported_settings: dict[tuple[int, str], _settings.SettingValue] = field(default_factory=dict)
+    reported_plans: dict[tuple[int, int], DevicePlan] = field(default_factory=dict)
 
     def apply_settings_report(self, topic: tuple[int, int], body: bytes) -> bool:
         """Merge only reported values. An empty or partial report is not a reset."""
@@ -170,13 +173,13 @@ class _DeviceState:
             if all(self.switches_by_domain.get(k) == v for k, v in changes.items()):
                 return False
             self.switches_by_domain.update(changes)
+        elif topic in _settings.PLAN_REPORTS:
+            kind, plan = _settings.parse_plan(body, self.subserial, domain)
+            if self.reported_plans.get((domain, kind)) == plan:
+                return False
+            self.reported_plans[domain, kind] = plan
         else:
-            if topic == _settings.SHADOW_REPORT:
-                key = (2000, "AlarmSpan")
-                value: int | Mapping[str, int] = _settings.parse_alarm_span(body)
-            else:
-                name, value = _settings.parse_status_report(body, self.subserial, domain)
-                key = (domain, name)
+            key, value = _settings.parse_setting(topic, body, self.subserial)
             if self.reported_settings.get(key) == value:
                 return False
             self.reported_settings[key] = value
@@ -341,6 +344,7 @@ class SelfHostedServer:
             alarm_tone=state.alarm_tone,
             switches_by_domain=state.switches_by_domain,
             reported_settings=state.reported_settings,
+            reported_plans=state.reported_plans,
         )
 
     @property
@@ -684,6 +688,7 @@ class SelfHostedServer:
                 state.switches.clear()
                 state.switches_by_domain.clear()
                 state.reported_settings.clear()
+                state.reported_plans.clear()
                 state.motion_sensitivity = None
                 state.alarm_tone = None
             state.connected = True

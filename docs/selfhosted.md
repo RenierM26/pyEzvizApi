@@ -262,12 +262,16 @@ if state.connected:
     switch = state.switches_by_domain.get((2000, 303))
     light = state.reported_settings.get((2000, "Alarm_Light"))
     span = state.reported_settings.get((2000, "AlarmSpan"))
+    day_night = state.reported_settings.get((3100, "device_ICR_DSS"))
+    recording = state.reported_plans.get((3200, 1))
+    if recording is not None:
+        first_day = recording.days[0]  # eight (begin, end) pairs
 ```
 
-No query or operation code is needed for these two read-only mappings.
-Missing keys mean unknown. Empty and partial reports do not clear previous
-values. Fetch a fresh snapshot after an update; both mappings reset on
-reconnect.
+These three read-only mappings use reports the device sends on its own.
+No query or operation code is needed. Missing keys mean unknown. A partial
+report does not clear unrelated values. Fetch a fresh snapshot after an
+update; all three mappings reset on reconnect.
 
 - `switches_by_domain[(domain, switch_id)]` holds channel-0 booleans from
   `/<domain>/12355` on 1100, 2000, 3100, 3200, 3600 and 3999. The existing
@@ -275,21 +279,46 @@ reconnect.
   ID does not establish hardware support or enable writes. The only switch
   command here remains the status LED.
 - `reported_settings[(domain, name)]` holds an integer or a read-only
-  mapping of integer fields from `/<domain>/12382`. Only the names below
-  with their observed field sets are accepted. For example, the
-  `luminance` field of `Alarm_Light` is separate from switch 303.
+  mapping of fields. For `/<domain>/12382`, only the names below with
+  their observed field sets are accepted. The values are integers except
+  for the `HH:MM` strings `autoTimeBegin` and `autoTimeEnd` alongside
+  `mode` and `sensitivity` in `device_ICR_DSS`. The `luminance` field of
+  `Alarm_Light` is separate from switch 303.
 - `/1002/10` is a device push, not a getter. The channel-0 `AlarmSpan`
   decimal string is exposed as an integer under its reported business
   domain, 2000. Do not assume it is the cloud notification cooldown.
+- Three other reports populate `reported_settings`: `/1100/12315` supplies
+  `AutoOnline` (`Enable`), `/2000/12343` supplies global `DEFENCE` (`Status`),
+  and `/1100/12339` supplies `STORAGE` (`FormatingRate`, spelled as sent).
+  This last field is formatting progress (0–100), not disk inventory or health.
 
 | Domain | Accepted `12382` names |
 | --- | --- |
 | 1100 | `ChimeMusic` |
 | 2000 | `Alarm_DetectHumanCar`, `Alarm_Light`, `CustomVoice_Volume` |
-| 3100 | `Auto_night_vision`, `NightVision_Model`, `display_mode`, `image_para`, `inverse_mode`, `video_para` |
+| 3100 | `Auto_night_vision`, `NightVision_Model`, `device_ICR_DSS`, `display_mode`, `image_para`, `inverse_mode`, `video_para` |
 | 3200 | `Record_Mode` |
 | 3300 | `talkMode` |
 | 3999 | `Battery_WorkStatus`, `ICR`, `Route_LinkageStatus` |
+
+### Reading device plans
+
+`reported_plans[(domain, plan_type)]` holds immutable `DevicePlan` snapshots
+from `/<domain>/12366` for actor `D`, channel 0. A plan's `enabled` flag
+describes the schedule, not the current setting. For example, the defence
+plan and the current `DEFENCE` status can differ.
+
+| Domain | Observed plan types | Other fields |
+| --- | --- | --- |
+| 3200 | 1 (recording) | No event type or force flag |
+| 1100 | 4 (sleep) | `event_type=0` and a boolean `force` |
+| 2000 | 2 (defence), 5 (unmanned alarm), 7 (custom voice), 8 (light linkage), 11 (security lighting) | `event_type=0`, no force flag |
+
+Absent fields are `None`. The seven `days` follow wire weekday indices
+0–6. Recording keeps all eight time pairs per day, including duplicates,
+unpadded strings and end times such as `24:0`. For the other six plans
+only weeks with seven empty days have been observed and are accepted.
+An empty day alone does not mean the plan is disabled.
 
 The grid format and reports were identified in archived traffic from one
 cloud-connected Husky. The new reads have been tested offline, not on a

@@ -58,6 +58,21 @@ def paths(sent):
     return [(r.method, urlsplit(r.url).path) for r in sent]
 
 
+def assert_mainland_login_headers(request, *, push):
+    headers = request.headers
+    for name in ("customno", "language", "lang", "ssid"):
+        assert name not in headers
+    assert headers["clientType"] == "3"
+    assert headers["clientNo"] == "web_site"
+    assert headers["clientVersion"] == "7.9.9.261119"
+    assert headers["appId"] == "ys7"
+    assert headers["featureCode"] == FEATURE
+    if push:
+        assert "sessionId" not in headers
+    else:
+        assert headers["sessionId"] == ""
+
+
 @pytest.mark.parametrize("push", [True, False], ids=["channel99", "ordinary"])
 def test_mainland_login_and_restart_rotate_on_same_origin(wire, push, monkeypatch):
     sent, replies = wire
@@ -76,7 +91,8 @@ def test_mainland_login_and_restart_rotate_on_same_origin(wire, push, monkeypatc
         ("POST", "/v3/users/login/v4"),
         ("GET", "/v3/configurations/system/info"),
     ]
-    form = parse_qs(sent[1].body)
+    assert_mainland_login_headers(sent[1], push=push)
+    form = parse_qs(sent[1].body, keep_blank_values=True)
     digest, epoch = decrypt_login_password(form.pop("password")[0]).split(",")
     assert digest == DIGEST and epoch.isdigit()
     registration = {"pushRegisterJson": ['[{"channel":"99"}]']} if push else {}
@@ -84,6 +100,7 @@ def test_mainland_login_and_restart_rotate_on_same_origin(wire, push, monkeypatc
     assert decrypt_login_password(account) == "account"
     assert form == {
         "encrypted": ["1"],
+        "bizType": [""],
         "featureCode": [FEATURE],
         "msgType": ["1"],
         "cuName": ["SGFzc2lv"],
@@ -145,17 +162,36 @@ def test_mainland_account_matches_android_trim_only(wire, version, account):
     assert not client.export_token()["session_id"]
 
 
-def test_explicit_mainland_v3_is_one_digest_request_without_public_key(wire, monkeypatch):
+@pytest.mark.parametrize("push", [False, True], ids=["ordinary", "channel99"])
+def test_explicit_mainland_v3_is_one_digest_request_without_public_key(wire, monkeypatch, push):
     monkeypatch.setattr("pyezvizapi.client.check_rollout", lambda **_: pytest.fail("v3 rollout"))
     sent, replies = wire
     replies.extend([OK, SERVICES])
-    client = EzvizClient("account", "password", brand="ezviz-cn", login_api="v3")
-    client.login()
+    client = EzvizClient(
+        "account", "password", brand="ezviz-cn", login_api="v3", feature_code=FEATURE
+    )
+    if push:
+        client.enable_channel99()
+    else:
+        client.login()
     assert paths(sent) == [
         ("POST", "/v3/users/login/v3"),
         ("GET", "/v3/configurations/system/info"),
     ]
-    assert parse_qs(sent[0].body)["password"] == [DIGEST]
+    assert_mainland_login_headers(sent[0], push=push)
+    assert parse_qs(sent[0].body, keep_blank_values=True) == {
+        "account": ["account"],
+        "password": [DIGEST],
+        "featureCode": [FEATURE],
+        "msgType": ["1"],
+        "bizType": [""],
+        "cuName": ["SGFzc2lv"],
+        **({"pushRegisterJson": ['[{"channel":"99"}]']} if push else {}),
+    }
+    # Only the login POST should omit inherited headers, not the next call.
+    assert sent[1].headers["sessionId"] == "first"
+    for name in ("customno", "language", "lang", "ssid"):
+        assert name in sent[1].headers
 
 
 @pytest.mark.parametrize(
@@ -425,7 +461,10 @@ def test_mainland_route_precedence_from_one_batch(monkeypatch, wire, flags, pin,
         ([("GET", "/v3/users/publickey")] if version == "v4" else [])
         + [("POST", f"/v3/users/login/{version}")]
     )
-    form = parse_qs(sent[-1].body)
+    for name in ("customno", "language", "lang", "ssid"):
+        assert name not in sent[-1].headers
+    form = parse_qs(sent[-1].body, keep_blank_values=True)
+    assert form["bizType"] == [""] and "smsCode" not in form
     if wrapped:
         assert decrypt_login_password(form["account"][0]) == "account"
         assert form["encrypted"] == ["1"]

@@ -1090,12 +1090,13 @@ class EzvizClient:
     ) -> JsonDict:
         """Construct one regional credential request, including a freshly fetched key."""
         credentials: Mapping[str, str | None]
-        if self._token.get("brand") == "ezviz-cn":
+        mainland = self._token.get("brand") == "ezviz-cn"
+        if mainland:
             endpoint, credentials = self._mainland_login_credentials(mainland_route)
         else:
             endpoint, credentials = self._login_credentials()
         # LoginRequestInfo defaults to SMS (1) on mainland, even before a code.
-        initial_msg_type = "1" if self._token.get("brand") == "ezviz-cn" else "0"
+        initial_msg_type = "1" if mainland else "0"
         payload = {
             **credentials,
             "featureCode": self.feature_code,
@@ -1118,6 +1119,11 @@ class EzvizClient:
                 "post",
                 url=f"https://{self._token['api_url']}{endpoint}",
                 allow_redirects=False,
+                # VideoGo login omits these shared defaults. None removes them
+                # from this request only, leaving the session intact for discovery.
+                headers=dict.fromkeys(("customno", "language", "lang", "ssid"))
+                if mainland
+                else None,
                 data=payload,
                 timeout=bounded_request_timeout(self._timeout),
             )

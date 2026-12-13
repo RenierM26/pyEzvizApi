@@ -74,12 +74,13 @@ or handling challenges; use a separate application flow for verification.
 - **Rate limit or lockout**: stop. Do not cycle through account spellings,
   client profiles or login versions.
 
-[Issue #507](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7614741689)
-reproduced `1226` on an earlier SDK revision with **no** `pushRegisterJson`.
-No discovery, push-token update or MQTT connection took place. The reporter's
-[working v3 probe](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7576430385)
-used `clientType: 1` and `msgType=0`. Pinning v3 in the SDK changes the
-route but keeps `clientType: 3` and `msgType=1`. The cause of the refusal is still unconfirmed.
+In [issue #507](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7614741689),
+an earlier SDK revision returned `1226` even without `pushRegisterJson`, before
+discovery or MQTT. In a [live retest on `404586a`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362),
+the same reporter successfully signed in and completed discovery **both with
+and without Channel-99** using `login_api="v3"`. The SDK kept `clientType: 3`
+and `msgType=1`. The test did not cover automatic route selection or
+trusted-device approval. The cause of the earlier refusal remains unknown.
 
 For a support report, share the SDK revision, selected mode (default or pinned),
 stage, exception type and numeric codes. Do not post account details, tokens,
@@ -214,4 +215,5 @@ The account interceptor (`com.videogo.http.core.client.CommonParamInterceptor`)
 is distinct from the embedded player interceptor that sets `customno`. The SDK
 omits `customno`, `language`, `lang` and `ssid` on the mainland password POST
 and push-token PUT only. It does not clear shared headers for refresh or
-discovery. These differences do not establish a fix for `1226`.
+discovery. The live retest did not isolate the effect of `customno` or any
+other individual header.

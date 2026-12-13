@@ -99,21 +99,32 @@ started, **not** that the broker accepted the subscription. In Python, check
 a matching successful [subscription acknowledgement](#broker-setup-failures).
 It does not prove that a particular device sends events.
 
-For a live test on a lock you own, such as the Y3000FVX in
-[issue #507](https://github.com/RenierM26/pyEzvizApi/issues/507):
+In a [live Y3000FVX test on `404586a`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362),
+explicit v3 login included Channel-99 registration. No separate registration
+PUT was needed. Service discovery, the LBS handshake, MQTT connection and
+subscription acknowledgement succeeded. The SDK received **five callbacks
+from the lock in 90 seconds**. The official app stayed signed in and continued
+receiving notifications during that window.
 
-1. Trigger one doorbell press and one package event. Record each event kind
-   separately for the SDK and the official app, with the app in the foreground
+The app recorded an unanswered doorbell call alongside other activity. The
+observer could not match a callback to the press, and no package event was
+triggered. This confirms connectivity, not delivery or classification of
+either event. Saved-session restart and longer-term coexistence with the app
+still need live testing.
+
+To check individual events on a lock you own:
+
+1. Press the doorbell once without answering or unlocking. Test package
+   detection separately. Compare each action with the app's notifications
+   and the SDK callbacks **before filtering**. Record relative timing and
+   numeric event codes, including zero. Repeat with the app in the foreground
    and in the background.
 2. Stop the listener, [restart from the saved token](#start-and-restart-the-listener)
    and repeat. A quiet listener alone cannot tell you which stage failed.
-3. Report only the SDK revision, login mode, last confirmed stage, numeric
-   status codes and event kinds. Keep tokens, topics, payloads and device
-   identifiers private.
-
-Offline tests cover request construction, session recovery and synthetic
-events. Live mainland login, trusted-device approval, lock-event delivery
-and coexistence with the official phone app remain unverified.
+3. Report the SDK revision, login mode, last confirmed stage and event kinds.
+   For callbacks, share only [sanitized fields](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7675074882)
+   such as relative timing, message family, numeric codes and whether an ID
+   was present. Keep tokens, topics, raw payloads and identifiers private.
 
 **Transport limits.** Login, discovery and registration use HTTPS. The SDK's
 native LBS and MQTT connections use TCP without TLS. It verifies keyed

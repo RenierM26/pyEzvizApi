@@ -263,9 +263,11 @@ if state.connected:
     light = state.reported_settings.get((2000, "Alarm_Light"))
     span = state.reported_settings.get((2000, "AlarmSpan"))
     day_night = state.reported_settings.get((3100, "device_ICR_DSS"))
+    voices = state.reported_settings.get((3999, "CustomVoice"))
+    storage = state.reported_settings.get((1100, "STORAGE"))
     recording = state.reported_plans.get((3200, 1))
     if recording is not None:
-        first_day = recording.days[0]  # eight (begin, end) pairs
+        first_day = recording.days[0]  # up to eight (begin, end) pairs
 ```
 
 These three read-only mappings use reports the device sends on its own.
@@ -280,17 +282,27 @@ update; all three mappings reset on reconnect.
   command here remains the status LED.
 - `reported_settings[(domain, name)]` holds an integer or a read-only
   mapping of fields. For `/<domain>/12382`, only the names below with
-  their observed field sets are accepted. The values are integers except
-  for the `HH:MM` strings `autoTimeBegin` and `autoTimeEnd` alongside
-  `mode` and `sensitivity` in `device_ICR_DSS`. The `luminance` field of
-  `Alarm_Light` is separate from switch 303.
+  their specific field sets are accepted. The values exposed for these
+  names are integers except for the `HH:MM` strings `autoTimeBegin` and
+  `autoTimeEnd` alongside `mode` and `sensitivity` in `device_ICR_DSS`.
+  The `luminance` field of `Alarm_Light` is separate from switch 303.
+- `CustomVoice` exposes only `{"count": n}` for up to three entries. An empty
+  list is a known zero; no report means unknown. Names, URLs and creation
+  times are not retained. This is separate from `CustomVoice_Volume`.
 - `/1002/10` is a device push, not a getter. The channel-0 `AlarmSpan`
   decimal string is exposed as an integer under its reported business
   domain, 2000. Do not assume it is the cloud notification cooldown.
-- Three other reports populate `reported_settings`: `/1100/12315` supplies
-  `AutoOnline` (`Enable`), `/2000/12343` supplies global `DEFENCE` (`Status`),
-  and `/1100/12339` supplies `STORAGE` (`FormatingRate`, spelled as sent).
-  This last field is formatting progress (0–100), not disk inventory or health.
+- `/2000/12343` supplies global `DEFENCE` (`Status`). `/1100/12315` supplies
+  `AutoOnline`: when `Enable` is 1, `Date` contains seven days of up to four
+  `(On, Off)` pairs each, in wire order. A disabled report replaces the
+  previous week with just `{"Enable": 0}`. This is not the sleep plan.
+- `/1100/12339` supplies `STORAGE`: `FormatingRate` (wire spelling) is
+  formatting progress from 0 to 100. When present, `Storage` is a tuple of
+  read-only mappings with one-based `Index`, raw `Type`, `Capacity`, `Status`
+  and `HealthLevel` (`None` for -1). No capacity unit or status label is
+  inferred. Card IDs and recording timestamps are discarded. A progress-only
+  report replaces the prior storage snapshot without a `Storage` key:
+  inventory is unknown, not necessarily empty.
 
 | Domain | Accepted `12382` names |
 | --- | --- |
@@ -299,12 +311,13 @@ update; all three mappings reset on reconnect.
 | 3100 | `Auto_night_vision`, `NightVision_Model`, `device_ICR_DSS`, `display_mode`, `image_para`, `inverse_mode`, `video_para` |
 | 3200 | `Record_Mode` |
 | 3300 | `talkMode` |
-| 3999 | `Battery_WorkStatus`, `ICR`, `Route_LinkageStatus` |
+| 3999 | `Battery_WorkStatus`, `CustomVoice`, `ICR`, `Route_LinkageStatus` |
 
 ### Reading device plans
 
-`reported_plans[(domain, plan_type)]` holds immutable `DevicePlan` snapshots
-from `/<domain>/12366` for actor `D`, channel 0. A plan's `enabled` flag
+`reported_plans[(domain, plan_type)]` holds an immutable `DevicePlan` or
+`None` for a placeholder from `/<domain>/12366` (actor `D`, channel 0).
+A plan's `enabled` flag
 describes the schedule, not the current setting. For example, the defence
 plan and the current `DEFENCE` status can differ.
 
@@ -312,17 +325,29 @@ plan and the current `DEFENCE` status can differ.
 | --- | --- | --- |
 | 3200 | 1 (recording) | No event type or force flag |
 | 1100 | 4 (sleep) | `event_type=0` and a boolean `force` |
-| 2000 | 2 (defence), 5 (unmanned alarm), 7 (custom voice), 8 (light linkage), 11 (security lighting) | `event_type=0`, no force flag |
+| 2000 | 2 (defence), 5 (unmanned alarm), 7 (custom voice) | `event_type=0`, no force flag |
+| 2000 | 8 (light linkage), 11 (security lighting) | Placeholder only: the mapping value is `None` |
 
-Absent fields are `None`. The seven `days` follow wire weekday indices
-0–6. Recording keeps all eight time pairs per day, including duplicates,
-unpadded strings and end times such as `24:0`. For the other six plans
-only weeks with seven empty days have been observed and are accepted.
-An empty day alone does not mean the plan is disabled.
+The seven `days` follow wire weekday indices 0–6. Each is a tuple of
+`(begin, end)` pairs. Recording allows 0–8 pairs per day; the other schedules
+allow 0–4. Keep duplicates and original clock strings: recording and sleep
+can use unpadded times such as `8:5` and end at `24:0`; the alarm plans use
+`HH:MM`. The sender skips slots with **both** endpoints zero. Midnight alone
+is valid. An empty day does not imply the plan is disabled.
 
-The grid format and reports were identified in archived traffic from one
-cloud-connected Husky. The new reads have been tested offline, not on a
-camera connected to the local server. They do not establish LC1C support.
+Only voice plan 7 has `voice_indices`: use the same weekday and slot
+indices as `days`. The text attached to a slot is discarded. Only sleep has
+a `force` flag. Absent fields are `None`. The Husky can send plans 8 and 11
+without reading actual light configuration, so a present key with value
+`None` records the report but never implies the light is off.
+
+**Evidence limits:** Archived cloud-connected Husky traffic contained the
+grid exchanges, a full recording week, six other plans with empty days,
+an empty voice list, a disabled auto-online report and storage progress.
+Other accepted layouts are based on model-matched Husky firmware (build
+241111) and synthetic tests, not live observations. These reads have not
+been verified on a self-hosted camera and do not establish LC1C support.
+There are no automatic queries or new commands for these passive reports.
 
 ### Hardware checks on one Husky
 
@@ -333,6 +358,5 @@ camera connected to the local server. They do not establish LC1C support.
   intermediate Soft mode and audible behavior were not independently verified.
 
 Neither trial produced a separate settings report on the local connection.
-Both snapshot fields remained `None`. The report parsers use XML layouts
-observed on a cloud-connected Husky and are tested with synthetic messages.
+Both snapshot fields remained `None`. The tests use synthetic messages.
 The test suite needs no cloud credentials, hardware or raw captures.

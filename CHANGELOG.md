@@ -19,8 +19,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   command results from independent reports and reset reported state on reconnect.
 - Extend the [Husky settings trial](docs/selfhosted.md#reading-the-motion-grid)
   with a channel-1 motion grid query and read-only snapshots of switches,
-  named settings (including day/night), alarm span, auto-online, defence,
-  storage formatting progress and device plans. No new writes are enabled.
+  named settings (including day/night), alarm span, defence, auto-online
+  schedules, custom voice counts, storage progress, disk summaries and
+  device plans. No new writes are enabled.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.

@@ -33,7 +33,12 @@ AUTO_ONLINE_REPORT = (1100, 12315)
 DEFENCE_REPORT = (2000, 12343)
 _PLAN_TYPES = {1100: {"4"}, 2000: {"2", "5", "7", "8", "11"}, 3200: {"1"}}
 PLAN_REPORTS = {(domain, 12366) for domain in _PLAN_TYPES}
-SettingValue = int | Mapping[str, int | str]
+_Week = tuple[tuple[tuple[str, str], ...], ...]
+_Disk = Mapping[str, int | None]
+SettingValue = int | Mapping[str, int | str | _Week | tuple[_Disk, ...]]
+_DATES = ("Date",) * 7
+_CLOCK = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+_SHORT_CLOCK = r"(?:[01]?[0-9]|2[0-3]):[0-5]?[0-9]"
 # Only observed, integer-valued Status shapes. An empty set denotes a scalar.
 _STATUS_FIELDS: dict[tuple[int, str], set[str]] = {
     (1100, "ChimeMusic"): {"doorbell", "pir", "volume"},
@@ -272,11 +277,37 @@ def _day_night(raw: str) -> dict[str, int | str]:
         raise ValueError("Unexpected day/night settings")
     for key in ("autoTimeBegin", "autoTimeEnd"):
         clock = value[key]
-        if not isinstance(clock, str) or not re.fullmatch(
-            r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock
-        ):
+        if not isinstance(clock, str) or not re.fullmatch(_CLOCK, clock):
             raise ValueError("Invalid day/night time")
     return value
+
+
+def _decimal(value: str, *, signed: bool = False) -> int:
+    if not re.fullmatch(r"-?[0-9]{1,10}" if signed else r"[0-9]{1,10}", value):
+        raise ValueError("Invalid Husky numeric field")
+    return int(value)
+
+
+def _voice_count(raw: str) -> int:
+    """The Husky checks three slots. Keep no voice labels, URLs or timestamps."""
+    items = _json_value(raw)
+    if not isinstance(items, list) or len(items) > 3:
+        raise ValueError("Invalid custom voice list")
+    indices: set[int] = set()
+    for item in items:
+        if (
+            not isinstance(item, dict)
+            or item.keys() != {"index", "name", "url", "status", "createtime"}
+            or not all(isinstance(value, str) for value in item.values())
+        ):
+            raise ValueError("Invalid custom voice entry")
+        index = _decimal(item["index"])
+        if index in indices:
+            raise ValueError("Repeated custom voice index")
+        indices.add(index)
+        _decimal(item["status"], signed=True)
+        _decimal(item["createtime"], signed=True)
+    return len(items)
 
 
 def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, SettingValue]:
@@ -295,6 +326,8 @@ def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, 
     name = status.attrib["Type"]
     if (domain, name) == (3100, "device_ICR_DSS"):
         return name, _day_night(status.attrib["Value"])
+    if (domain, name) == (3999, "CustomVoice"):
+        return name, {"count": _voice_count(status.attrib["Value"])}
     fields = _STATUS_FIELDS.get((domain, name))
     if fields is None:
         raise ValueError("Unknown Husky status")
@@ -346,7 +379,25 @@ def _flag(value: str) -> bool:
     return value == "1"
 
 
-def _storage_progress(root: ET.Element, subserial: str) -> dict[str, int]:
+def _disk(node: ET.Element, index: int) -> _Disk:
+    _children(node)
+    fields = {"Index", "Type", "Capacity", "Status", "FirstRecordTime", "HealthLevel"}
+    # Never retain CID or FirstRecordTime, even on a valid report.
+    if node.attrib.keys() - {"CID"} != fields or _decimal(node.attrib["Index"]) != index:
+        raise ValueError("Unexpected storage entry")
+    health = _decimal(node.attrib["HealthLevel"], signed=True)
+    if health < -1:
+        raise ValueError("Invalid storage health")
+    return {
+        "Index": index,
+        "Type": _decimal(node.attrib["Type"], signed=True),
+        "Capacity": _decimal(node.attrib["Capacity"], signed=True),
+        "Status": _decimal(node.attrib["Status"], signed=True),
+        "HealthLevel": None if health == -1 else health,
+    }
+
+
+def _storage(root: ET.Element, subserial: str) -> SettingValue:
     _children(root, "DevSerial", "Authorization", "Type", "Params")
     if (
         _text(root[0]) != subserial
@@ -355,12 +406,29 @@ def _storage_progress(root: ET.Element, subserial: str) -> dict[str, int]:
         or root[3].attrib
     ):
         raise ValueError("Unexpected storage report")
-    # The spelling is on the wire. Disk inventory has a different shape.
-    _children(root[3], "FormatingRate")
-    rate = _text(root[3][0])
+    params = root[3]
+    # At most 16 entries, followed by the formatting rate (wire spelling).
+    if not 1 <= len(params) <= 17:
+        raise ValueError("Unexpected storage entry count")
+    _children(params, *(("Storage",) * (len(params) - 1)), "FormatingRate")
+    rate = _text(params[-1])
     if not re.fullmatch(r"[0-9]{1,2}|100", rate):
         raise ValueError("Invalid storage progress")
+    disks = tuple(_disk(node, i) for i, node in enumerate(params[:-1], 1))
+    if disks:
+        return {"FormatingRate": int(rate), "Storage": disks}
+    # Progress alone says nothing about the presence or absence of a card.
     return {"FormatingRate": int(rate)}
+
+
+def _auto_online(root: ET.Element, subserial: str) -> SettingValue:
+    if len(root) < 3 or _text(root[0]) or _text(root[1]) != subserial:
+        raise ValueError("Unexpected auto-online report")
+    enabled = _flag(_text(root[2]))
+    _children(root, "Authorization", "DevSerial", "Enable", *(_DATES if enabled else ()))
+    if enabled:
+        return {"Enable": 1, "Date": _week(root[3:], kind="AutoOnline")}
+    return {"Enable": 0}
 
 
 def _defence(root: ET.Element, subserial: str) -> dict[str, int]:
@@ -391,14 +459,11 @@ def parse_setting(
         return (domain, name), value
     root = _xml(body, "Request")
     if topic == STORAGE_REPORT:
-        return (domain, "STORAGE"), _storage_progress(root, subserial)
+        return (domain, "STORAGE"), _storage(root, subserial)
     if topic == DEFENCE_REPORT:
         return (domain, "DEFENCE"), _defence(root, subserial)
     if topic == AUTO_ONLINE_REPORT:
-        _children(root, "Authorization", "DevSerial", "Enable")
-        if _text(root[0]) or _text(root[1]) != subserial:
-            raise ValueError("Unexpected auto-online report")
-        return (domain, "AutoOnline"), {"Enable": int(_flag(_text(root[2])))}
+        return (domain, "AutoOnline"), _auto_online(root, subserial)
     raise ValueError("Unknown settings report")
 
 
@@ -409,19 +474,48 @@ class DevicePlan:
     enabled: bool
     force: bool | None
     event_type: int | None
-    days: tuple[tuple[tuple[str, str], ...], ...] = field(repr=False)
+    days: _Week = field(repr=False)
+    # Plan 7 only. Mirrors days[weekday][slot] without retaining the voice text.
+    voice_indices: tuple[tuple[int, ...], ...] | None = field(default=None, repr=False)
 
 
-def _interval(slot: ET.Element) -> tuple[str, str]:
-    _children(slot)
-    if slot.attrib.keys() != {"B", "E"}:
-        raise ValueError("Unexpected recording interval")
-    begin, end = slot.attrib["B"], slot.attrib["E"]
-    # Unlike the day/night clock, the plan formatter does not pad hours or minutes.
-    clock = r"(?:[01]?[0-9]|2[0-3]):[0-5]?[0-9]"
-    if not re.fullmatch(clock, begin) or not re.fullmatch(clock + r"|24:0{1,2}", end):
-        raise ValueError("Invalid recording time")
-    return begin, end
+def _voice_index(slot: ET.Element) -> int:
+    match = re.fullmatch(r"index:([0-9]{1,10}) content:.*", slot.attrib["EventArg"])
+    if not match:
+        raise ValueError("Invalid plan voice reference")
+    return int(match[1])
+
+
+def _week(dates: list[ET.Element], *, kind: str) -> _Week:
+    """Decode seven ordered dates. The sender omits unused slots, not dates."""
+    limit = 8 if kind == "1" else 4
+    start_key, end_key = ("On", "Off") if kind == "AutoOnline" else ("B", "E")
+    keys = {start_key, end_key}
+    if kind == "7":
+        keys.add("EventArg")
+    short = kind in {"1", "4", "AutoOnline"}
+    clock = _SHORT_CLOCK if short else _CLOCK
+    day_end = {"24:0", "24:00"} if short else {"24:00"}
+    days = []
+    for weekday, date in enumerate(dates):
+        if date.attrib != {"Weekday": str(weekday)} or len(date) > limit:
+            raise ValueError("Invalid schedule day")
+        _children(date, *(("Plan",) * len(date)))
+        intervals = []
+        for slot in date:
+            _children(slot)
+            if slot.attrib.keys() != keys:
+                raise ValueError("Unexpected schedule interval")
+            begin, end = slot.attrib[start_key], slot.attrib[end_key]
+            if (
+                not re.fullmatch(clock, begin)
+                or (end not in day_end and not re.fullmatch(clock, end))
+                or not (begin + end).strip("0:")  # Both zero, not just a midnight start.
+            ):
+                raise ValueError("Invalid schedule time")
+            intervals.append((begin, end))
+        days.append(tuple(intervals))
+    return tuple(days)
 
 
 def _plan_params(root: ET.Element, subserial: str, kind: str) -> ET.Element:
@@ -441,15 +535,15 @@ def _plan_params(root: ET.Element, subserial: str, kind: str) -> ET.Element:
     return root[-1]
 
 
-def parse_plan(body: bytes, subserial: str, domain: int) -> tuple[int, DevicePlan]:
-    """Accept only the observed selector, actor and full-week layout for each module."""
+def parse_plan(body: bytes, subserial: str, domain: int) -> tuple[int, DevicePlan | None]:
+    """Return the selector and schedule, or None for a known placeholder."""
     root = _xml(body, "Request")
     actor = root.find("Params/Actor")
     if actor is None or (kind := actor.get("PlanType", "")) not in _PLAN_TYPES.get(domain, set()):
         raise ValueError("Unknown device plan")
     params = _plan_params(root, subserial, kind)
     force_tags = ("Force",) if kind == "4" else ()
-    _children(params, "Enable", *force_tags, "Actor", *(("Date",) * 7))
+    _children(params, "Enable", *force_tags, "Actor", *_DATES)
     recording = kind == "1"
     attributes = {"Channel": "0", "PlanType": kind}
     if not recording:
@@ -457,19 +551,23 @@ def parse_plan(body: bytes, subserial: str, domain: int) -> tuple[int, DevicePla
     if len(actor) or (actor.text or "").strip() != "D" or actor.attrib != attributes:
         raise ValueError("Unexpected device plan actor")
 
-    # Only recording had time slots. Do not guess the shape of other schedules.
-    slots = ("Plan",) * (8 if recording else 0)
-    days = []
-    for weekday, date in enumerate(params[-7:]):
-        if date.attrib != {"Weekday": str(weekday)}:
-            raise ValueError("Unexpected device plan weekday")
-        _children(date, *slots)
-        days.append(tuple(_interval(slot) for slot in date))
+    enabled = _flag(_text(params[0]))
+    dates = params[-7:]
+    days = _week(dates, kind=kind)
+    if kind in {"8", "11"}:
+        # The Husky renders these plans without filling the light configuration.
+        # Record that a report arrived, never a fabricated disabled schedule.
+        return int(kind), None
     return int(kind), DevicePlan(
-        enabled=_flag(_text(params[0])),
+        enabled=enabled,
         force=_flag(_text(params[1])) if force_tags else None,
         event_type=None if recording else 0,
-        days=tuple(days),
+        days=days,
+        voice_indices=(
+            tuple(tuple(_voice_index(slot) for slot in day) for day in dates)
+            if kind == "7"
+            else None
+        ),
     )
 
 

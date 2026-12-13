@@ -125,7 +125,9 @@ class DeviceState:
     reported_settings: Mapping[tuple[int, str], _settings.SettingValue] = field(
         default_factory=dict, repr=False
     )
-    reported_plans: Mapping[tuple[int, int], DevicePlan] = field(default_factory=dict, repr=False)
+    reported_plans: Mapping[tuple[int, int], DevicePlan | None] = field(
+        default_factory=dict, repr=False
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "switches", MappingProxyType(dict(self.switches)))
@@ -151,8 +153,12 @@ class _DeviceState:
     motion_sensitivity: int | None = None
     alarm_tone: SoundMode | None = None
     switches_by_domain: dict[tuple[int, int], bool] = field(default_factory=dict)
-    reported_settings: dict[tuple[int, str], _settings.SettingValue] = field(default_factory=dict)
-    reported_plans: dict[tuple[int, int], DevicePlan] = field(default_factory=dict)
+    reported_settings: dict[tuple[int, str], _settings.SettingValue] = field(
+        default_factory=dict, repr=False
+    )
+    reported_plans: dict[tuple[int, int], DevicePlan | None] = field(
+        default_factory=dict, repr=False
+    )
 
     def apply_settings_report(self, topic: tuple[int, int], body: bytes) -> bool:
         """Merge only reported values. An empty or partial report is not a reset."""
@@ -175,9 +181,10 @@ class _DeviceState:
             self.switches_by_domain.update(changes)
         elif topic in _settings.PLAN_REPORTS:
             kind, plan = _settings.parse_plan(body, self.subserial, domain)
-            if self.reported_plans.get((domain, kind)) == plan:
+            plan_key = (domain, kind)
+            if plan_key in self.reported_plans and self.reported_plans[plan_key] == plan:
                 return False
-            self.reported_plans[domain, kind] = plan
+            self.reported_plans[plan_key] = plan
         else:
             key, value = _settings.parse_setting(topic, body, self.subserial)
             if self.reported_settings.get(key) == value:

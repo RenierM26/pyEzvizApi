@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import struct
+from typing import cast
 
 import pytest
 
@@ -82,6 +83,7 @@ def test_query_uses_exact_route_sequence_and_role(caplog: pytest.LogCaptureFixtu
         seq = await _command(device, "1100/18783")
         await _send(device, "/1100/18700", seq, ACK)
         await _send(device, "/2000/13332", seq, ACK)
+        await _send(device, "/1100/18782", seq, ACK)
         await _send(device, "/1100/18784", seq + 1, ANSWER)
         await _send(device, "/other/1100/18784", seq, ANSWER)
         await _send(device, "/1100/18784", seq, ANSWER, 1)
@@ -105,6 +107,61 @@ def test_query_uses_exact_route_sequence_and_role(caplog: pytest.LogCaptureFixtu
     with caplog.at_level(logging.DEBUG, logger="pyezvizapi.selfhosted"):
         _run(scenario)
     assert all(value not in caplog.text for value in (OP, "TEST&lt;", "PRIVATE-BODY"))
+
+
+@pytest.mark.parametrize(("level", "report_first"), [(6, False), (5, True)])
+def test_sensitivity_write_separates_result_and_report(level: int, report_first: bool) -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device)
+        updates.clear()
+        task = asyncio.create_task(server.set_motion_sensitivity(SERIAL, level, operation_code=OP))
+        seq = await _command(
+            device, "1100/18781", f'<Algorithm Channel="1" Type="0" Value="{level}" />'
+        )
+        await _send(device, "/1100/18784", seq, ANSWER)
+        await _send(device, "/2000/18782", seq, ACK)
+        await _send(device, "/1100/18782", seq + 1, ACK)
+        await _send(device, "/1100/18782", seq, ACK, 1)
+        await _send(device, "/1100/18782", seq, ANSWER)
+        assert not task.done() and not updates
+        report = REPORT.replace('Value="6"', f'Value="{level}"')
+        if report_first:
+            await _send(device, "/1100/12336", seq + 10, report, 1)
+            assert not task.done() and server.state(SERIAL).motion_sensitivity == level
+        await _send(device, "/1100/18782", seq, ACK)
+        await task
+        if not report_first:
+            assert server.state(SERIAL).motion_sensitivity is None and not updates
+            await _send(device, "/1100/12336", seq + 10, report, 1)
+        assert server.state(SERIAL).motion_sensitivity == level
+        assert updates == [SERIAL]
+
+    _run(scenario)
+
+
+def test_sensitivity_write_validates_before_sending_and_does_not_retry() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device)
+        updates.clear()
+        for invalid in (True, False, 0, -1, 7, 3.0, "5", None):
+            with pytest.raises(ValueError, match="integer sensitivity"):
+                await server.set_motion_sensitivity(SERIAL, cast(int, invalid), operation_code=OP)
+        with pytest.raises(ValueError, match="operation code"):
+            await server.set_motion_sensitivity(SERIAL, 1, operation_code="")
+        with pytest.raises(TimeoutError):
+            await server.set_motion_sensitivity(SERIAL, 1, operation_code=OP, timeout=0.04)
+        stale = await _command(device, "1100/18781", '<Algorithm Channel="1" Type="0" Value="1" />')
+        task = asyncio.create_task(server.set_motion_sensitivity(SERIAL, 2, operation_code=OP))
+        seq = await _command(device, "1100/18781", '<Algorithm Channel="1" Type="0" Value="2" />')
+        await _send(device, "/1100/18782", stale, ACK)
+        assert not task.done()
+        await _send(device, "/1100/18782", seq, "<Response><Result>-5</Result></Response>")
+        with pytest.raises(DeviceCommandError) as error:
+            await task
+        assert error.value.result == -5
+        assert server.state(SERIAL).motion_sensitivity is None and not updates
+
+    _run(scenario)
 
 
 @pytest.mark.parametrize("mode", [SoundMode.SOFT, SoundMode.SILENT])
@@ -150,6 +207,8 @@ def test_settings_require_separate_profile(profile: DeviceProfile) -> None:
         updates.clear()
         with pytest.raises(ValueError, match="profile"):
             await server.get_motion_sensitivity(SERIAL, operation_code=OP)
+        with pytest.raises(ValueError, match="profile"):
+            await server.set_motion_sensitivity(SERIAL, 5, operation_code=OP)
         with pytest.raises(ValueError, match="profile"):
             await server.set_alarm_tone(SERIAL, SoundMode.SILENT, operation_code=OP)
         await _send(device, "/1100/12336", 101, REPORT, 1)

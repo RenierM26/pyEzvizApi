@@ -16,6 +16,8 @@ from pyezvizapi.constants import SoundMode
 _DISALLOWED_XML = (b"<!", b"\0")
 # Match the decimal bound used by Channel-99 DeviceStatusEvent.switch_id.
 MAX_SWITCH_ID = 9_999_999_999
+SENSITIVITY_SET = (1100, 18781)
+SENSITIVITY_SET_REPLY = (1100, 18782)
 SENSITIVITY_QUERY = (1100, 18783)
 SENSITIVITY_REPLY = (1100, 18784)
 SENSITIVITY_REPORT = (1100, 12336)
@@ -24,7 +26,7 @@ TONE_REPLY = (2000, 13332)
 TONE_REPORT = (2000, 13333)
 AREA_QUERY = (2000, 19201)
 AREA_REPLY = (2000, 19202)
-REPLIES = (SENSITIVITY_REPLY, TONE_REPLY, AREA_REPLY)
+REPLIES = (SENSITIVITY_SET_REPLY, SENSITIVITY_REPLY, TONE_REPLY, AREA_REPLY)
 # The base 1100 switch route still uses the shared switch handler.
 SWITCH_DOMAINS = frozenset({1100, 2000, 3100, 3200, 3600, 3999})
 EXTRA_SWITCH_REPORTS = {(domain, 12355) for domain in SWITCH_DOMAINS if domain != 1100}
@@ -103,6 +105,13 @@ def area_request(operation_code: str, subserial: str) -> str:
 def sensitivity_request(operation_code: str) -> str:
     """The observed query does not include a channel selector."""
     return _request(operation_code, "")
+
+
+def sensitivity_set_request(operation_code: str, level: int) -> str:
+    """Use the channel-1, type-0 wire scale, never the zero-based LAN code."""
+    if type(level) is not int or not 1 <= level <= 6:
+        raise ValueError("Expected an integer sensitivity level from 1 to 6")
+    return _request(operation_code, f'<Algorithm Channel="1" Type="0" Value="{level}" />')
 
 
 def tone_request(operation_code: str, mode: SoundMode) -> str:

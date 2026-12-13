@@ -109,7 +109,7 @@ the existing connection and resets its state.
 | `CS_T30` (default) | Smart plug switches |
 | [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
 | [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and area reads, Soft/Silent alarm tone requests |
+| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity reads and writes, motion grid reads, Soft/Silent alarm tone requests |
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
@@ -241,11 +241,11 @@ below.
 
 Only `DeviceProfile.HUSKY_SETTINGS_TRIAL` can issue these settings commands
 and consume their reports. The examples assume a connected device with
-this profile. For queries and tone requests, supply a separately authorized
+this profile. For these commands, supply a separately authorized
 `operation_code` (1–128 printable ASCII characters, excluding spaces), not
 the printed verification code. The server does not fetch or store it.
 
-The hardware trials used a fresh CAS operation code for each session.
+The self-hosted hardware trials used a fresh CAS operation code per session.
 They did not establish whether the camera requires that code or whether
 it can be reused. Never log credentials or replay captured values.
 Use synthetic values for loopback tests.
@@ -256,8 +256,23 @@ level = await server.get_motion_sensitivity(serial, operation_code=operation_cod
 
 This requests `1100/18783` with no channel selector. It returns the
 channel 1, type 0 level from a successful `1100/18784` response on the
-1–6 wire scale, **not** a zero-based LAN value. It does not implement
-sensitivity writes or simulate a state report.
+1–6 wire scale, **not** a zero-based LAN value.
+
+### Setting motion sensitivity
+
+```python
+await server.set_motion_sensitivity(serial, 5, operation_code=operation_code)
+```
+
+Use an integer from 1 to 6. This sets only channel 1, type 0. Zero is not
+the lowest level and is rejected. Higher sensitivity can cause more motion
+events. The command sends `1100/18781` and waits for a result-only
+`1100/18782` reply. Success returns `None`, not the new level. Neither a
+query nor a write updates the last reported sensitivity. Verify the
+level separately with `get_motion_sensitivity`, especially after a timeout;
+do not retry a write automatically.
+
+### Requesting an alarm tone
 
 ```python
 from pyezvizapi.constants import SoundMode
@@ -404,5 +419,13 @@ There are no automatic queries or new commands for these passive reports.
   intermediate Soft mode and audible behavior were not independently verified.
 
 Neither trial produced a separate settings report on the local connection.
-Both snapshot fields remained `None`. The tests use synthetic messages.
+Both snapshot fields remained `None`.
+
+A separate **cloud-connected** Husky test verified the sensitivity write
+layout at levels **5 → 6 → 5**. Both writes had matching acknowledgments
+and independent `1100/12336` reports. Native readbacks were **4 → 5 → 4**.
+This confirms the device MQTT format, not acceptance from a self-hosted
+server or a way to obtain an operation code offline.
+
+The tests use synthetic messages.
 The test suite needs no cloud credentials, hardware or raw captures.

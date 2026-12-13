@@ -449,6 +449,30 @@ class SelfHostedServer:
             raise ValueError("Missing sensitivity value")
         return level
 
+    async def set_motion_sensitivity(
+        self,
+        subserial: str,
+        level: int,
+        *,
+        operation_code: str,
+        timeout: float = COMMAND_TIMEOUT,
+    ) -> None:
+        """Request channel 1, type 0 sensitivity (integer 1-6) on the Husky settings trial.
+
+        Acknowledgment does not update reported state. Check the device before
+        retrying a timed-out request: the change may already have taken effect.
+        """
+        session = self._settings_session(subserial)
+        domain, command = _settings.SENSITIVITY_SET
+        await self._exchange(
+            session,
+            f"/{subserial}/{domain}/{command}",
+            _settings.SENSITIVITY_SET_REPLY,
+            _settings.sensitivity_set_request(operation_code, level),
+            timeout,
+            version="2.0",
+        )
+
     async def get_motion_detection_area(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
     ) -> MotionDetectionArea:

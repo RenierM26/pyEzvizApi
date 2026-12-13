@@ -140,6 +140,30 @@ reconnect handling. The window is **not lossless backfill** after outages/high
 traffic, and this is not a local-only event transport. Existing poll defaults and
 positional arguments are unchanged.
 
+### Call updates
+
+Use a separate helper for a [decoded Channel-99 callback](channel99.md#notification-decoding):
+
+```python
+from pyezvizapi.devices.intercom_events import normalize_intercom_call
+
+call = normalize_intercom_call(payload)
+if call is not None and call.is_incoming:
+    print("Incoming call")
+```
+
+`IntercomCallEvent` requires family 14, a serial, a nonblank `calling_id`,
+a nonnegative `calling_type` and a nonnegative `calling_status`. Channel and
+UTC time are optional. Pass `zone=` to interpret naive local times. The
+mainland Android app's `DoorVideoActivity.enqueueCall` queues status 1;
+its simulated calls use type **0**, not a missing type. Other statuses
+stay numeric and are not incoming calls. Correlate updates locally by
+serial and call ID; repeated incoming messages need not be new calls.
+
+This is not proof of a physical button press or a package event. No new
+alarm code is mapped. Use the [callback summary](channel99.md#summarizing-a-test-callback)
+instead of posting identifiers or raw messages.
+
 ## Provenance and remaining acceptance
 
 The audit uses retained EZVIZ Android artifacts, not a newly downloaded or

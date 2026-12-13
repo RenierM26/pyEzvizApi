@@ -15,7 +15,7 @@ import pytest
 import requests
 
 from pyezvizapi.constants import DeviceSwitchType
-from pyezvizapi.devices.intercom_events import normalize_intercom_event
+from pyezvizapi.devices.intercom_events import normalize_intercom_call, normalize_intercom_event
 from pyezvizapi.exceptions import EzvizPushFatalError
 from pyezvizapi.push.longlink import codec as wire
 from pyezvizapi.push.longlink.auth import PushCredentials
@@ -30,6 +30,7 @@ from pyezvizapi.push.notifications import (
     normalize_device_status_event,
     normalize_status_led_event,
     normalize_switch_status_event,
+    summarize_notification,
 )
 from pyezvizapi.push.paho import set_keepalive
 
@@ -706,4 +707,61 @@ def test_h9c_recording_mode_report(enabled: bool) -> None:
         "TESTCAM001", DeviceSwitchType.ALL_DAY_VIDEO, enabled, channel=0
     )
     assert normalize_status_led_event(received[0]) is None
+    broker.publish.assert_not_called()
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_call_and_device_updates_share_cache_not_callback_history(reverse: bool) -> None:
+    """A lock can report several unrelated events during one doorbell test."""
+    messages = [
+        "14,2026-11-15+12:40:00,LOCK,1,0,private-call,1,private-url,0,,0",
+        "3,10016,2026-11-15 12:40:01,LOCK,1,private-info,,0",
+    ]
+    if reverse:
+        messages.reverse()
+    broker, seen = Mock(), Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        connection._receive(broker, _envelope(9000, 1, b"not-json"), KEY)
+        for seq, raw in enumerate(messages, start=1):
+            connection._receive(broker, _notification_message(seq, {"ext": raw}), KEY)
+            assert seen.call_count == seq
+            assert sdk.messages_by_device == {"LOCK": seen.call_args.args[0]}
+    received = [item.args[0] for item in seen.call_args_list]
+    if reverse:
+        received.reverse()
+    call, device = received
+    event = normalize_intercom_call(call)
+    assert event is not None and event.is_incoming and event.calling_type == 0
+    assert normalize_intercom_call(device) is None
+    assert all(normalize_intercom_event(item) is None for item in received)
+    assert summarize_notification(call, target_serial="LOCK") == {
+        "target": "match",
+        "channel_type": 14,
+        "calling_type": 0,
+        "calling_status": 1,
+        "has_calling_id": True,
+        "analysis_type": 0,
+    }
+    assert summarize_notification(device, target_serial="LOCK") == {
+        "target": "match",
+        "channel_type": 3,
+        "device_event_code": 10016,
+        "calling_type": 0,
+    }
+    broker.publish.assert_not_called()
+
+
+def test_call_status_updates_retain_call_identity_without_repeating_incoming() -> None:
+    seen, broker = Mock(), Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        for status in (1, 2, 3):
+            raw = f"14,time,LOCK,1,4,call-id,{status},,0,,0"
+            connection._receive(broker, _notification_message(status, {"ext": raw}), KEY)
+            assert seen.call_count == status
+            call = normalize_intercom_call(sdk.messages_by_device["LOCK"])
+            assert call is not None and call.calling_id == "call-id"
+            assert call.calling_status == status and call.is_incoming is (status == 1)
     broker.publish.assert_not_called()

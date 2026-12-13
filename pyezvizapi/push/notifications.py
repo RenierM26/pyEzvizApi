@@ -1,7 +1,7 @@
 """Pure EZVIZ notification decoding, independent of MQTT lifecycle and credentials.
 
-Android 7.4.1 AnalyzePushMessageManager dispatches JSON ext, CSV alarm type 1,
-and CSV call type 14 separately. Historical alarm names remain compatibility
+Android AnalyzePushMessageManager dispatches JSON ext, CSV alarms (1),
+device messages (3) and calls (14) separately. Historical alarm names remain compatibility
 aliases, not evidence that every notification uses the same positional schema.
 """
 
@@ -98,6 +98,31 @@ def _fields(parts: list[str], names: tuple[str, ...], integers: frozenset[str]) 
     return result
 
 
+def _device_message(parts: list[str]) -> dict[str, Any]:
+    """Project mainland analyzDeviceMsg without discarding the original layout."""
+    # Family 3 used to be opaque. Keep its string discriminator and raw tail.
+    result: dict[str, Any] = {"channel_type": parts[0], "raw_fields": parts[1:]}
+    if (
+        len(parts) < 5
+        or not re.fullmatch(r"[0-9]{1,10}", parts[1])
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parts[3])
+        or not re.fullmatch(r"-1|[0-9]{0,10}", parts[4])
+    ):
+        return result
+    result.update(
+        device_event_code=int(parts[1]),
+        time=parts[2],
+        device_serial=parts[3],
+        channel_no=int(parts[4]) if parts[4] else None,
+    )
+    # Slot 5 doubles as opaque entrance/custom info. Never decode it as
+    # text or assign a subtype when the field is not a number.
+    for index, name in ((5, "subType"), (7, "calling_type")):
+        if len(parts) > index and re.fullmatch(r"[0-9]{1,10}", parts[index]):
+            result[name] = int(parts[index])
+    return result
+
+
 def _decode_ext(value: str) -> dict[str, Any]:
     if value.lstrip().startswith("{"):
         # The app also dispatches JSON control/event ext objects; never split
@@ -110,9 +135,20 @@ def _decode_ext(value: str) -> dict[str, Any]:
         # subType (slot 19). Keep the old resource_type/sequence_number aliases.
         if len(parts) > 8:
             result["customerType"] = parts[8]
-        if len(parts) > 19:
-            result["subType"] = result["sequence_number"]
+        # Mainland createAlarmLogInfo distinguishes alarm and media IDs.
+        # Add aliases only for present slots, keeping historical keys intact.
+        for index, alias in (
+            (10, "alarmId"),
+            (13, "analysisType"),
+            (14, "analysisResult"),
+            (15, "alarmFileId"),
+            (19, "subType"),
+        ):
+            if len(parts) > index:
+                result[alias] = result[EXT_FIELD_NAMES[index]]
         return result
+    if parts[0] == "3":
+        return _device_message(parts)
     if parts[0] == "14":
         result = _fields(parts, _CALL_FIELDS, _CALL_INT_FIELDS)
         if isinstance(result["time"], str):
@@ -137,6 +173,56 @@ def decode_notification(payload: bytes) -> dict[str, Any]:
     except (ValueError, RecursionError) as error:
         raise PyEzvizError("Unable to decode MQTT message") from error
     return data
+
+
+def _diagnostic_code(value: Any) -> int | None:
+    """Report only small numeric codes, never arbitrary wire strings."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,5}", value):
+        value = int(value)
+    return value if type(value) is int and 0 <= value <= 65535 else None
+
+
+def summarize_notification(
+    payload: Mapping[str, Any], *, target_serial: str
+) -> dict[str, str | int | bool | None]:
+    """Summarize a decoded callback for a local event test, without logging it.
+
+    Match the device before projecting any codes. Never return identifiers,
+    free text, timestamps, property values, media or opaque device fields.
+    """
+    ext = payload.get("ext")
+    if not isinstance(ext, Mapping):
+        return {"target": "unattributed"}
+    serial = ext.get("device_serial", ext.get("deviceSerial"))
+    if (
+        not isinstance(serial, str)
+        or not serial.strip()
+        or ext.get("deviceSerial", serial) != serial
+        or payload.get("deviceSerial", serial) != serial
+    ):
+        return {"target": "unattributed"}
+    if serial != target_serial:
+        return {"target": "other_device"}
+
+    result: dict[str, str | int | bool | None] = {"target": "match"}
+    if "x-type" in ext:
+        result["x-type"] = "devStatus" if ext["x-type"] == "devStatus" else "other"
+        return result
+    family = _diagnostic_code(ext.get("channel_type"))
+    result["channel_type"] = family
+    if family == 1:
+        result["alert_type_code"] = _diagnostic_code(ext.get("alert_type_code"))
+        result["subType"] = _diagnostic_code(ext.get("subType"))
+        result["has_msg_id"] = bool(ext.get("msgId"))
+        result["has_file_id"] = bool(ext.get("file_id"))
+    elif family == 3:
+        result["device_event_code"] = _diagnostic_code(ext.get("device_event_code"))
+        result["calling_type"] = _diagnostic_code(ext.get("calling_type"))
+    elif family == 14:
+        for key in ("calling_type", "calling_status", "analysis_type"):
+            result[key] = _diagnostic_code(ext.get(key))
+        result["has_calling_id"] = bool(ext.get("calling_id"))
+    return result
 
 
 @dataclass(frozen=True)

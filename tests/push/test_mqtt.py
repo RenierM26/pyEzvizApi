@@ -62,6 +62,10 @@ def test_decode_mqtt_message_expands_ext_fields_and_coerces_ints() -> None:
         "device_name": "Front Door",
         "reserved": "reserved",
         "sequence_number": 42,
+        "alarmId": "file-1",
+        "analysisType": 1,
+        "analysisResult": "metadata",
+        "alarmFileId": "msg-1",
         "customerType": "3",
         "subType": 42,
     }

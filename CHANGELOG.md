@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Decode Channel-99 device messages by serial, expose mainland alarm field
+  aliases and support [call status updates](docs/intercom.md#call-updates)
+  separately from alarms. Use the [callback summary](docs/channel99.md#summarizing-a-test-callback)
+  to compare event codes without sharing identifiers.
 - Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
   for password login, refresh and Channel-99 registration. Select the login form
   from the app's three rollout flags and support explicitly requested trusted-device

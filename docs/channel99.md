@@ -116,7 +116,7 @@ To check individual events on a lock you own:
 
 1. Press the doorbell once without answering or unlocking. Test package
    detection separately. Compare each action with the app's notifications
-   and the SDK callbacks **before filtering**. Record relative timing and
+   and the [SDK callbacks before filtering](#summarizing-a-test-callback). Record relative timing and
    numeric event codes, including zero. Repeat with the app in the foreground
    and in the background.
 2. Stop the listener, [restart from the saved token](#start-and-restart-the-listener)
@@ -387,24 +387,36 @@ UTF-8, excessive JSON nesting and non-object roots raise a safe
 shutting down the worker. Framing and broker failures retain their own
 transport recovery policy.
 
-The retained Android 7.4.1 push parser distinguishes these ext layouts:
+The Android push parsers (7.4.1 and mainland `com.videogo` 7.9.9.261119)
+dispatch by message family, not by translated notification text. The SDK
+uses these `ext` layouts (zero-based slots):
 
 | ext format | Decoding |
 | --- | --- |
-| CSV family 1 | Existing alarm fields, plus customerType from slot 8 and subType from slot 19 (zero-based) |
+| CSV family 1 | Existing alarm fields, plus customerType from slot 8 and subType from slot 19 |
+| CSV family 3 | Device event code (1), time (2), serial (3), channel (4), optional numeric subtype (5) and calling type (7) |
 | CSV family 14 | Calling time/serial/channel, calling_type, calling_id, calling_status, image/crypt/checksum and optional analysis/custom fields |
 | JSON object or JSON-encoded object | Retained as an object; control x-type values are not translated into alarms |
 | Other CSV family | channel_type and opaque raw_fields; no invented camera-alarm identity/code |
 
-Existing family-1 field aliases `resource_type` and `sequence_number` and the
-`EXT_FIELD_NAMES` tuple remain available. Their historical names do **not**
-establish their protocol meaning. The new aliases allow
-`normalize_intercom_event` to retain qualified unlock methods and ring subtypes.
-Call IDs are not alarm message IDs, and call type/status are not alarm codes.
-Family-14 notifications reach callbacks/cache but do not automatically produce a
-ring event or imply supported answer/hangup controls. Unknown call status values
-remain numeric and uninterpreted. Unknown CSV layouts intentionally no longer
-receive the incorrect family-1 schema.
+The mainland app's `AnalyzePushMessageManager.createAlarmLogInfo` reads
+`alarmId` (10), `analysisType` (13), `analysisResult` (14) and `alarmFileId`
+(15). The decoder adds these aliases alongside `file_id`, `is_dev_video`,
+`metadata` and `msgId`, respectively. The existing `EXT_FIELD_NAMES` tuple
+and all legacy keys remain available. For known intercom alarms, an empty
+or absent `msgId` can now fall back to `alarmId`. Existing IDs take precedence.
+
+For device messages, `analyzDeviceMsg` reads the serial **one slot later**
+than an alarm. The SDK keeps `channel_type="3"` and `raw_fields` for
+compatibility. With a valid layout it adds `device_event_code`, `time`,
+`device_serial`, `channel_no` and, when numeric, `subType` and `calling_type`.
+Slot 5 can also carry private entrance information. Do not share it.
+These messages can now replace the latest cached message for that device.
+Malformed or unsupported layouts remain opaque.
+
+Use [`normalize_intercom_call`](intercom.md#call-updates) for family 14
+(`createDoorbellAlarm`). Call IDs and statuses are not alarm IDs and codes.
+Neither a call nor a device message automatically creates a ring event.
 
 Offline synthetic encrypted `/9000/1` frames exercise framing, decryption,
 notification decoding, cache, callback and intercom normalization together. They
@@ -414,6 +426,44 @@ identity, credential persistence, subscriptions and acknowledgement policy are
 unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
+
+### Summarizing a test callback
+
+Run this at the start of your existing Python callback, before any event or
+device filters. Supply the target serial locally. Do not poll
+`messages_by_device` for a history: it retains only the latest callback
+with a serial per device.
+
+```python
+from time import monotonic
+
+from pyezvizapi.push.notifications import summarize_notification
+
+
+def make_observer(target_serial):
+    start = monotonic()
+
+    def on_event(payload):
+        summary = summarize_notification(payload, target_serial=target_serial)
+        print(round(monotonic() - start, 1), summary)
+
+    return on_event
+```
+
+Pass `make_observer(target_serial)` as `on_message_callback`. Note the elapsed
+time of each action after subscription succeeds. For a synthetic incoming
+call, the summary would be:
+
+```text
+{'target': 'match', 'channel_type': 14, 'calling_type': 0, 'calling_status': 1, 'analysis_type': 0, 'has_calling_id': True}
+```
+
+Only matching devices return details. A different device returns
+`other_device`; missing or conflicting serials return `unattributed`.
+The summary retains zero, limits codes to 0–65535 and reports ID presence
+rather than values. Unknown JSON `x-type` names become `other`. It excludes
+custom fields, family-3 subtype, URLs, timestamps and raw payloads. It does
+not change other logging or sanitize the standalone CLI's message file.
 
 ### Reading any device status report
 

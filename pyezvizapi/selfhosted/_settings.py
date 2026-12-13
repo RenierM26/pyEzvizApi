@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
@@ -26,7 +26,11 @@ TONE_REPLY = (2000, 13332)
 TONE_REPORT = (2000, 13333)
 AREA_QUERY = (2000, 19201)
 AREA_REPLY = (2000, 19202)
-REPLIES = (SENSITIVITY_SET_REPLY, SENSITIVITY_REPLY, TONE_REPLY, AREA_REPLY)
+AREA_SET = (2000, 19203)
+AREA_SET_REPLY = (2000, 19204)
+_AREA_WIDTH = 22
+_AREA_HEIGHT = 18
+REPLIES = (SENSITIVITY_SET_REPLY, SENSITIVITY_REPLY, TONE_REPLY, AREA_REPLY, AREA_SET_REPLY)
 # The base 1100 switch route still uses the shared switch handler.
 SWITCH_DOMAINS = frozenset({1100, 2000, 3100, 3200, 3600, 3999})
 EXTRA_SWITCH_REPORTS = {(domain, 12355) for domain in SWITCH_DOMAINS if domain != 1100}
@@ -95,10 +99,48 @@ class MotionDetectionArea:
     selected_cells: frozenset[tuple[int, int]] = field(repr=False)
 
 
+def _area_target(subserial: str) -> str:
+    return f"<DevSerial>{escape(subserial)}</DevSerial><Channel>1</Channel>"
+
+
 def area_request(operation_code: str, subserial: str) -> str:
     """Unlike the sensitivity query, the area query names the device and channel."""
+    return _request(operation_code, _area_target(subserial))
+
+
+def area_set_request(operation_code: str, subserial: str, area: MotionDetectionArea) -> str:
+    """Encode a nonempty replacement for the observed channel-1 grid."""
+    if (
+        not isinstance(area, MotionDetectionArea)
+        or type(area.width) is not int
+        or type(area.height) is not int
+        or (area.width, area.height) != (_AREA_WIDTH, _AREA_HEIGHT)
+    ):
+        raise ValueError("Expected a 22-by-18 motion grid")
+    if not isinstance(area.selected_cells, frozenset) or not area.selected_cells:
+        raise ValueError("Expected a nonempty frozen set of motion cells")
+
+    rows = [0] * area.height
+    for cell in area.selected_cells:
+        if (
+            not isinstance(cell, tuple)
+            or len(cell) != 2
+            or type(cell[0]) is not int
+            or type(cell[1]) is not int
+            or not 0 <= cell[0] < area.height
+            or not 0 <= cell[1] < area.width
+        ):
+            raise ValueError("Invalid motion grid cell")
+        row, column = cell
+        rows[row] |= 1 << column
+
+    data = b64encode(struct.pack(f">{area.height}I", *rows)).decode("ascii")
+    # Both observed writes kept the editor's space after 15 Base64 groups.
+    # Read replies instead carry 96 uninterrupted characters.
     return _request(
-        operation_code, f"<DevSerial>{escape(subserial)}</DevSerial><Channel>1</Channel>"
+        operation_code,
+        f'{_area_target(subserial)}<Resolution width="{area.width}" height="{area.height}"/>'
+        f"<Data>{data[:60]} {data[60:]}</Data>",
     )
 
 
@@ -179,7 +221,7 @@ def parse_area_reply(body: bytes) -> tuple[int, MotionDetectionArea | None]:
 
     _children(root, "Result", "Resolution", "Data")
     resolution = root[1]
-    width, height = 22, 18
+    width, height = _AREA_WIDTH, _AREA_HEIGHT
     if (
         resolution.attrib != {"width": str(width), "height": str(height)}
         or len(resolution)

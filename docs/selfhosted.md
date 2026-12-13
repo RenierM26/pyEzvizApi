@@ -109,7 +109,7 @@ the existing connection and resets its state.
 | `CS_T30` (default) | Smart plug switches |
 | [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
 | [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity reads and writes, motion grid reads, Soft/Silent alarm tone requests |
+| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity reads and writes, motion grid reads and writes, Soft/Silent alarm tone requests |
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
@@ -315,6 +315,36 @@ the 72 bytes as Base64 in `Data`.
 An unsupported resolution, malformed Base64 or bits outside the grid
 leave the query pending until a valid reply or the deadline.
 
+### Replacing the motion grid
+
+`set_motion_detection_area` replaces **all** channel-1 cells, not just the
+ones that changed. Omitted cells are deselected. Start with a fresh query
+and preserve any selection you want to keep. For example, to include one
+more cell using separately authorized operation codes:
+
+```python
+from dataclasses import replace
+
+area = await server.get_motion_detection_area(serial, operation_code=query_code)
+desired = replace(area, selected_cells=area.selected_cells | {(5, 13)})
+if desired != area:
+    await server.set_motion_detection_area(serial, desired, operation_code=write_code)
+    actual = await server.get_motion_detection_area(serial, operation_code=check_code)
+    if actual != desired:
+        raise RuntimeError("Motion grid did not match the requested selection")
+```
+
+Pass a `MotionDetectionArea` with width 22, height 18 and a nonempty
+`frozenset` of integer `(row, column)` pairs. Rows are 0–17, columns 0–21.
+The server rejects empty selections rather than guessing whether they
+mean all cells or none. The write (`2000/19203`) inserts a single space
+after the first 60 Base64 characters; read replies have no separator.
+
+A matching result-only `2000/19204` acknowledgment returns `None`. It does
+not update state or trigger a query. If the command times out, read the
+grid before deciding what to do. Retrying a full replacement could
+overwrite a change made by another client.
+
 ### Reading passive reports
 
 ```python
@@ -426,6 +456,13 @@ layout at levels **5 → 6 → 5**. Both writes had matching acknowledgments
 and independent `1100/12336` reports. Native readbacks were **4 → 5 → 4**.
 This confirms the device MQTT format, not acceptance from a self-hosted
 server or a way to obtain an operation code offline.
+
+A second cloud-connected test changed one motion grid cell and restored it.
+The camera acknowledged both writes. Independent MQTT reads showed
+**396 → 395 → 396** selected cells, and the original local configuration
+was restored byte for byte. No separate grid report was observed. This
+verifies the wire format, not physical motion response, self-hosted
+acceptance or support on other models.
 
 The tests use synthetic messages.
 The test suite needs no cloud credentials, hardware or raw captures.

@@ -18,7 +18,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   Silent alarm mode with a caller-supplied operation code. Both distinguish
   command results from independent reports and reset reported state on reconnect.
 - Extend the [Husky settings trial](docs/selfhosted.md#reading-the-motion-grid)
-  with a channel-1 motion grid query and read-only snapshots of switches,
+  with channel-1 motion grid queries and [full replacements](docs/selfhosted.md#replacing-the-motion-grid).
+  Expose read-only snapshots of switches,
   named settings (including day/night), alarm span, defence, auto-online
   schedules, custom voice counts, storage progress, disk summaries and
   device plans. Reports alone never enable writes.

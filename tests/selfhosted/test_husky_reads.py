@@ -1,4 +1,4 @@
-"""Offline Husky grid queries and passive reports, with synthetic values only."""
+"""Offline Husky grid commands and passive reports, with synthetic values only."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from base64 import b64encode
 import json
 import logging
 from types import MappingProxyType
+from typing import cast
 from xml.sax.saxutils import quoteattr
 
 import pytest
@@ -27,6 +28,8 @@ from .test_selfhosted_server import SERIAL, FakePlug, _run
 AREA_FIELDS = f"<DevSerial>{SERIAL}</DevSerial><Channel>1</Channel>"
 # Asymmetric, including both the lowest and highest usable bits, in network order.
 ROWS = bytes.fromhex("00000101 00200000") + bytes(60) + bytes.fromhex("00000002")
+PARTIAL = MotionDetectionArea(22, 18, frozenset({(0, 0), (0, 8), (1, 21), (17, 1)}))
+FULL = MotionDetectionArea(22, 18, frozenset((r, c) for r in range(18) for c in range(22)))
 START = f"<Request><DevSerial>{SERIAL}</DevSerial><Authorization/>"
 SPAN = '{"BusiID":2000,"Type":"AlarmSpan","Flag":0,"Version":1,"Value":[{"channel":0,"span":"60"}]}'
 
@@ -69,7 +72,7 @@ def test_grid_query_requires_matching_reply_and_does_not_cache(
         assert not task.done() and not updates
         await _send(device, topic, seq, reply)
         grid = await task
-        assert grid == MotionDetectionArea(22, 18, frozenset({(0, 0), (0, 8), (1, 21), (17, 1)}))
+        assert grid == PARTIAL
         assert isinstance(grid.selected_cells, frozenset) and "selected_cells" not in repr(grid)
         assert not server.state(SERIAL).reported_settings and not updates
 
@@ -87,6 +90,7 @@ def test_grid_query_requires_matching_reply_and_does_not_cache(
         _area(ROWS).replace("/>", ">1</Resolution>"),
         _area(ROWS).replace("<Data>", "<Data/><Data>"),
         _area(ROWS).replace("<Data>A", "<Data>!"),
+        _area(ROWS).replace("<Data>A", "<Data>A "),  # writes allow a space, reads do not
         _area(bytes(71)),  # still 96 Base64 characters
         _area(bytes(73)),
         _area(bytes.fromhex("00400000") + bytes(68)),
@@ -96,6 +100,115 @@ def test_grid_query_requires_matching_reply_and_does_not_cache(
 def test_grid_rejects_unknown_shapes_and_padding(bad: str) -> None:
     with pytest.raises(ValueError):
         _settings.parse_area_reply(bad.encode())
+
+
+def _write_fields(rows: bytes) -> str:
+    # Independent byte vectors, with one space after 45 source bytes.
+    prefix = b64encode(rows[:45]).decode()
+    suffix = b64encode(rows[45:]).decode()
+    return f'{AREA_FIELDS}<Resolution width="22" height="18"/><Data>{prefix} {suffix}</Data>'
+
+
+@pytest.mark.parametrize(
+    ("area", "rows"), [(PARTIAL, ROWS), (FULL, bytes.fromhex("003fffff") * 18)]
+)
+def test_grid_write_requires_result_only_and_separate_readback(
+    area: MotionDetectionArea, rows: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device)
+        updates.clear()
+        task = asyncio.create_task(
+            server.set_motion_detection_area(SERIAL, area, operation_code=OP)
+        )
+        seq = await _command(device, "2000/19203", _write_fields(rows))
+        topic = "/2000/19204"
+        await _send(device, "/2000/19202", seq, _area(rows))
+        await _send(device, "/1100/19204", seq, ACK)
+        await _send(device, topic, seq, ACK, role=1)
+        await _send(device, topic, seq, ACK, version="wrong")
+        await _send(device, topic, seq, _area(rows))
+        await _send(device, topic, seq, "<Response><Result>0</Result><Result>1</Result></Response>")
+        assert not task.done()
+        await _send(device, topic, seq, ACK)
+        await task
+        assert not updates and not server.state(SERIAL).reported_settings
+
+        # The caller explicitly queries. A successful save cannot supply this answer.
+        read = asyncio.create_task(server.get_motion_detection_area(SERIAL, operation_code=OP))
+        read_seq = await _command(device, "2000/19201", AREA_FIELDS)
+        await _send(device, topic, read_seq, ACK)
+        assert not read.done()
+        await _send(device, "/2000/19202", read_seq, _area(ROWS))
+        assert await read == PARTIAL
+        assert not updates
+
+    with caplog.at_level(logging.DEBUG, logger="pyezvizapi.selfhosted"):
+        _run(scenario)
+    assert all(
+        value not in caplog.text for value in (OP, "TEST&lt;", b64encode(rows[:45]).decode())
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        None,
+        MotionDetectionArea(22, 15, PARTIAL.selected_cells),
+        MotionDetectionArea(32, 18, PARTIAL.selected_cells),
+        MotionDetectionArea(cast(int, 22.0), 18, PARTIAL.selected_cells),
+        MotionDetectionArea(22, 18, frozenset()),
+        MotionDetectionArea(22, 18, cast(frozenset[tuple[int, int]], {(1, 2)})),
+    ],
+)
+def test_grid_write_rejects_invalid_replacements(invalid: object) -> None:
+    with pytest.raises(ValueError):
+        _settings.area_set_request(OP, SERIAL, cast(MotionDetectionArea, invalid))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [(-1, 0), (18, 0), (0, -1), (0, 22), (False, 2), (1, True), (1.0, 1), "01", (1,), (1, 2, 3)],
+)
+def test_grid_write_rejects_invalid_cells(bad: object) -> None:
+    cells = frozenset({(2, 3), cast(tuple[int, int], bad)})
+    with pytest.raises(ValueError, match="cell"):
+        _settings.area_set_request(OP, SERIAL, MotionDetectionArea(22, 18, cells))
+
+
+def test_grid_write_does_not_send_invalid_requests_or_retry() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device)
+        updates.clear()
+        with pytest.raises(ValueError, match="nonempty"):
+            await server.set_motion_detection_area(
+                SERIAL, MotionDetectionArea(22, 18, frozenset()), operation_code=OP
+            )
+        with pytest.raises(ValueError, match="operation code"):
+            await server.set_motion_detection_area(SERIAL, FULL, operation_code="")
+        with pytest.raises(TimeoutError):
+            await server.set_motion_detection_area(SERIAL, PARTIAL, operation_code=OP, timeout=0.04)
+        stale = await _command(device, "2000/19203", _write_fields(ROWS))
+        task = asyncio.create_task(
+            server.set_motion_detection_area(SERIAL, FULL, operation_code=OP)
+        )
+        seq = await _command(device, "2000/19203", _write_fields(bytes.fromhex("003fffff") * 18))
+        await _send(device, "/2000/19204", stale, ACK)
+        assert not task.done()
+        await _send(device, "/2000/19204", seq, ACK.replace(">0<", ">-7<"))
+        with pytest.raises(DeviceCommandError) as error:
+            await task
+        assert error.value.result == -7 and not updates
+
+        task = asyncio.create_task(
+            server.set_motion_detection_area(SERIAL, PARTIAL, operation_code=OP)
+        )
+        await _command(device, "2000/19203", _write_fields(ROWS))
+        await device.close()
+        with pytest.raises(DeviceNotConnected):
+            await task
+
+    _run(scenario)
 
 
 def test_grid_rejection_deadline_and_disconnect() -> None:
@@ -121,12 +234,14 @@ def test_grid_rejection_deadline_and_disconnect() -> None:
 @pytest.mark.parametrize(
     "profile", [DeviceProfile.CS_T30, DeviceProfile.HUSKY, DeviceProfile.HUSKY_SWITCH_TRIAL]
 )
-def test_new_reads_require_settings_trial(profile: DeviceProfile) -> None:
+def test_grid_commands_and_reports_require_settings_trial(profile: DeviceProfile) -> None:
     async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
         await _connect(server, device, profile)
         updates.clear()
         with pytest.raises(ValueError):
             await server.get_motion_detection_area(SERIAL, operation_code=OP)
+        with pytest.raises(ValueError):
+            await server.set_motion_detection_area(SERIAL, PARTIAL, operation_code=OP)
         await _send(device, "/2000/12355", 1, _switches((303, 1)), 1)
         await _send(device, "/3100/12382", 2, _status("display_mode", '{"mode":1}'), 1)
         await _send(device, "/1002/10", 3, SPAN, 1)

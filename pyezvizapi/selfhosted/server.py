@@ -494,6 +494,30 @@ class SelfHostedServer:
             raise ValueError("Missing motion grid")
         return area
 
+    async def set_motion_detection_area(
+        self,
+        subserial: str,
+        area: MotionDetectionArea,
+        *,
+        operation_code: str,
+        timeout: float = COMMAND_TIMEOUT,
+    ) -> None:
+        """Replace the entire channel-1 grid on the Husky settings trial.
+
+        Omitted cells are deselected. Acknowledgment is not a readback; use
+        get_motion_detection_area to verify the selection, including after a timeout.
+        """
+        session = self._settings_session(subserial)
+        domain, command = _settings.AREA_SET
+        await self._exchange(
+            session,
+            f"/{subserial}/{domain}/{command}",
+            _settings.AREA_SET_REPLY,
+            _settings.area_set_request(operation_code, subserial, area),
+            timeout,
+            version="2.0",
+        )
+
     async def set_alarm_tone(
         self,
         subserial: str,

@@ -108,7 +108,7 @@ the existing connection and resets its state.
 | `CS_T30` (default) | Smart plug switches |
 | [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
 | [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, motion sensitivity read, Soft/Silent alarm tone requests |
+| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, motion sensitivity and area reads, Soft/Silent alarm tone requests |
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
@@ -194,10 +194,10 @@ have only been tested locally with an emulated device.
 ## Experimental Husky settings
 
 Only `DeviceProfile.HUSKY_SETTINGS_TRIAL` can issue these settings commands
-and consume their reports. Both examples assume a connected device with
-this profile. Supply a separately authorized `operation_code` (1–128 printable
-ASCII characters, excluding spaces), not the printed verification code.
-The server does not fetch or store it.
+and consume their reports. The examples assume a connected device with
+this profile. For queries and tone requests, supply a separately authorized
+`operation_code` (1–128 printable ASCII characters, excluding spaces), not
+the printed verification code. The server does not fetch or store it.
 
 The hardware trials used a fresh CAS operation code for each session.
 They did not establish whether the camera requires that code or whether
@@ -235,6 +235,65 @@ Only independent reports update `server.state(serial).motion_sensitivity`
 start as `None` on each connection. A report can precede the result.
 The unrelated `3600/12336` PTZ report is ignored. Fetch a new snapshot
 after an update; offline values are stale.
+
+### Reading the motion grid
+
+```python
+area = await server.get_motion_detection_area(serial, operation_code=operation_code)
+selected = (5, 13) in area.selected_cells  # zero-based (row, column)
+```
+
+This sends `/<sn>/2000/19201` for channel 1. A successful `/2000/19202`
+reply returns a `MotionDetectionArea` with `width`, `height` and a frozen set
+of selected cells. The grid is returned to the caller, not cached in
+`DeviceState` or sent to `on_update`.
+
+Only the observed 22-column, 18-row layout is accepted: one big-endian
+32-bit word per row, column 0 in the low bit. This is **not** the
+[native LAN picture record](lc1c-lan-commands.md#how-the-android-editor-differs-from-the-lan-record).
+An unsupported resolution, malformed Base64 or bits outside the grid
+leave the query pending until a valid reply or the deadline.
+
+### Reading passive reports
+
+```python
+state = server.state(serial)
+if state.connected:
+    switch = state.switches_by_domain.get((2000, 303))
+    light = state.reported_settings.get((2000, "Alarm_Light"))
+    span = state.reported_settings.get((2000, "AlarmSpan"))
+```
+
+No query or operation code is needed for these two read-only mappings.
+Missing keys mean unknown. Empty and partial reports do not clear previous
+values. Fetch a fresh snapshot after an update; both mappings reset on
+reconnect.
+
+- `switches_by_domain[(domain, switch_id)]` holds channel-0 booleans from
+  `/<domain>/12355` on 1100, 2000, 3100, 3200, 3600 and 3999. The existing
+  `switches` mapping still reflects only 1100 on this profile. A reported
+  ID does not establish hardware support or enable writes. The only switch
+  command here remains the status LED.
+- `reported_settings[(domain, name)]` holds an integer or a read-only
+  mapping of integer fields from `/<domain>/12382`. Only the names below
+  with their observed field sets are accepted. For example, the
+  `luminance` field of `Alarm_Light` is separate from switch 303.
+- `/1002/10` is a device push, not a getter. The channel-0 `AlarmSpan`
+  decimal string is exposed as an integer under its reported business
+  domain, 2000. Do not assume it is the cloud notification cooldown.
+
+| Domain | Accepted `12382` names |
+| --- | --- |
+| 1100 | `ChimeMusic` |
+| 2000 | `Alarm_DetectHumanCar`, `Alarm_Light`, `CustomVoice_Volume` |
+| 3100 | `Auto_night_vision`, `NightVision_Model`, `display_mode`, `image_para`, `inverse_mode`, `video_para` |
+| 3200 | `Record_Mode` |
+| 3300 | `talkMode` |
+| 3999 | `Battery_WorkStatus`, `ICR`, `Route_LinkageStatus` |
+
+The grid format and reports were identified in archived traffic from one
+cloud-connected Husky. The new reads have been tested offline, not on a
+camera connected to the local server. They do not establish LC1C support.
 
 ### Hardware checks on one Husky
 

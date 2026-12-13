@@ -31,6 +31,7 @@ from xml.etree.ElementTree import ParseError
 from pyezvizapi.constants import SoundMode
 
 from . import _settings, codec
+from ._settings import MotionDetectionArea
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,7 +59,8 @@ _SWITCH_COMMAND_CAMERA = (1001, 18699)
 # Accept either observed domain without inferring a route from the switch ID.
 _TRIAL_REPORT = (3100, 12355)
 _TRIAL_RESULT = (3100, 18700)
-_Reply = tuple[int, int | None]  # result code and optional query value
+_QueryValue = int | MotionDetectionArea | None
+_Reply = tuple[int, _QueryValue]  # result code and optional query value
 
 
 class DeviceProfile(Enum):
@@ -99,7 +101,7 @@ class DeviceCommandError(RuntimeError):
 
 
 def _freeze_json(value: Any) -> Any:
-    """Detach and freeze the JSON containers in device info."""
+    """Detach and freeze the JSON containers in a snapshot."""
     if isinstance(value, Mapping):
         return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
@@ -119,11 +121,19 @@ class DeviceState:
     last_seen: float | None = None
     motion_sensitivity: int | None = None
     alarm_tone: SoundMode | None = None
+    switches_by_domain: Mapping[tuple[int, int], bool] = field(default_factory=dict, repr=False)
+    reported_settings: Mapping[tuple[int, str], int | Mapping[str, int]] = field(
+        default_factory=dict, repr=False
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "switches", MappingProxyType(dict(self.switches)))
         object.__setattr__(self, "info", _freeze_json(self.info))
         object.__setattr__(self, "network", MappingProxyType(dict(self.network)))
+        object.__setattr__(
+            self, "switches_by_domain", MappingProxyType(dict(self.switches_by_domain))
+        )
+        object.__setattr__(self, "reported_settings", _freeze_json(self.reported_settings))
 
 
 @dataclass
@@ -138,6 +148,39 @@ class _DeviceState:
     last_seen: float | None = None
     motion_sensitivity: int | None = None
     alarm_tone: SoundMode | None = None
+    switches_by_domain: dict[tuple[int, int], bool] = field(default_factory=dict)
+    reported_settings: dict[tuple[int, str], int | Mapping[str, int]] = field(default_factory=dict)
+
+    def apply_settings_report(self, topic: tuple[int, int], body: bytes) -> bool:
+        """Merge only reported values. An empty or partial report is not a reset."""
+        domain, _ = topic
+        if topic == _settings.SENSITIVITY_REPORT:
+            level = _settings.parse_sensitivity_report(body, self.subserial)
+            if level == self.motion_sensitivity:
+                return False
+            self.motion_sensitivity = level
+        elif topic == _settings.TONE_REPORT:
+            mode = _settings.parse_tone_report(body, self.subserial)
+            if mode is self.alarm_tone:
+                return False
+            self.alarm_tone = mode
+        elif topic in _settings.EXTRA_SWITCH_REPORTS:
+            switches = _settings.parse_switch_report(body, self.subserial, extra_domain=domain)
+            changes = {(domain, k): v for k, v in switches.items()}
+            if all(self.switches_by_domain.get(k) == v for k, v in changes.items()):
+                return False
+            self.switches_by_domain.update(changes)
+        else:
+            if topic == _settings.SHADOW_REPORT:
+                key = (2000, "AlarmSpan")
+                value: int | Mapping[str, int] = _settings.parse_alarm_span(body)
+            else:
+                name, value = _settings.parse_status_report(body, self.subserial, domain)
+                key = (domain, name)
+            if self.reported_settings.get(key) == value:
+                return False
+            self.reported_settings[key] = value
+        return True
 
 
 @dataclass(eq=False)
@@ -296,6 +339,8 @@ class SelfHostedServer:
             last_seen=state.last_seen,
             motion_sensitivity=state.motion_sensitivity,
             alarm_tone=state.alarm_tone,
+            switches_by_domain=state.switches_by_domain,
+            reported_settings=state.reported_settings,
         )
 
     @property
@@ -348,9 +393,30 @@ class SelfHostedServer:
             timeout,
             version="2.0",
         )
-        if level is None:
+        if not isinstance(level, int):
             raise ValueError("Missing sensitivity value")
         return level
+
+    async def get_motion_detection_area(
+        self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
+    ) -> MotionDetectionArea:
+        """Read the channel-1 motion grid on the Husky settings trial.
+
+        The result is returned only to the caller, not stored in DeviceState.
+        """
+        session = self._settings_session(subserial)
+        domain, command = _settings.AREA_QUERY
+        area = await self._exchange(
+            session,
+            f"/{subserial}/{domain}/{command}",
+            _settings.AREA_REPLY,
+            _settings.area_request(operation_code, subserial),
+            timeout,
+            version="2.0",
+        )
+        if not isinstance(area, MotionDetectionArea):
+            raise ValueError("Missing motion grid")
+        return area
 
     async def set_alarm_tone(
         self,
@@ -385,7 +451,7 @@ class SelfHostedServer:
         timeout: float,
         *,
         version: str,
-    ) -> int | None:
+    ) -> _QueryValue:
         subserial = session.state.subserial
         connection = session.connection
         loop = asyncio.get_running_loop()
@@ -616,6 +682,8 @@ class SelfHostedServer:
             if session.profile in _TRIAL_PROFILES:
                 # Never present a previous connection's reports as fresh state.
                 state.switches.clear()
+                state.switches_by_domain.clear()
+                state.reported_settings.clear()
                 state.motion_sensitivity = None
                 state.alarm_tone = None
             state.connected = True
@@ -718,11 +786,6 @@ class SelfHostedServer:
     def _handle_switch_publish(
         self, session: _Session, publish: codec.DevicePublish, topic: tuple[int, int]
     ) -> None:
-        if (
-            topic in (_TRIAL_RESULT, _TRIAL_REPORT)
-            and session.profile is not DeviceProfile.HUSKY_SWITCH_TRIAL
-        ):
-            return
         trial = session.profile in _TRIAL_PROFILES
         is_result = topic in (TOPIC_SWITCH_RESULT, _TRIAL_RESULT)
         if trial:
@@ -761,6 +824,10 @@ class SelfHostedServer:
             return
         if any(session.state.switches.get(k) != v for k, v in changes.items()):
             session.state.switches.update(changes)
+            if session.profile is DeviceProfile.HUSKY_SETTINGS_TRIAL:
+                session.state.switches_by_domain.update(
+                    {(topic[0], k): v for k, v in changes.items()}
+                )
             self._notify(session.state.subserial)
 
     def _handle_settings_publish(
@@ -780,26 +847,19 @@ class SelfHostedServer:
             if topic in _settings.REPLIES:
                 future = session.pending.get((topic, publish.sequence))
                 if msg_type == 2 and future is not None and not future.done():
-                    future.set_result(
-                        _settings.parse_reply(
+                    reply = (
+                        _settings.parse_area_reply(publish.body)
+                        if topic == _settings.AREA_REPLY
+                        else _settings.parse_reply(
                             publish.body, sensitivity=topic == _settings.SENSITIVITY_REPLY
                         )
                     )
+                    future.set_result(reply)
                 return
-            if msg_type != 1:
+            if msg_type != 1 or not state.apply_settings_report(topic, publish.body):
                 return
-            if topic == _settings.SENSITIVITY_REPORT:
-                level = _settings.parse_sensitivity_report(publish.body, state.subserial)
-                if level == state.motion_sensitivity:
-                    return
-                state.motion_sensitivity = level
-            else:  # TONE_REPORT; only the four settings routes reach this handler.
-                mode = _settings.parse_tone_report(publish.body, state.subserial)
-                if mode is state.alarm_tone:
-                    return
-                state.alarm_tone = mode
         except (ParseError, ValueError, LookupError):
-            # No body or operation field in diagnostics, even on malformed XML.
+            # No body or operation field in diagnostics, even on malformed input.
             _LOGGER.debug("Unrecognized trial settings message on %s", topic)
             return
         self._notify(state.subserial)
@@ -813,9 +873,12 @@ class SelfHostedServer:
     ) -> None:
         subserial = session.state.subserial
         topic = publish.command
-        if topic in (TOPIC_SWITCH_REPORT, TOPIC_SWITCH_RESULT, _TRIAL_REPORT, _TRIAL_RESULT):
+        if topic in (TOPIC_SWITCH_REPORT, TOPIC_SWITCH_RESULT) or (
+            session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
+            and topic in (_TRIAL_REPORT, _TRIAL_RESULT)
+        ):
             self._handle_switch_publish(session, publish, topic)
-        elif topic in _settings.REPLIES or topic in _settings.REPORTS:
+        elif topic is not None and (topic in _settings.REPLIES or topic in _settings.REPORTS):
             self._handle_settings_publish(session, publish, topic)
         elif topic == TOPIC_TIME_QUERY:
             writer.write(

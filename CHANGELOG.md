@@ -17,6 +17,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   1100 and 3100. The other reads motion sensitivity and requests Soft or
   Silent alarm mode with a caller-supplied operation code. Both distinguish
   command results from independent reports and reset reported state on reconnect.
+- Extend the [Husky settings trial](docs/selfhosted.md#reading-the-motion-grid)
+  with a channel-1 motion grid query and read-only snapshots of switch,
+  named setting and alarm span reports. No new writes are enabled.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.

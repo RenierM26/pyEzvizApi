@@ -95,7 +95,7 @@ def test_mainland_login_and_restart_rotate_on_same_origin(wire, push, monkeypatc
     form = parse_qs(sent[1].body, keep_blank_values=True)
     digest, epoch = decrypt_login_password(form.pop("password")[0]).split(",")
     assert digest == DIGEST and epoch.isdigit()
-    registration = {"pushRegisterJson": ['[{"channel":"99"}]']} if push else {}
+    registration = {"pushRegisterJson": ['[{"channel":99}]']} if push else {}
     account = form.pop("account")[0]
     assert decrypt_login_password(account) == "account"
     assert form == {
@@ -186,7 +186,7 @@ def test_explicit_mainland_v3_is_one_digest_request_without_public_key(wire, mon
         "msgType": ["1"],
         "bizType": [""],
         "cuName": ["SGFzc2lv"],
-        **({"pushRegisterJson": ['[{"channel":"99"}]']} if push else {}),
+        **({"pushRegisterJson": ['[{"channel":99}]']} if push else {}),
     }
     # Only the login POST should omit inherited headers, not the next call.
     assert sent[1].headers["sessionId"] == "first"
@@ -601,7 +601,7 @@ def test_channel99_migration_selects_login_with_only_matching_rollout_context(
     )
     assert paths(sent) == [*expected_login, ("GET", "/v3/configurations/system/info")]
     assert all("sessionId" not in r.headers for r in sent[:-1])
-    assert parse_qs(sent[-2].body)["pushRegisterJson"] == ['[{"channel":"99"}]']
+    assert parse_qs(sent[-2].body)["pushRegisterJson"] == ['[{"channel":99}]']
     assert len(snapshots) == 2
     assert all("mainland_rollout_context" not in snapshot for snapshot in snapshots)
 
@@ -654,7 +654,7 @@ def test_channel99_migration_keeps_bound_rollout_through_explicit_code_retry(
         ("GET", "/v3/configurations/system/info"),
     ]
     fields = parse_qs(sent[3].body)
-    assert fields["smsCode"] == ["001234"] and fields["pushRegisterJson"] == ['[{"channel":"99"}]']
+    assert fields["smsCode"] == ["001234"] and fields["pushRegisterJson"] == ['[{"channel":99}]']
     assert all("sessionId" not in r.headers for r in sent[:-1])
 
     # A later rejected refresh must use only the new login's saved context.

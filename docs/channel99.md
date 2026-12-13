@@ -163,9 +163,11 @@ The mainland login POST and push-token PUT omit the shared `customno`,
 separate push update builder both omit these headers. This change does not
 affect discovery or refresh and is not a confirmed fix for `1226`.
 
-When push is enabled, the SDK sends the fallback string-valued channel
-`[{"channel":"99"}]` in the form body. A separate registration update
-uses `PUT /v3/push/token` with that same form field, not query parameters.
+With push enabled, login, refresh and registration use the initialised app's
+numeric channel, `[{"channel":99}]`. A saved string-valued fallback
+(`[{"channel":"99"}]`) does not require a new password login. The next
+successful push-enabled refresh or form-encoded `PUT /v3/push/token` saves
+the numeric value. The SDK skips the PUT when the saved value already matches.
 Mainland and international apps both use the native `ys7` namespace:
 the SDK isolates saved credentials, not the MQTT topic format.
 

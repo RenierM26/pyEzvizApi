@@ -20,7 +20,7 @@ from pyezvizapi.push.mqtt import MQTTClient
 from tests.push.test_branded_channel99 import PHONE
 from tests.push.test_longlink_auth import TOKEN, Peer
 
-MARKER = '[{"channel":"99"}]'
+MARKER = '[{"channel":99}]'
 SERIAL = f"MOBILE:ys7:test-user:{PHONE}".encode()
 
 
@@ -109,6 +109,34 @@ def test_mainland_update_is_form_only_and_not_repeated_after_success(monkeypatch
     if expired:
         assert wire[1].headers["refreshSession"] == "old-refresh"
         assert parse_qs(wire[1].body)["pushRegisterJson"] == [MARKER]
+
+
+def test_mainland_saved_string_channel_updates_once_without_password(monkeypatch):
+    token = {**saved(), "push_register_json": '[{"channel":"99"}]'}
+    snapshots: list[dict[str, Any]] = []
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b'{"meta":{"code":200}}'
+    send = Mock(return_value=response)
+    monkeypatch.setattr(requests.Session, "send", send)
+    push = MQTTClient(
+        token, requests.Session(), feature_code=PHONE, on_token_updated=snapshots.append
+    )
+    prepare(attempt(push))
+    prepare(attempt(push))
+    restored = MQTTClient(
+        json.loads(json.dumps(snapshots[0])),
+        requests.Session(),
+        feature_code=PHONE,
+        on_token_updated=snapshots.append,
+    )
+    prepare(attempt(restored))
+    send.assert_called_once()
+    request = send.call_args.args[0]
+    assert (request.method, request.url) == ("PUT", "https://api.ys7.com/v3/push/token")
+    assert parse_qs(request.body) == {"pushRegisterJson": [MARKER]}
+    assert token == {**saved(), "push_register_json": MARKER}
+    assert snapshots == [token]
 
 
 def test_mainland_keys_persist_separate_brand_with_unchanged_wire_namespace():

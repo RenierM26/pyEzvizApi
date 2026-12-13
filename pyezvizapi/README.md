@@ -7,6 +7,7 @@ Start with [the code map](../docs/code-map.md).
 | `cloud/` | Authentication, HTTP, pagination and client operation families |
 | `devices/` | Camera, lighting, plugs, features and status factories |
 | `push/` | MQTT and channel-99 long-link sessions |
+| `selfhosted/` | Server side of the device LBS/DAS link (cloud-free devices) |
 | `streaming/` | Local/cloud transports, capture and media processing |
 | `cli/` | Argument schema, command handlers and executable entry points |
 | `_shared/` | Narrow shared conversion, time, crypto and DNS helpers |

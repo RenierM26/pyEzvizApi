@@ -7,10 +7,15 @@ aliases, not evidence that every notification uses the same positional schema.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import suppress
+from copy import deepcopy
+from dataclasses import dataclass, field
 import json
-from typing import Any, Final
+import re
+from typing import Any, Final, Literal
 
+from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.exceptions import PyEzvizError
 
 # Field names in the comma-separated ``ext`` payload from EZVIZ.
@@ -129,6 +134,162 @@ def decode_notification(payload: bytes) -> dict[str, Any]:
             raise ValueError("Notification must be an object")
         if isinstance(data.get("ext"), str):
             data["ext"] = _decode_ext(data["ext"])
-    except (UnicodeError, ValueError) as error:
+    except (ValueError, RecursionError) as error:
         raise PyEzvizError("Unable to decode MQTT message") from error
     return data
+
+
+@dataclass(frozen=True)
+class DeviceStatusEvent:
+    """One reported property, with no implied setting semantics or write result."""
+
+    serial: str = field(repr=False)
+    channel: int
+    key: str = field(repr=False)
+    value: object = field(repr=False)
+    message_server_time: int | None = None
+    push_time: int | None = None
+    version: str | None = field(default=None, repr=False)
+    domain: str | None = field(default=None, repr=False)
+    timestamp: int | None = field(default=None, repr=False)
+
+    @property
+    def property_id(self) -> tuple[str, int, str | None, str]:
+        """Identify a property across updates, including its optional feature domain."""
+        return self.serial, self.channel, self.domain, self.key
+
+    @property
+    def switch_id(self) -> int | None:
+        """Return an unqualified switch ID, even if the SDK has no name for it."""
+        if self.domain is not None:
+            return None
+        # Bound the decimal conversion just as for localIndex. Avoid aliases
+        # such as switch_03 or Unicode digits matching a known switch.
+        match = re.fullmatch(r"switch_([1-9][0-9]{0,9})", self.key)
+        return int(match[1]) if match else None
+
+    @property
+    def switch_type(self) -> DeviceSwitchType | None:
+        """Look up the ID without inferring support, delivery or a boolean value."""
+        switch_id = self.switch_id
+        if switch_id is None:
+            return None
+        try:
+            return DeviceSwitchType(switch_id)
+        except ValueError:
+            return None
+
+
+def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEvent | None:
+    """Extract a devStatus property from a decoded notification, including unknown keys.
+
+    Preserve JSON types (including explicit null) and snapshot mutable values.
+    Reject ambiguous identities and values too deep to copy. Times are
+    optional and reported in wire units, without coercion.
+    """
+    ext = payload.get("ext")
+    if not isinstance(ext, Mapping) or ext.get("x-type") != "devStatus":
+        return None
+    serial, index, key = ext.get("deviceSerial"), ext.get("localIndex"), ext.get("key")
+    # The raw cache prefers device_serial. Never derive a property for a
+    # different device from the same notification.
+    if (
+        not isinstance(serial, str)
+        or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial)
+        or ext.get("device_serial", serial) != serial
+    ):
+        return None
+    if (
+        not isinstance(index, str)
+        or not re.fullmatch(r"0|[1-9][0-9]{0,9}", index)
+        or not isinstance(key, str)
+        or not key.strip()
+        or "value" not in ext
+    ):
+        return None
+    # The domain is part of the identity, not optional metadata we can
+    # silently drop: that would turn a malformed feature into a legacy switch.
+    domain = ext.get("domain")
+    if "domain" in ext and (not isinstance(domain, str) or not domain.strip()):
+        return None
+    try:
+        value = deepcopy(ext["value"])
+    except RecursionError:
+        # Decoding JSON uses less stack than copying its nested containers.
+        return None
+    server_time, push_time = ext.get("messageServerTime"), payload.get("pushTime")
+    version, timestamp = ext.get("version"), ext.get("timestamp")
+    return DeviceStatusEvent(
+        serial=serial,
+        channel=int(index),
+        key=key,
+        value=value,
+        message_server_time=server_time if type(server_time) is int else None,
+        push_time=push_time if type(push_time) is int else None,
+        version=version if isinstance(version, str) else None,
+        domain=domain,
+        timestamp=timestamp if type(timestamp) is int else None,
+    )
+
+
+@dataclass(frozen=True)
+class StatusLedEvent:
+    """Cloud push report for the device-wide status LED, not a command result."""
+
+    serial: str = field(repr=False)
+    enabled: bool = field(repr=False)
+    channel: Literal[0] = 0
+
+
+@dataclass(frozen=True)
+class SwitchStatusEvent:
+    """Boolean report for a known switch, not a capability or write result."""
+
+    serial: str = field(repr=False)
+    switch_type: DeviceSwitchType
+    enabled: bool = field(repr=False)
+    channel: int = 0
+
+
+def normalize_switch_status_event(payload: Mapping[str, Any]) -> SwitchStatusEvent | None:
+    """Recognize boolean reports for any DeviceSwitchType on the reported channel.
+
+    Use normalize_device_status_event for unknown IDs and non-boolean values.
+    """
+    event = normalize_device_status_event(payload)
+    if event is None or not isinstance(event.value, bool):
+        return None
+    switch_type = event.switch_type
+    if switch_type is None:
+        return None
+    return SwitchStatusEvent(event.serial, switch_type, event.value, event.channel)
+
+
+def normalize_status_led_event(payload: Mapping[str, Any]) -> StatusLedEvent | None:
+    """Recognize the device-wide switch-3 report observed on the Air Husky and H9c."""
+    event = normalize_switch_status_event(payload)
+    if event is None or event.channel != 0 or event.switch_type is not DeviceSwitchType.LIGHT:
+        return None
+    return StatusLedEvent(event.serial, event.enabled)
+
+
+@dataclass(frozen=True)
+class DefenceSettingEvent:
+    """Reported binary defence setting, not a motion event or DND state."""
+
+    serial: str = field(repr=False)
+    enabled: bool = field(repr=False)
+    channel: Literal[0] = 0
+
+
+def normalize_defence_setting_event(payload: Mapping[str, Any]) -> DefenceSettingEvent | None:
+    """Recognize the binary device-wide defence update observed on the Air Husky."""
+    event = normalize_device_status_event(payload)
+    if event is None or event.channel != 0 or event.domain is not None:
+        return None
+    if event.key != "defence_setting" or not isinstance(event.value, Mapping):
+        return None
+    status = event.value.get("status")
+    if type(status) is not int or status not in (0, 1):
+        return None
+    return DefenceSettingEvent(event.serial, bool(status))

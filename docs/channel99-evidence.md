@@ -1,0 +1,174 @@
+# Channel-99 device observations and protocol evidence
+
+These are observations on individual devices and reference implementations,
+not a list of supported models. For the public API, see
+[reading device status reports](channel99.md#reading-any-device-status-report).
+All offline replays use synthetic data.
+
+## H9c
+
+### Indicator light
+
+On one H9c, switching the main indicator off and back on twice produced
+paired v3 `switch_3` and v4 `IndicatorLight/IndicatorLightCfg` reports on
+`9000/1`, both at index `"0"`. Each v4 `enabled` matched the switch boolean;
+`mode` stayed `lightKeepOn`. Both reports carried `messageServerTime` and
+`pushTime`; only v4 carried `timestamp`. The v4 callback followed v3 by
+245–484 ms in these four pairs. The first cloud feature read sometimes lagged
+the switch, then converged.
+
+Switch IDs `1`, `21`, `31`, `32`, `38` and `42` also appeared in the first
+cycle and matched later reads. They were not individually changed in that test.
+
+### Owner app changes observed from a shared account
+
+The Android app changed the setting as the owner. A separate shared account
+observed Channel 99. These results do not establish which notifications an
+owner's own subscription would receive.
+
+| Setting | Change and cloud readback | Observed on the shared feed |
+| --- | --- | --- |
+| Voice Prompt | Off → On → Off | v3 `switch_1` |
+| Recording mode | Event → 24-hour → Event | v3 `switch_29` (`ALL_DAY_VIDEO`), true then false |
+| Microphone volume | 80 → 78 → 80 | No matching report |
+
+Both recording reports used `9000/1`, channel 0. The cloud switch, numeric
+`Record_Mode.mode` (0 → 1 → 0) and `RecordStorage/RecordMode.recordMode`
+(`event` → `allDay` → `event`) agreed. No corresponding v4 notification
+arrived. For microphone volume, `CustomVoice_Volume.microphone_volume`
+tracked the slider while the `MicrophoneVolume` feature stayed at 65.
+A cloud feature entry alone is not evidence of a working push route.
+
+## Air Husky
+
+A CSV family-1 alarm and a JSON LED report both arrived on `9000/1`.
+The alarm decoded as channel 1, alarm code 10002, with a timestamp and
+message ID. It did not indicate a change in LED state.
+
+### Switches and defence
+
+Five switches on one Air Husky produced matching off/on `9000/1` reports
+and fresh cloud reads. All had `x-type: devStatus`, `localIndex: "0"` and
+boolean values. This is evidence for the format, **not** a guarantee
+that every enum member, firmware or channel sends a notification.
+
+| Key | SDK switch | Setting | Change made through |
+| --- | --- | --- | --- |
+| `switch_1` | `ALARM_TONE` | Voice Prompt | SDK |
+| `switch_3` | `LIGHT` | Status LED | SDK |
+| `switch_10` | `INFRARED_LIGHT` | Infrared Light | SDK |
+| `switch_22` | `SOUND` | Sound | EZVIZ app |
+| `switch_702` | `LOGO_WATERMARK` | Logo Watermark | SDK |
+
+Voice Prompt and Logo Watermark sometimes reported the new state before
+the first **matching** cloud read. If the first read is stale, allow time
+for it to converge rather than resending the write. The alarm sound mode
+remained Silent during both tests. Infrared Light reports the setting,
+not whether the camera is presently illuminating a scene.
+
+The app's **Alarm Notification** toggle and the SDK's
+`set_camera_defence()` both produced `devStatus` with
+`key: defence_setting` and `localIndex: "0"`. The API test verified
+`value.status` as integer `0` (off) and `1` (on), matching fresh reads of
+`STATUS.globalStatus`. The object's other observed members, `actor` and
+`type`, were strings; their meanings are not inferred.
+`NODISTURB.alarmEnable` stayed unchanged. This is not a motion event,
+a detection algorithm setting, or a Do Not Disturb report.
+
+In separate SDK tests, fresh reads confirmed both the change and the
+restoration for Do Not Disturb (`NODISTURB.alarmEnable`), motion sensitivity
+(type 0), device offline notifications (`deviceInfos.offlineNotify`) and
+notification cooldown. No matching Husky report arrived on the subscribed
+Channel-99 feed during those windows. Device offline notifications are a
+preference, not an online/offline transition or channel switch 26. Keep
+readback for these settings.
+
+### Alarm tone is not the Sound switch
+
+Across six observed tone changes on one Husky, each `2000/13331` was followed
+by both `2000/13332` and `2000/13333`, in either order. Both were QoS 0
+PUBLISH packets with the retain flag set, not MQTT PUBACK packets. In two
+cloud startup traces the Husky also sent `2000/13333` with no preceding
+`2000/13331` on the observed connection. Do not count it as proof of a new
+write or infer the tone from its timing.
+
+In a separate three-minute app test, the Channel-99 subscription stayed
+ready without reconnecting. Before SDK filtering, only `1000/1` and
+`9000/1` arrived. No decoded notification reported a tone change, although
+cloud reads showed Silent, Soft and Silent again. This is a result for
+that subscription and window, not a claim about all firmware or clients.
+Neither `switch_1` nor `switch_22` reports the selected
+[alarm sound mode](audio-controls.md#reported-alarm-sound-modes) in these tests.
+
+## Protocol reference
+
+### MQTT topic and payload map
+
+The account and the camera use different connections. Identify the connection
+and direction **before** interpreting the pair of decimal numbers at the end
+of a topic. For example, the Husky sent command number `12355` under six
+domains during a cloud reconnect. Only `1100/12355` is the switch report
+handled by the [self-hosted server](selfhosted.md).
+
+| Connection and direction | Observed topic shape | What the receiver sees |
+| --- | --- | --- |
+| Channel 99 to the app installation | `/<mobile identity>/1000/1` | Control: `HttpDNS` or `KeepAlive` observed. No notification callback. |
+| Channel 99 to the app installation | `/<mobile identity>/9000/1` | Direct JSON notification. Look inside `ext` for the device and event family. |
+| Cloud to Husky | `/<device>/1001/18699` | Switch command during LED changes. |
+| Husky to cloud | `/1100/18700`, `/1100/12355` | Switch result and switch report are distinct messages. |
+| Cloud to Husky | `/<device>/2000/13331` | Observed during alarm tone changes, not the Sound toggle. |
+| Husky to cloud | `/2000/13332`, `/2000/13333` | Tone-related publishes; exact body schemas and roles unverified. |
+
+The Channel-99 client subscribes to `/<mobile identity>/#`, not a camera
+serial. After decryption, the SDK reads a two-byte big-endian metadata length,
+then that many bytes of JSON metadata (integer `Seq`, string `CmdVer`), then
+the body. These fields describe the envelope, not the setting. For `9000/1`
+the decoded callback gets the notification object, not the topic or metadata.
+
+The Android v4 handler reads a domain and key together. For example,
+`BatteryMgr/BatteryStatus` also names a [cloud battery read](battery-controls.md).
+This is an app reference, not a confirmed battery notification. The v3
+handler recognizes keys including `power_status`, `lock_status` and
+`defence_setting`. The notification version is not the envelope's `CmdVer`.
+
+### Two control bodies on one route
+
+One live Channel-99 session delivered two `1000/1` messages and then a
+`9000/1` notification. All three had integer `Seq` and `isCrypto`, string
+`CmdVer` and `Compress`, and no `MsgType` in the decoded metadata. This
+describes one trace, not additional required fields.
+
+| Body on `1000/1` | Observed JSON fields | SDK behavior |
+| --- | --- | --- |
+| `HttpDNS` | `enable` (integer), `httpDNS` (string), `exception` (array; sampled entry has a string `addr`) | Does not change name resolution or keepalive. |
+| `KeepAlive` | `Interval` (integer) | Updates the MQTT keepalive, not device state. |
+
+Inspect the object, not the order or length. Neither control is a device
+event. Synthetic tests replay both orders with a cached notification.
+
+### Camera-side evidence and limits
+
+In eleven capture windows on one Husky, all 223 camera-originated PUBLISH
+messages had RETAIN set and all 64 sent to the camera had it clear. Both
+directions used QoS 0. This is not a routing rule. Even the LED switch
+result and report arrived in both orders, so neither RETAIN nor arrival
+order distinguishes a result from a state update.
+
+The [public EZIoT device sender](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/das_transport.c#L1068-L1086)
+sets RETAIN for both roles and writes a separate
+[`MsgType` (1 request, 2 response)](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/sdk_kernel_def.h#L105-L106).
+Its [sequence handling](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/ezdev_sdk_kernel.c#L410-L436)
+allocates a new `Seq` for a non-response and preserves the supplied one
+for a response. This is reference behavior, not a decode of Husky tone
+messages. Do not require device-sender metadata on incoming app frames.
+
+The [reference command definitions](https://github.com/ccxw/ez_iot_os/blob/e2efc021c18ced985cc9330268597e2f457ffe00/eziot/core/link/dev_protocol_def.h#L66-L96)
+also match the observed switch command numbers (`0x490B` = 18699 and
+`0x490C` = 18700). Two other startup exchanges have candidate meanings:
+`1000/13433` matches an LBS redirect request and `6000/10339` followed by
+`6000/10340` matches an upgrade query and response. The latter is not
+evidence that firmware was installed. Neither body was decoded on the Husky.
+
+For direct commands on an enrolled Husky, see the
+[self-hosted server](selfhosted.md#opt-in-husky-status-led). These are not
+commands for the Channel-99 account subscription.

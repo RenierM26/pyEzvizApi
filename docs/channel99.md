@@ -158,9 +158,9 @@ login or private app configuration is needed to run the diagnostic.
 **What changed on the wire.** The [official mainland app](https://appdownload.ys7.com/shipin7.apk)
 (`com.videogo` 7.9.9.261119) reads the login identity from `sessionInfo`.
 Password login returns `rfSessionId`; refresh returns `refreshSessionId`.
-The mainland login POST omits the shared `customno`, `language`, `lang` and
-`ssid` headers. The app's login interceptor does not add them to this request;
-the separate player interceptor is not used for login. This change does not
+The mainland login POST and push-token PUT omit the shared `customno`,
+`language`, `lang` and `ssid` headers. The app's login interceptor and the
+separate push update builder both omit these headers. This change does not
 affect discovery or refresh and is not a confirmed fix for `1226`.
 
 When push is enabled, the SDK sends the fallback string-valued channel

@@ -101,7 +101,11 @@ def test_mainland_update_is_form_only_and_not_repeated_after_success(monkeypatch
             "ys7",
         )
     assert wire[0].headers["sessionId"] == TOKEN and "refreshSession" not in wire[0].headers
-    assert parse_qs(wire[0].body) == {"pushRegisterJson": [MARKER]}
+    for name in ("customno", "language", "lang", "ssid"):
+        assert name not in wire[0].headers
+        if expired:
+            assert name in wire[1].headers  # Never clear the session's refresh defaults.
+    assert parse_qs(wire[0].body, keep_blank_values=True) == {"pushRegisterJson": [MARKER]}
     if expired:
         assert wire[1].headers["refreshSession"] == "old-refresh"
         assert parse_qs(wire[1].body)["pushRegisterJson"] == [MARKER]

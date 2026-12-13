@@ -147,6 +147,8 @@ ANDROID_PROFILE: Final = Channel99Profile(
 
 # Mainland EZVIZ's official web-distributed Android build (com.videogo).
 MAINLAND_API_HOST: Final = "api.ys7.com"
+# Only the password POST and push-token PUT omit these shared session defaults.
+MAINLAND_OMITTED_HEADERS: Final = ("customno", "language", "lang", "ssid")
 MAINLAND_PROFILE: Final = HttpProfile(
     name="ezviz-cn",
     extra_identity_headers=("appId", "customno", "clientType"),

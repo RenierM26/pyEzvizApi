@@ -37,6 +37,7 @@ from pyezvizapi.constants import (
     DEFAULT_TIMEOUT,
     FEATURE_CODE,
     MAINLAND_CHANNEL99_PROFILE,
+    MAINLAND_OMITTED_HEADERS,
     PROFILE as PUSH_PROFILE,
     REGISTER as PUSH_REGISTER,
 )
@@ -427,6 +428,9 @@ class MQTTClient:
                 url = f"https://{token['api_url']}{self._profile.registration_path}"
             response = session.put(
                 url,
+                headers=dict.fromkeys(MAINLAND_OMITTED_HEADERS)
+                if self._profile is MAINLAND_CHANNEL99_PROFILE
+                else None,
                 data=self._profile.registration if as_form else None,
                 params=None if as_form else self._profile.registration,
                 timeout=self._timeout,

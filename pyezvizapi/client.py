@@ -1121,7 +1121,7 @@ class EzvizClient:
                 allow_redirects=False,
                 # VideoGo login omits these shared defaults. None removes them
                 # from this request only, leaving the session intact for discovery.
-                headers=dict.fromkeys(("customno", "language", "lang", "ssid"))
+                headers=dict.fromkeys(_compat_module_8.MAINLAND_OMITTED_HEADERS)
                 if mainland
                 else None,
                 data=payload,

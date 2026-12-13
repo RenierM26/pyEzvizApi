@@ -26,7 +26,10 @@ FEATURE = "a1" * 16
 KEY = {"meta": {"code": 200}, "publicKey": LOGIN_PUBLIC_KEY}
 INFO = {"sessionId": "first", "rfSessionId": "rf1", "userId": "user", "userName": "username"}
 OK = {"meta": {"code": 200}, "sessionInfo": INFO}
-SERVICES = {"meta": {"code": 200}, "systemConfigInfo": {"sysConf": "one|two"}}
+SERVICES = {
+    "meta": {"code": 200},
+    "systemConfigInfo": {"sysConf": "one|two", "pushDasDomain": "lbs.invalid", "pushDasPort": 8666},
+}
 ROTATED_INFO = {"sessionId": "second", "refreshSessionId": "rf2"}
 ROTATED = {"meta": {"code": 200}, "sessionInfo": ROTATED_INFO}
 DIGEST = hashlib.md5(b"password", usedforsecurity=False).hexdigest()
@@ -269,6 +272,65 @@ def test_mainland_malformed_success_never_partially_installs_credentials(wire, m
     with pytest.raises(PyEzvizError):
         client.login()
     assert len(sent) == 2 and not snapshot and client.export_token() == before
+
+
+@pytest.mark.parametrize("push", [False, True])
+@pytest.mark.parametrize("value", [123, True, None, ""])
+def test_mainland_user_id_is_consistent_across_profiles(wire, push, value):
+    _sent, replies = wire
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient(
+        "account", "password", brand="ezviz-cn", login_api="v3", on_token_updated=snapshots.append
+    )
+    replies.extend([{**OK, "sessionInfo": {**INFO, "userId": value}}, SERVICES])
+    login = client.enable_channel99 if push else client.login
+    if type(value) is int:
+        token = login()
+        assert token["user_id"] == "123"
+        assert [s["user_id"] for s in snapshots] == ["123", "123"]
+    else:
+        with pytest.raises(PyEzvizError):
+            login()
+        assert not snapshots
+
+
+@pytest.mark.parametrize("bad", [{}, {"pushDasDomain": "lbs.invalid", "pushDasPort": 0}])
+def test_mainland_bad_push_discovery_keeps_credentials_and_recovers_on_restart(wire, bad):
+    sent, replies = wire
+    snapshots: list[dict[str, Any]] = []
+    client = EzvizClient(
+        "account", "password", brand="ezviz-cn", login_api="v3", on_token_updated=snapshots.append
+    )
+    invalid = {"meta": {"code": 200}, "systemConfigInfo": bad}
+    replies.extend([OK, invalid])
+    with pytest.raises(PyEzvizError, match="channel-99"):
+        client.enable_channel99()
+    assert len(snapshots) == 1 and "service_urls" not in snapshots[0]
+    assert snapshots[0]["session_id"] == "first"
+
+    # A previous release may already have persisted a bad endpoint.
+    saved = {**snapshots[0], "service_urls": {**bad, "sysConf": [""]}}
+    restored = EzvizClient(token=saved, on_token_updated=snapshots.append)
+    replies.extend([ROTATED, SERVICES])
+    token = restored.enable_channel99()
+    assert paths(sent) == [
+        ("POST", "/v3/users/login/v3"),
+        ("GET", "/v3/configurations/system/info"),
+        ("PUT", "/v3/apigateway/login"),
+        ("GET", "/v3/configurations/system/info"),
+    ]
+    assert len(snapshots) == 3 and "service_urls" not in snapshots[1]
+    assert snapshots[1]["session_id"] == "second"
+    assert token["service_urls"]["pushDasDomain"] == "lbs.invalid"
+    assert snapshots[2] == token
+
+
+def test_mainland_ordinary_discovery_does_not_require_push(wire):
+    _sent, replies = wire
+    client = EzvizClient("account", "password", brand="ezviz-cn", login_api="v3")
+    replies.extend([OK, {"meta": {"code": 200}, "systemConfigInfo": {"sysConf": "one|two"}}])
+    token = client.login()
+    assert token["service_urls"] == {"sysConf": ["one", "two"]}
 
 
 def test_refresh_challenge_neither_persists_temporary_pair_nor_retries_password(wire):

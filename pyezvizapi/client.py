@@ -54,6 +54,7 @@ from pyezvizapi.cloud.auth import (
     mainland_terminal_challenge,
     mainland_v4_fields,
     refresh_credentials,
+    service_urls_from_response,
     validate_saved_mainland_credentials,
 )
 from pyezvizapi.cloud.challenges import (
@@ -1694,11 +1695,7 @@ class EzvizClient:
         if not self._meta_ok(json_output):
             raise PyEzvizError(f"Error getting Service URLs: {self._response_summary(json_output)}")
 
-        service_urls = _api_response.object_section(
-            json_output, "systemConfigInfo", required=self._token.get("brand") == "ezviz-cn"
-        )
-        service_urls["sysConf"] = str(service_urls.get("sysConf", "")).split("|")
-        return service_urls
+        return service_urls_from_response(json_output, self._token)
 
     def lbs_domain(self, max_retries: int = 0) -> JsonDict:
         """Retrieve the LBS sub-domain information."""

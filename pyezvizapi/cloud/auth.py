@@ -33,10 +33,11 @@ from pyezvizapi.cloud.responses import (
     parse_json,
     response_summary,
 )
-from pyezvizapi.cloud.token import push_user_id, validate_login_identity
+from pyezvizapi.cloud.token import _push_endpoint, push_user_id, validate_login_identity
 from pyezvizapi.constants import (
     ANDROID_PROFILE,
     FEATURE_CODE,
+    MAINLAND_CHANNEL99_PROFILE,
     TERMINAL_NAME_B64,
     WEB_PROFILE,
     Channel99Profile,
@@ -137,9 +138,18 @@ def discover_services(
     result = parse_json(response)
     if meta_code(result) != 200:
         raise PyEzvizError("Error getting service URLs")
-    urls = object_section(result, "systemConfigInfo", required=token.get("brand") == "ezviz-cn")
-    urls["sysConf"] = str(urls.get("sysConf", "")).split("|")
-    return urls
+    return service_urls_from_response(result, token)
+
+
+def service_urls_from_response(
+    result: dict[str, Any], token: Mapping[str, object]
+) -> dict[str, Any]:
+    """Do not persist incomplete mainland push discovery as a usable cache."""
+    mainland = token.get("brand") == "ezviz-cn"
+    urls = object_section(result, "systemConfigInfo", required=mainland)
+    if mainland and token.get("push_profile") == MAINLAND_CHANNEL99_PROFILE.name:
+        _push_endpoint(urls)
+    return {**urls, "sysConf": str(urls.get("sysConf", "")).split("|")}
 
 
 class RefreshRejected(PyEzvizError):
@@ -211,14 +221,16 @@ def install_login_credentials(
     if mainland and not all(_header_credential(value) for value in (session_id, refresh_id)):
         raise PyEzvizError("Invalid mainland login credential fields")
     profile = profile_for_token(token)
-    if isinstance(profile, Channel99Profile):
+    if mainland or isinstance(profile, Channel99Profile):
         raw_id = user.get("userId")
-        user_id = push_user_id(str(raw_id) if type(raw_id) is int else raw_id, profile)
-        if token.get("user_id") != user_id:
-            token.pop("push_state", None)
+        user_id = str(raw_id) if type(raw_id) is int else raw_id
+        if isinstance(profile, Channel99Profile):
+            user_id = push_user_id(user_id, profile)
+            if token.get("user_id") != user_id:
+                token.pop("push_state", None)
+        elif not isinstance(user_id, str) or not user_id.strip():
+            raise PyEzvizError("Missing or invalid login field: userId")
         token["user_id"] = user_id
-    elif mainland:
-        token["user_id"] = required(user, "userId")
     token.update(
         session_id=session_id,
         rf_session_id=refresh_id,
@@ -354,6 +366,12 @@ def refresh_credentials(
     if target != source:
         token["api_url"] = target
         token.pop("service_urls", None)
+    elif profile is MAINLAND_CHANNEL99_PROFILE and "service_urls" in token:
+        # Repair older snapshots only after a successful credential rotation.
+        try:
+            _push_endpoint(token["service_urls"])
+        except PyEzvizError:
+            token.pop("service_urls")
     token.update(session_id=session_id, rf_session_id=refresh_id, feature_code=selected)
     _remember_registration(token, profile)
     synchronize_http_headers(session.headers, profile, session_id, scope="session")

@@ -431,10 +431,8 @@ class MQTTClient:
         def cancelled() -> bool:
             return close_event.is_set() or (is_current is not None and not is_current())
 
-        with self._token_lock:
-            if cancelled():
-                return
-            session = self._channel99_http_session(token)
+        session: requests.Session | None = None
+        marker = self._profile.registration_marker
         # Mainland EzPushUtils uses a form; international and Beans View use a query.
         as_form = self._profile.registration_as_form
         retry_business_404 = self._profile is MAINLAND_CHANNEL99_PROFILE
@@ -443,9 +441,10 @@ class MQTTClient:
             with self._token_lock:
                 if cancelled():
                     return
-                marker = self._profile.registration_marker
                 if marker is not None and token.get("push_register_json") == marker:
                     return
+                if session is None:
+                    session = self._channel99_http_session(token)
                 session.headers["sessionId"] = token["session_id"]
                 url = f"https://{token['api_url']}{self._profile.registration_path}"
             response = session.put(

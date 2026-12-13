@@ -118,6 +118,18 @@ def test_mainland_update_is_form_only_and_not_repeated_after_success(monkeypatch
         assert parse_qs(wire[1].body)["pushRegisterJson"] == [MARKER]
 
 
+def test_cached_mainland_registration_skips_http_session_copy(monkeypatch):
+    token = {**saved(), "push_register_json": MARKER}
+    push = MQTTClient(token, requests.Session(), feature_code=PHONE, on_token_updated=Mock())
+    run = attempt(push)
+    monkeypatch.setattr(
+        push, "_channel99_http_session", lambda _: pytest.fail("unnecessary HTTP session copy")
+    )
+    assert run.prepare is not None
+    endpoint = run.prepare()
+    assert endpoint == ("lbs.invalid", 8666)
+
+
 def test_mainland_saved_string_channel_updates_once_without_password(monkeypatch):
     token = {**saved(), "push_register_json": '[{"channel":"99"}]'}
     snapshots: list[dict[str, Any]] = []

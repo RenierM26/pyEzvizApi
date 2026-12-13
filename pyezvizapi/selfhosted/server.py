@@ -59,6 +59,7 @@ _SWITCH_COMMAND_CAMERA = (1001, 18699)
 # Accept either observed domain without inferring a route from the switch ID.
 _TRIAL_REPORT = (3100, 12355)
 _TRIAL_RESULT = (3100, 18700)
+_SWITCH_RESULTS = frozenset((domain, 18700) for domain in _settings.SWITCH_DOMAINS)
 _QueryValue = int | MotionDetectionArea | None
 _Reply = tuple[int, _QueryValue]  # result code and optional query value
 
@@ -72,20 +73,34 @@ class DeviceProfile(Enum):
     HUSKY_SETTINGS_TRIAL = "husky_settings_trial"
 
     def switch_topic(self, subserial: str, switch_type: int) -> str:
-        if self is DeviceProfile.CS_T30:
-            domain, command = _SWITCH_COMMAND_CS_T30
-        else:
-            if self in _TRIAL_PROFILES and (
-                type(switch_type) is not int or not 1 <= switch_type <= _settings.MAX_SWITCH_ID
-            ):
-                raise ValueError("Expected a positive switch ID of at most ten digits")
-            if self is not DeviceProfile.HUSKY_SWITCH_TRIAL and switch_type != SWITCH_STATUS_LED:
-                raise ValueError("The Husky profile supports only the status LED")
-            domain, command = _SWITCH_COMMAND_CAMERA
-        return f"/{subserial}/{domain}/{command}"
+        """Default topic without any per-device switch routes."""
+        return _switch_route(self, subserial, switch_type, {})[0]
 
 
 _TRIAL_PROFILES = (DeviceProfile.HUSKY_SWITCH_TRIAL, DeviceProfile.HUSKY_SETTINGS_TRIAL)
+
+
+def _validate_switch_id(switch_type: int) -> None:
+    if type(switch_type) is not int or not 1 <= switch_type <= _settings.MAX_SWITCH_ID:
+        raise ValueError("Expected a positive switch ID of at most ten digits")
+
+
+def _switch_route(
+    profile: DeviceProfile, subserial: str, switch_type: int, routes: Mapping[int, int]
+) -> tuple[str, tuple[int, int]]:
+    reply = TOPIC_SWITCH_RESULT
+    if profile is DeviceProfile.CS_T30:
+        domain, command = _SWITCH_COMMAND_CS_T30
+    else:
+        if profile in _TRIAL_PROFILES:
+            _validate_switch_id(switch_type)
+        if profile is DeviceProfile.HUSKY_SETTINGS_TRIAL and switch_type in routes:
+            # The device chooses the module by Type, not by the outbound topic.
+            reply = (routes[switch_type], 18700)
+        elif profile is not DeviceProfile.HUSKY_SWITCH_TRIAL and switch_type != SWITCH_STATUS_LED:
+            raise ValueError("The Husky profile supports only the status LED by default")
+        domain, command = _SWITCH_COMMAND_CAMERA
+    return f"/{subserial}/{domain}/{command}", reply
 
 
 class DeviceNotConnected(ConnectionError):
@@ -206,6 +221,7 @@ class _Session:
     shared: bytes
     state: _DeviceState
     profile: DeviceProfile
+    switch_routes: Mapping[int, int] = field(default_factory=dict)
     device_id: bytes | None = None
     master: bytes | None = None
     # Keys issued by recent LBS authentications and not yet used. Each admits
@@ -215,9 +231,23 @@ class _Session:
     pending_keys: list[bytes] = field(default_factory=list)
     connection: _Connection | None = None
     sequence: int = 1000
-    # Reply topic and sequence on this connection, with one switch topic alias.
+    # Reply topic and sequence on this connection, with one legacy switch alias.
     pending: dict[tuple[tuple[int, int], int], asyncio.Future[_Reply]] = field(default_factory=dict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.switch_routes, Mapping):
+            raise ValueError("Expected a mapping of switch IDs to result domains")
+        routes = dict(self.switch_routes)
+        if routes and self.profile is not DeviceProfile.HUSKY_SETTINGS_TRIAL:
+            raise ValueError("Switch routes require the Husky settings trial profile")
+        for switch_type, domain in routes.items():
+            _validate_switch_id(switch_type)
+            if type(domain) is not int or domain not in _settings.SWITCH_DOMAINS:
+                raise ValueError("Unknown Husky switch result domain")
+            if switch_type == SWITCH_STATUS_LED and domain != TOPIC_SWITCH_RESULT[0]:
+                raise ValueError("The Husky status LED uses domain 1100")
+        self.switch_routes = MappingProxyType(routes)
 
 
 async def _read_frame(reader: asyncio.StreamReader) -> tuple[int, bytes]:
@@ -248,6 +278,8 @@ class SelfHostedServer:
     verification code printed on the device. ``das_address`` is the LAN IP the
     devices must use to reach this host. ``on_update`` is called (in the event
     loop) with the sub-serial whenever a device's :class:`DeviceState` changes.
+    On the Husky settings trial only, ``switch_routes`` maps each opted-in
+    sub-serial to additional switch IDs and their expected result domains.
     """
 
     def __init__(
@@ -256,6 +288,7 @@ class SelfHostedServer:
         *,
         das_address: str,
         profiles: Mapping[str, DeviceProfile] | None = None,
+        switch_routes: Mapping[str, Mapping[int, int]] | None = None,
         host: str | None = None,
         lbs_port: int = DEFAULT_LBS_PORT,
         das_port: int = DEFAULT_DAS_PORT,
@@ -266,11 +299,15 @@ class SelfHostedServer:
         profiles = profiles or {}
         if profiles.keys() - devices.keys():
             raise ValueError("Profiles require a configured device")
+        switch_routes = switch_routes or {}
+        if switch_routes.keys() - devices.keys():
+            raise ValueError("Switch routes require a configured device")
         self._sessions = {
             serial: _Session(
                 codec.share_key_for(serial, code),
                 _DeviceState(serial),
                 profiles.get(serial, DeviceProfile.CS_T30),
+                switch_routes.get(serial, {}),
             )
             for serial, code in devices.items()
         }
@@ -322,12 +359,16 @@ class SelfHostedServer:
         verification_code: str,
         *,
         profile: DeviceProfile = DeviceProfile.CS_T30,
+        switch_routes: Mapping[int, int] | None = None,
     ) -> DeviceState:
-        """Serve one more device; replaces the keys of an existing one."""
-        self.remove_device(subserial)
+        """Replace keys and optional switch ID → result domain routes for this device."""
         session = _Session(
-            codec.share_key_for(subserial, verification_code), _DeviceState(subserial), profile
+            codec.share_key_for(subserial, verification_code),
+            _DeviceState(subserial),
+            profile,
+            switch_routes or {},
         )
+        self.remove_device(subserial)
         self._sessions[subserial] = session
         return self.state(subserial)
 
@@ -368,13 +409,13 @@ class SelfHostedServer:
     ) -> None:
         """Wait for the switch result, not a report. The deadline includes queue time."""
         session = self._sessions[subserial]
-        topic = session.profile.switch_topic(subserial, switch_type)
+        topic, reply = _switch_route(session.profile, subserial, switch_type, session.switch_routes)
         if session.profile in _TRIAL_PROFILES and type(enabled) is not bool:
             raise ValueError("Expected a boolean switch value")
         await self._exchange(
             session,
             topic,
-            TOPIC_SWITCH_RESULT,
+            reply,
             codec.switch_request(subserial, switch_type, enabled),
             timeout,
             version="1.7",
@@ -799,22 +840,27 @@ class SelfHostedServer:
         self, session: _Session, publish: codec.DevicePublish, topic: tuple[int, int]
     ) -> None:
         trial = session.profile in _TRIAL_PROFILES
-        is_result = topic in (TOPIC_SWITCH_RESULT, _TRIAL_RESULT)
+        is_result = topic in _SWITCH_RESULTS
         if trial:
             if publish.topic != f"/{topic[0]}/{topic[1]}":
                 return
-            # Accept switch envelopes without MsgType, but never a conflicting role.
-            if "MsgType" in publish.metadata:
-                role = publish.metadata["MsgType"]
+            # Legacy switch envelopes can omit MsgType. Pin the reply role as
+            # well as the module when the operator configures explicit routes.
+            if "MsgType" in publish.metadata or (is_result and session.switch_routes):
+                role = publish.metadata.get("MsgType")
                 if type(role) is not int or role != (2 if is_result else 1):
                     return
         try:
             if is_result:
                 if publish.sequence is None:
                     return
-                # Both permitted switch aliases share a pending key. A settings
-                # reply with the same sequence must never complete this command.
-                future = session.pending.get((TOPIC_SWITCH_RESULT, publish.sequence))
+                # Only the original switch trial accepts interchangeable results.
+                reply_topic = (
+                    TOPIC_SWITCH_RESULT
+                    if session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
+                    else topic
+                )
+                future = session.pending.get((reply_topic, publish.sequence))
                 if future is not None and not future.done():
                     reply = (
                         _settings.parse_reply(publish.body, sensitivity=False)
@@ -885,9 +931,13 @@ class SelfHostedServer:
     ) -> None:
         subserial = session.state.subserial
         topic = publish.command
-        if topic in (TOPIC_SWITCH_REPORT, TOPIC_SWITCH_RESULT) or (
-            session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
-            and topic in (_TRIAL_REPORT, _TRIAL_RESULT)
+        if (
+            topic in (TOPIC_SWITCH_REPORT, TOPIC_SWITCH_RESULT)
+            or (
+                session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
+                and topic in (_TRIAL_REPORT, _TRIAL_RESULT)
+            )
+            or (session.switch_routes and topic in _SWITCH_RESULTS)
         ):
             self._handle_switch_publish(session, publish, topic)
         elif topic is not None and (topic in _settings.REPLIES or topic in _settings.REPORTS):

@@ -21,7 +21,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   with a channel-1 motion grid query and read-only snapshots of switches,
   named settings (including day/night), alarm span, defence, auto-online
   schedules, custom voice counts, storage progress, disk summaries and
-  device plans. No new writes are enabled.
+  device plans. Reports alone never enable writes.
+- Allow [per-device switch routes](docs/selfhosted.md#per-device-switch-routes)
+  on the Husky settings trial. Each additional switch ID must be configured
+  with its expected result domain. No automatic writes or cloud calls.
 - Read [Channel-99 device status reports](docs/channel99.md#reading-any-device-status-report)
   with `DeviceStatusEvent` and opt-in boolean switch, status LED and defence
   helpers. Preserve feature domains, unknown keys, JSON types and timestamps.

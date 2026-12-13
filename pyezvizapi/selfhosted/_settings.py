@@ -26,7 +26,8 @@ AREA_QUERY = (2000, 19201)
 AREA_REPLY = (2000, 19202)
 REPLIES = (SENSITIVITY_REPLY, TONE_REPLY, AREA_REPLY)
 # The base 1100 switch route still uses the shared switch handler.
-EXTRA_SWITCH_REPORTS = {(domain, 12355) for domain in (2000, 3100, 3200, 3600, 3999)}
+SWITCH_DOMAINS = frozenset({1100, 2000, 3100, 3200, 3600, 3999})
+EXTRA_SWITCH_REPORTS = {(domain, 12355) for domain in SWITCH_DOMAINS if domain != 1100}
 SHADOW_REPORT = (1002, 10)
 STORAGE_REPORT = (1100, 12339)
 AUTO_ONLINE_REPORT = (1100, 12315)
@@ -161,7 +162,7 @@ def _response(body: bytes) -> tuple[ET.Element, int]:
 
 
 def parse_area_reply(body: bytes) -> tuple[int, MotionDetectionArea | None]:
-    """Decode only the observed Husky layout, not the native LAN picture record."""
+    """Decode only the observed Husky MQTT motion-grid reply."""
     root, result = _response(body)
     if result:
         _children(root, "Result")

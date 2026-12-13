@@ -5,8 +5,9 @@ V1.0.1 build 200806) expose no control port on the LAN. They authenticate to
 an LBS (`litedev.<region>.ezvizlife.com:8666`), are redirected to a DAS and keep
 an encrypted MQTT 3.1.1 session open, over which they push state and receive
 commands. `pyezvizapi.selfhosted` implements the server side of that link so a
-LAN host can replace the cloud. It is the mirror of the mobile channel-99
-client in `push/longlink/`, and reuses its key derivation and AES helpers.
+LAN host can replace the cloud for supported operations. It reuses the
+key derivation and AES helpers in `push/longlink/`, but the device link is
+not the mobile Channel-99 notification feed.
 
 ## Usage
 
@@ -108,7 +109,7 @@ the existing connection and resets its state.
 | `CS_T30` (default) | Smart plug switches |
 | [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
 | [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, motion sensitivity and area reads, Soft/Silent alarm tone requests |
+| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and area reads, Soft/Silent alarm tone requests |
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
@@ -191,6 +192,51 @@ No independent `/3100/12355` report arrived, so the watermark state stayed
 unknown in the SDK. Apart from the LED and watermark, the switch commands
 have only been tested locally with an emulated device.
 
+## Per-device switch routes
+
+Use `HUSKY_SETTINGS_TRIAL` to combine passive settings reports with selected
+switch writes on **one** local MQTT connection. Without configuration, its only
+writable switch is still the status LED (3). For example, on a Husky where
+you have verified the watermark and its result domain:
+
+```python
+from pyezvizapi.selfhosted import DeviceProfile, SelfHostedServer
+
+server = SelfHostedServer(
+    {serial: verification_code},
+    host=lan_address,
+    das_address=lan_address,
+    profiles={serial: DeviceProfile.HUSKY_SETTINGS_TRIAL},
+    switch_routes={serial: {702: 3100}},  # switch ID -> expected result domain
+)
+# After starting the server and waiting for this device to connect:
+await server.set_switch(serial, 702, True)
+reported = server.state(serial).switches_by_domain.get((3100, 702))  # may be None
+```
+
+For `add_device()`, pass the inner mapping, e.g. `switch_routes={702: 3100}`.
+The server copies the mapping. It survives reconnects, but re-adding a device
+replaces its configuration. Other profiles do not accept additional routes.
+Reports never add routes. The built-in LED remains on 1100.
+
+- An entry opts in a channel-0 boolean ID and pins its **reply**, not its
+  destination. The camera selects the module by switch ID. All these writes
+  still go to `/<sn>/1001/18699`. A wrong domain can cause a timeout even
+  if the device applied the change. Verify the actual state before retrying.
+- With routes configured, switch results must carry integer `MsgType=2`
+  and a single numeric result on the expected `/<domain>/18700` with the
+  same sequence and connection. Only separate reports update state.
+- The six accepted domains are 1100, 2000, 3100, 3200, 3600 and 3999.
+  Switch results were observed on 1100 and 3100 only. The remaining four
+  result paths are firmware-derived and tested with an emulated peer, not
+  verified hardware controls. Do not copy a device's reports into the
+  allowlist, guess IDs or assume a reported switch is writable.
+
+Local authentication, passive reports and these switch requests use no
+cloud API, Channel-99 subscription or CAS operation code. This does not
+establish offline provisioning for the settings queries and alarm mode
+below.
+
 ## Experimental Husky settings
 
 Only `DeviceProfile.HUSKY_SETTINGS_TRIAL` can issue these settings commands
@@ -249,8 +295,8 @@ of selected cells. The grid is returned to the caller, not cached in
 `DeviceState` or sent to `on_update`.
 
 Only the observed 22-column, 18-row layout is accepted: one big-endian
-32-bit word per row, column 0 in the low bit. This is **not** the
-[native LAN picture record](lc1c-lan-commands.md#how-the-android-editor-differs-from-the-lan-record).
+32-bit word per row, column 0 in the low bit. The MQTT reply carries
+the 72 bytes as Base64 in `Data`.
 An unsupported resolution, malformed Base64 or bits outside the grid
 leave the query pending until a valid reply or the deadline.
 
@@ -278,8 +324,8 @@ update; all three mappings reset on reconnect.
 - `switches_by_domain[(domain, switch_id)]` holds channel-0 booleans from
   `/<domain>/12355` on 1100, 2000, 3100, 3200, 3600 and 3999. The existing
   `switches` mapping still reflects only 1100 on this profile. A reported
-  ID does not establish hardware support or enable writes. The only switch
-  command here remains the status LED.
+  ID does not establish hardware support or enable writes. See
+  [per-device switch routes](#per-device-switch-routes) for explicit opt-in.
 - `reported_settings[(domain, name)]` holds an integer or a read-only
   mapping of fields. For `/<domain>/12382`, only the names below with
   their specific field sets are accepted. The values exposed for these

@@ -387,36 +387,41 @@ UTF-8, excessive JSON nesting and non-object roots raise a safe
 shutting down the worker. Framing and broker failures retain their own
 transport recovery policy.
 
-The Android push parsers (7.4.1 and mainland `com.videogo` 7.9.9.261119)
-dispatch by message family, not by translated notification text. The SDK
-uses these `ext` layouts (zero-based slots):
+The international (`com.ezviz` 7.6.9.1104) and mainland (`com.videogo`
+7.9.9.261119) Android builds dispatch by message family, not by translated
+text. Their `AnalyzePushMessageManager` implementations differ in a few
+CSV fields. The MQTT listener selects the layout from its account profile,
+never from the incoming message. Standalone `decode_notification(raw)` defaults
+to international EZVIZ. For mainland CSV, import `MAINLAND_CHANNEL99_PROFILE`
+from `pyezvizapi.constants` and pass `profile=MAINLAND_CHANNEL99_PROFILE`.
 
-| ext format | Decoding |
-| --- | --- |
-| CSV family 1 | Existing alarm fields, plus customerType from slot 8 and subType from slot 19 |
-| CSV family 3 | Device event code (1), time (2), serial (3), channel (4), optional numeric subtype (5) and calling type (7) |
-| CSV family 14 | Calling time/serial/channel, calling_type, calling_id, calling_status, image/crypt/checksum and optional analysis/custom fields |
-| JSON object or JSON-encoded object | Retained as an object; control x-type values are not translated into alarms |
-| Other CSV family | channel_type and opaque raw_fields; no invented camera-alarm identity/code |
+| `ext` family (zero-based slots) | International EZVIZ | Mainland EZVIZ |
+| --- | --- | --- |
+| 1: alarm | Existing alarm keys, `customerType` (8) and `subType` (19) | Same, plus `alarmId` (10), `analysisType` (13), `analysisResult` (14) and `alarmFileId` (15) |
+| 3: device update | Code (1), time (2), serial (3), channel (4, see below), numeric `subType` (6) | Same first four fields, numeric `subType` (5) and `calling_type` (7) |
+| 14: call | `calling_type` (4), `calling_id` (5), `calling_status` (6), `analysis_type` (10), `custom_info` (15) | Same call fields, but `custom_info` is at 14 |
 
-The mainland app's `AnalyzePushMessageManager.createAlarmLogInfo` reads
-`alarmId` (10), `analysisType` (13), `analysisResult` (14) and `alarmFileId`
-(15). The decoder adds these aliases alongside `file_id`, `is_dev_video`,
-`metadata` and `msgId`, respectively. The existing `EXT_FIELD_NAMES` tuple
-and all legacy keys remain available. For known intercom alarms, an empty
-or absent `msgId` can now fall back to `alarmId`. Existing IDs take precedence.
+**Alarms.** Mainland aliases are added alongside the existing `file_id`,
+`is_dev_video`, `metadata` and `msgId` keys. For recognized intercom alarms,
+an existing ID takes precedence. If it is missing or empty, the mainland
+`alarmId` can supply the ID. A `file_id` alone is never an alarm ID.
 
-For device messages, `analyzDeviceMsg` reads the serial **one slot later**
-than an alarm. The SDK keeps `channel_type="3"` and `raw_fields` for
-compatibility. With a valid layout it adds `device_event_code`, `time`,
-`device_serial`, `channel_no` and, when numeric, `subType` and `calling_type`.
-Slot 5 can also carry private entrance information. Do not share it.
-These messages can now replace the latest cached message for that device.
-Malformed or unsupported layouts remain opaque.
+**Device updates.** The serial is one slot later than in an alarm. Both
+layouts retain `channel_type="3"` and `raw_fields` and add `device_event_code`,
+`time`, `device_serial` and `channel_no` for valid messages. International
+Android accepts four fields and uses channel `-1` unless more than five
+fields remain after dropping trailing empty fields. The mainland layout
+requires a channel slot. Slot 5 can contain private customer or entrance
+data; never share it. It is not an international subtype, even if numeric.
+A decoded update can replace the latest cached message for that device.
 
-Use [`normalize_intercom_call`](intercom.md#call-updates) for family 14
-(`createDoorbellAlarm`). Call IDs and statuses are not alarm IDs and codes.
-Neither a call nor a device message automatically creates a ring event.
+**Calls.** Use [`normalize_intercom_call`](intercom.md#call-updates) for
+family 14. Call IDs and statuses are not alarm IDs and codes. Neither a
+call nor a device update automatically creates a ring event.
+
+JSON objects and JSON-encoded objects stay objects. Unsupported CSV families,
+unrecognized device layouts and Beans View family 3 messages retain only
+`channel_type` and `raw_fields`.
 
 Offline synthetic encrypted `/9000/1` frames exercise framing, decryption,
 notification decoding, cache, callback and intercom normalization together. They

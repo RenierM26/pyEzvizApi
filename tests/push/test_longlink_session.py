@@ -709,8 +709,12 @@ def test_h9c_recording_mode_report(enabled: bool) -> None:
     assert normalize_status_led_event(received[0]) is None
     broker.publish.assert_not_called()
 
+
+@pytest.mark.parametrize("mainland", [False, True])
 @pytest.mark.parametrize("reverse", [False, True])
-def test_call_and_device_updates_share_cache_not_callback_history(reverse: bool) -> None:
+def test_call_and_device_updates_share_cache_not_callback_history(
+    reverse: bool, mainland: bool
+) -> None:
     """A lock can report several unrelated events during one doorbell test."""
     messages = [
         "14,2026-11-15+12:40:00,LOCK,1,0,private-call,1,private-url,0,,0",
@@ -720,7 +724,10 @@ def test_call_and_device_updates_share_cache_not_callback_history(reverse: bool)
         messages.reverse()
     broker, seen = Mock(), Mock()
     with requests.Session() as http:
-        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        token = {"username": "test"}
+        if mainland:
+            token.update(brand="ezviz-cn", api_url="api.ys7.com")
+        sdk = MQTTClient(token, http, on_message_callback=seen)
         connection = session(sdk._handle_payload)
         connection._receive(broker, _envelope(9000, 1, b"not-json"), KEY)
         for seq, raw in enumerate(messages, start=1):
@@ -747,7 +754,7 @@ def test_call_and_device_updates_share_cache_not_callback_history(reverse: bool)
         "target": "match",
         "channel_type": 3,
         "device_event_code": 10016,
-        "calling_type": 0,
+        "calling_type": 0 if mainland else None,
     }
     broker.publish.assert_not_called()
 
@@ -764,4 +771,63 @@ def test_call_status_updates_retain_call_identity_without_repeating_incoming() -
             call = normalize_intercom_call(sdk.messages_by_device["LOCK"])
             assert call is not None and call.calling_id == "call-id"
             assert call.calling_status == status and call.is_incoming is (status == 1)
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("brand", ["ezviz", "ezviz-cn", "beansview"])
+def test_notification_layout_follows_account_not_wire_fields(brand: str) -> None:
+    """Replay identical frames with conflicting slots and misleading envelope metadata."""
+    mainland = brand == "ezviz-cn"
+    token = {"username": "test", "brand": brand}
+    if mainland:
+        token["api_url"] = "api.ys7.com"
+    messages = [
+        "3,10016,time,LOCK",
+        "3,10016,time,LOCK,1,7,42,0",
+        "1,time,LOCK,1,2701,,,,,0,private-id,0,,1,private-analysis,,image,,,2701",
+        "14,time,LOCK,1,0,private-call,1,url,0,,0,analysis,name,caller,cn-info,intl-info",
+    ]
+    broker, seen = Mock(), Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        for seq, raw in enumerate(messages, start=1):
+            payload: dict[str, object] = {"ext": raw, "brand": "ezviz" if mainland else "ezviz-cn"}
+            connection._receive(broker, _notification_message(seq, payload), KEY)
+            assert seen.call_count == seq
+            if (seq == 1 and brand != "ezviz") or (seq == 2 and brand == "beansview"):
+                assert not sdk.messages_by_device
+            else:
+                assert sdk.messages_by_device == {"LOCK": seen.call_args.args[0]}
+    short, device, alarm, call = [item.args[0] for item in seen.call_args_list]
+    if brand == "ezviz":
+        assert short["ext"]["channel_no"] == -1
+    if brand == "beansview":
+        assert device["ext"] == {"channel_type": "3", "raw_fields": messages[1].split(",")[1:]}
+    else:
+        assert device["ext"]["subType"] == (7 if mainland else 42)
+        assert device["ext"].get("calling_type") == (0 if mainland else None)
+    assert normalize_intercom_event(device) is None
+    assert alarm["ext"]["file_id"] == "private-id" and alarm["ext"]["msgId"] == ""
+    assert alarm["ext"]["subType"] == 2701
+    event = normalize_intercom_event(alarm)
+    if mainland:
+        assert event is not None and event.event_id == "private-id"
+        assert alarm["ext"]["analysisResult"] == "private-analysis"
+    else:
+        assert event is None
+        assert (
+            not {"alarmId", "analysisType", "analysisResult", "alarmFileId"} & alarm["ext"].keys()
+        )
+    assert call["ext"]["custom_info"] == ("cn-info" if mainland else "intl-info")
+    incoming = normalize_intercom_call(call)
+    assert incoming is not None and incoming.is_incoming and incoming.calling_type == 0
+    assert summarize_notification(call, target_serial="LOCK") == {
+        "target": "match",
+        "channel_type": 14,
+        "calling_type": 0,
+        "calling_status": 1,
+        "analysis_type": 0,
+        "has_calling_id": True,
+    }
     broker.publish.assert_not_called()

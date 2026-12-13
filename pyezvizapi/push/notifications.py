@@ -15,7 +15,12 @@ import json
 import re
 from typing import Any, Final, Literal
 
-from pyezvizapi.constants import DeviceSwitchType
+from pyezvizapi.constants import (
+    ANDROID_PROFILE,
+    MAINLAND_CHANNEL99_PROFILE,
+    Channel99Profile,
+    DeviceSwitchType,
+)
 from pyezvizapi.exceptions import PyEzvizError
 
 # Field names in the comma-separated ``ext`` payload from EZVIZ.
@@ -98,36 +103,42 @@ def _fields(parts: list[str], names: tuple[str, ...], integers: frozenset[str]) 
     return result
 
 
-def _device_message(parts: list[str]) -> dict[str, Any]:
-    """Project mainland analyzDeviceMsg without discarding the original layout."""
-    # Family 3 used to be opaque. Keep its string discriminator and raw tail.
+def _device_message(parts: list[str], *, mainland: bool) -> dict[str, Any]:
+    """Decode family 3 without assigning alarm semantics to a device update."""
+    # Retain the original string discriminator and raw tail even for short messages.
     result: dict[str, Any] = {"channel_type": parts[0], "raw_fields": parts[1:]}
     if (
-        len(parts) < 5
+        len(parts) < (5 if mainland else 4)
         or not re.fullmatch(r"[0-9]{1,10}", parts[1])
         or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parts[3])
-        or not re.fullmatch(r"-1|[0-9]{0,10}", parts[4])
     ):
+        return result
+    # International Android reads slot 4 only with >5 fields after Java
+    # split(",") discards trailing empties. -1 denotes an unknown channel.
+    channel = parts[4] if mainland or any(parts[5:]) else "-1"
+    if not re.fullmatch(r"-1|[0-9]{0,10}", channel):
         return result
     result.update(
         device_event_code=int(parts[1]),
         time=parts[2],
         device_serial=parts[3],
-        channel_no=int(parts[4]) if parts[4] else None,
+        channel_no=int(channel) if channel else None,
     )
-    # Slot 5 doubles as opaque entrance/custom info. Never decode it as
-    # text or assign a subtype when the field is not a number.
-    for index, name in ((5, "subType"), (7, "calling_type")):
+    # Slot 5 can be private customer data; never use it as a fallback for
+    # the international subtype, even when the text happens to be numeric.
+    fields = ((5, "subType"), (7, "calling_type")) if mainland else ((6, "subType"),)
+    for index, name in fields:
         if len(parts) > index and re.fullmatch(r"[0-9]{1,10}", parts[index]):
             result[name] = int(parts[index])
     return result
 
 
-def _decode_ext(value: str) -> dict[str, Any]:
+def _decode_ext(value: str, profile: Channel99Profile) -> dict[str, Any]:
     if value.lstrip().startswith("{"):
         # The app also dispatches JSON control/event ext objects; never split
         # them into CSV alarm slots or infer an alarm from an x-type/title.
         return json.loads(value)
+    mainland = profile is MAINLAND_CHANNEL99_PROFILE
     parts = value.split(",")
     if parts[0] == "1":
         result = _fields(parts, EXT_FIELD_NAMES, EXT_INT_FIELDS)
@@ -135,22 +146,26 @@ def _decode_ext(value: str) -> dict[str, Any]:
         # subType (slot 19). Keep the old resource_type/sequence_number aliases.
         if len(parts) > 8:
             result["customerType"] = parts[8]
-        # Mainland createAlarmLogInfo distinguishes alarm and media IDs.
-        # Add aliases only for present slots, keeping historical keys intact.
-        for index, alias in (
-            (10, "alarmId"),
-            (13, "analysisType"),
-            (14, "analysisResult"),
-            (15, "alarmFileId"),
-            (19, "subType"),
-        ):
-            if len(parts) > index:
-                result[alias] = result[EXT_FIELD_NAMES[index]]
+        if len(parts) > 19:
+            result["subType"] = result["sequence_number"]
+        if mainland:
+            # Only mainland createAlarmLogInfo identifies slot 10 as an alarm ID.
+            for index, alias in (
+                (10, "alarmId"),
+                (13, "analysisType"),
+                (14, "analysisResult"),
+                (15, "alarmFileId"),
+            ):
+                if len(parts) > index:
+                    result[alias] = result[EXT_FIELD_NAMES[index]]
         return result
-    if parts[0] == "3":
-        return _device_message(parts)
+    if parts[0] == "3" and (mainland or profile is ANDROID_PROFILE):
+        return _device_message(parts, mainland=mainland)
     if parts[0] == "14":
         result = _fields(parts, _CALL_FIELDS, _CALL_INT_FIELDS)
+        if mainland:
+            # Preserve the raw reserved_alt alias, but never borrow slot 15.
+            result["custom_info"] = result["reserved_alt"]
         if isinstance(result["time"], str):
             result["time"] = result["time"].replace("+", " ")
         # calling_id is NOT an alarm msgId; calling_type is NOT an alarmType.
@@ -158,9 +173,12 @@ def _decode_ext(value: str) -> dict[str, Any]:
     return {"channel_type": parts[0], "raw_fields": parts[1:]}
 
 
-def decode_notification(payload: bytes) -> dict[str, Any]:
+def decode_notification(
+    payload: bytes, *, profile: Channel99Profile = ANDROID_PROFILE
+) -> dict[str, Any]:
     """Decode one JSON notification; malformed input never controls a worker.
 
+    The caller selects the layout (international by default), never the payload.
     Both a mapping ext and a JSON-encoded ext object are retained as objects.
     Unknown CSV families stay opaque rather than acquiring camera alarm fields.
     """
@@ -169,7 +187,7 @@ def decode_notification(payload: bytes) -> dict[str, Any]:
         if not isinstance(data, dict):
             raise ValueError("Notification must be an object")
         if isinstance(data.get("ext"), str):
-            data["ext"] = _decode_ext(data["ext"])
+            data["ext"] = _decode_ext(data["ext"], profile)
     except (ValueError, RecursionError) as error:
         raise PyEzvizError("Unable to decode MQTT message") from error
     return data

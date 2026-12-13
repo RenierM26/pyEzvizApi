@@ -149,6 +149,8 @@ def normalize_intercom_event(
     if (
         identity in (None, "")
         and "channel_type" in ext  # Already restricted to alarm family 1.
+        # Only mainland CSV decoding aliases slot 10. Never use file_id alone.
+        and ext.get("alarmId") == ext.get("file_id")
         and "x-type" not in ext
         and ext.get("device_serial") == serial
         and ext.get("deviceSerial", serial) == serial

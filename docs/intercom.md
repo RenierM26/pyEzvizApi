@@ -125,7 +125,10 @@ is also recognized as ringing. It never overrides an unknown nonzero alarm type.
 
 Unified-message `time` takes precedence over conflicting `ext.alarmStartTime`.
 Naive push time strings require an explicitly supplied timezone; otherwise
-`occurred_at` is unknown. Events without stable message IDs are not invented.
+`occurred_at` is unknown. Events without stable IDs are not invented.
+For [mainland Channel-99 alarms](channel99.md#notification-decoding), the
+decoded `alarmId` is a fallback only when the existing ID is missing or
+empty. International CSV does not supply that alias from `file_id`.
 Known ringing/unlock codes no longer activate the SDK's legacy motion projection.
 
 Opt into bounded recent history with
@@ -154,11 +157,12 @@ if call is not None and call.is_incoming:
 
 `IntercomCallEvent` requires family 14, a serial, a nonblank `calling_id`,
 a nonnegative `calling_type` and a nonnegative `calling_status`. Channel and
-UTC time are optional. Pass `zone=` to interpret naive local times. The
-mainland Android app's `DoorVideoActivity.enqueueCall` queues status 1;
-its simulated calls use type **0**, not a missing type. Other statuses
-stay numeric and are not incoming calls. Correlate updates locally by
-serial and call ID; repeated incoming messages need not be new calls.
+UTC time are optional. Pass `zone=` to interpret naive local times. Both
+international (7.6.9.1104) and mainland (7.9.9.261119) Android builds
+treat status **1** as incoming in `DoorVideoActivity`. Both simulate calls
+with type **0**, not a missing type. Other statuses stay numeric and are
+not incoming calls. Correlate updates locally by serial and call ID;
+repeated incoming messages need not be new calls.
 
 This is not proof of a physical button press or a package event. No new
 alarm code is mapped. Use the [callback summary](channel99.md#summarizing-a-test-callback)

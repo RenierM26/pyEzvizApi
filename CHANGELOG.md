@@ -7,8 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
-- Decode Channel-99 device messages by serial, expose mainland alarm field
-  aliases and support [call status updates](docs/intercom.md#call-updates)
+- Decode Channel-99 device updates and call fields by account region,
+  expose alarm ID aliases only on mainland accounts and support
+  [call status updates](docs/intercom.md#call-updates)
   separately from alarms. Use the [callback summary](docs/channel99.md#summarizing-a-test-callback)
   to compare event codes without sharing identifiers.
 - Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)

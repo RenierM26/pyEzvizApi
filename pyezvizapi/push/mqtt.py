@@ -619,4 +619,4 @@ class MQTTClient:
         use their own schema. Invalid JSON/UTF-8 or non-object roots raise
         PyEzvizError so the receiver can discard one message and keep listening.
         """
-        return decode_notification(payload_bytes)
+        return decode_notification(payload_bytes, profile=self._profile)

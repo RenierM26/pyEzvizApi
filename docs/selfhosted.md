@@ -109,7 +109,7 @@ the existing connection and resets its state.
 | `CS_T30` (default) | Smart plug switches |
 | [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
 | [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and grid reads and writes, [wide dynamic range](#setting-wide-dynamic-range), Soft/Silent alarm tone requests |
+| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and grid reads and writes, [picture levels and day/night sensitivity](#adjusting-picture-settings), [wide dynamic range](#setting-wide-dynamic-range), Soft/Silent alarm tone requests |
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
@@ -344,6 +344,53 @@ not update state or trigger a query. If the command times out, read the
 grid before deciding what to do. Retrying a full replacement could
 overwrite a change made by another client.
 
+### Adjusting picture settings
+
+All three picture commands on the Husky settings trial use `1001/18829`
+and a result-only reply on `3100/18830`. Success returns `None`, not a
+readback. Only independent reports update the snapshot. A report can
+arrive **before** the reply.
+
+Each command requires its own matching `3100/12382` report on the current
+connection since the last send for that setting. An unreadable status
+invalidates the pending observations, not the public snapshot. The server
+checks the setting again when the command reaches the front of the queue.
+If it changed while waiting, fetch a fresh snapshot and reconsider the
+change. If the camera does not report the setting, the command is
+unavailable. No command retries automatically.
+
+#### Replacing all four image levels
+
+```python
+await server.set_image_parameters(
+    serial,
+    brightness=50,
+    contrast=51,
+    saturation=50,
+    sharpness=50,
+    operation_code=operation_code,
+)
+```
+
+This **replaces all four levels**. Use integers from 0 to 100. To change
+just one, copy the other three from the latest
+`reported_settings[(3100, "image_para")]`; the example assumes they are
+all 50. Never omit a level or assume an absent value means zero. The
+camera may reset omitted fields. The wire order is brightness, contrast,
+saturation, sharpness, not the native camera record's byte order.
+
+#### Adjusting automatic day/night sensitivity
+
+```python
+await server.set_day_night_sensitivity(serial, 3, operation_code=operation_code)
+```
+
+Use 1 (low), 2 (medium) or 3 (high). This is **not motion sensitivity**.
+The last `reported_settings[(3100, "device_ICR_DSS")]` must already show
+automatic mode (0) and a known sensitivity. The request includes only
+`mode` and `sensitivity`, not the two clock fields in the report.
+It cannot select fixed day, fixed night or timed mode.
+
 ### Setting wide dynamic range
 
 On the tested Husky, wide dynamic range (WDR) and manual backlight
@@ -373,8 +420,8 @@ write; do not retry automatically.
 The request uses `1001/18829` with type `inverse_mode`, **not** a generic
 switch write to ID 604. A matching `3100/18830` result acknowledges the
 request but does not change reported state. This is not a general
-key/value setter. Night vision, day/night switching, image levels and
-display presets remain report-only. On this build the preview handler
+key/value setter. Night vision, automatic night vision and display
+presets remain report-only. On this build the preview handler
 marks ROI unsupported even though it can return zero.
 
 ### Reading passive reports
@@ -502,6 +549,22 @@ A cloud-connected WDR trial on the same model (build 241111) confirmed
 showed WDR changing and the BLC region staying off. The original camera
 parameters were restored byte for byte. This verifies the device MQTT
 format, not visual quality or acceptance from a self-hosted server.
+
+Two further cloud-connected trials on the same Husky confirmed:
+
+- **Contrast 50 → 51 → 50:** the camera received all four image levels.
+  Only contrast changed in native readback. The other three levels stayed
+  at 50; individual changes to those three have not been tested.
+- **Automatic day/night sensitivity 2 → 3 → 2:** only the native night-to-day
+  threshold changed. Automatic mode, the day-to-night threshold and both
+  clock fields stayed fixed. The first report preceded the acknowledgment;
+  the second followed it.
+
+All four writes had independent reports and matching results. Both native
+configuration records matched their originals after each test. The level
+ranges come from camera capabilities and app controls, not physical tests
+of every value. Neither trial establishes physical self-hosted acceptance
+or offline operation-code provisioning.
 
 The tests use synthetic messages.
 The test suite needs no cloud credentials, hardware or raw captures.

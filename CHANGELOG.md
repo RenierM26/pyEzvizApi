@@ -26,6 +26,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add an experimental [wide dynamic range command](docs/selfhosted.md#setting-wide-dynamic-range)
   to the Husky settings trial. It requires matching switch and mode reports
   and independent confirmation that backlight compensation is off.
+- Add [full image level replacement and automatic day/night sensitivity](docs/selfhosted.md#adjusting-picture-settings)
+  to the Husky settings trial. Each command needs a fresh report for that
+  setting. Neither command selects a preset or changes the schedule.
 - Allow [per-device switch routes](docs/selfhosted.md#per-device-switch-routes)
   on the Husky settings trial. Each additional switch ID must be configured
   with its expected result domain. No automatic writes or cloud calls.

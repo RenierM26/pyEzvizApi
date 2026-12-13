@@ -28,9 +28,12 @@ AREA_QUERY = (2000, 19201)
 AREA_REPLY = (2000, 19202)
 AREA_SET = (2000, 19203)
 AREA_SET_REPLY = (2000, 19204)
-WDR_SET = (1001, 18829)
-WDR_REPLY = (3100, 18830)
+PICTURE_SET = (1001, 18829)
+PICTURE_REPLY = (3100, 18830)
 WDR_STATUS = (3100, "inverse_mode")
+IMAGE_STATUS = (3100, "image_para")
+DAY_NIGHT_STATUS = (3100, "device_ICR_DSS")
+PICTURE_STATUSES = frozenset({WDR_STATUS, IMAGE_STATUS, DAY_NIGHT_STATUS})
 _AREA_WIDTH = 22
 _AREA_HEIGHT = 18
 REPLIES = (
@@ -39,7 +42,7 @@ REPLIES = (
     TONE_REPLY,
     AREA_REPLY,
     AREA_SET_REPLY,
-    WDR_REPLY,
+    PICTURE_REPLY,
 )
 # The base 1100 switch route still uses the shared switch handler.
 SWITCH_DOMAINS = frozenset({1100, 2000, 3100, 3200, 3600, 3999})
@@ -65,7 +68,7 @@ _STATUS_FIELDS: dict[tuple[int, str], set[str]] = {
     (3100, "Auto_night_vision"): set(),
     (3100, "NightVision_Model"): {"duration", "graphicType", "luminance"},
     (3100, "display_mode"): {"mode"},
-    (3100, "image_para"): {"brightness", "contrast", "saturation", "sharpness"},
+    IMAGE_STATUS: {"brightness", "contrast", "saturation", "sharpness"},
     WDR_STATUS: {"enable", "mode", "position"},
     (3100, "video_para"): {"MainEncode", "SubEncode", "channel"},
     (3200, "Record_Mode"): {"mode"},
@@ -171,12 +174,40 @@ def wdr_value(enabled: bool) -> dict[str, int]:
     return {"mode": 0, "enable": int(enabled), "position": 0}
 
 
+def _picture_request(operation_code: str, key: tuple[int, str], value: str) -> str:
+    return _request(operation_code, f"<Type>{key[1]}</Type><Value>{value}</Value>")
+
+
+def image_request(
+    operation_code: str, *, brightness: int, contrast: int, saturation: int, sharpness: int
+) -> str:
+    """Send all four levels by name. Omitted fields can reset to zero."""
+    levels = {
+        "brightness": brightness,
+        "contrast": contrast,
+        "saturation": saturation,
+        "sharpness": sharpness,
+    }
+    if not all(type(v) is int and 0 <= v <= 100 for v in levels.values()):
+        raise ValueError("Expected integer image levels from 0 to 100")
+    value = json.dumps(levels, separators=(",", ":"))
+    return _picture_request(operation_code, IMAGE_STATUS, value)
+
+
+def day_night_request(operation_code: str, sensitivity: int) -> str:
+    """The automatic-mode request has spaces, unlike the image command."""
+    if type(sensitivity) is not int or sensitivity not in (1, 2, 3):
+        raise ValueError("Expected integer day/night sensitivity from 1 to 3")
+    value = json.dumps({"mode": 0, "sensitivity": sensitivity})
+    return _picture_request(operation_code, DAY_NIGHT_STATUS, value)
+
+
 def wdr_request(operation_code: str, enabled: bool) -> str:
     """Encode only the neutral-position inverse_mode command."""
     if type(enabled) is not bool:
         raise ValueError("Expected a boolean WDR value")
     value = json.dumps(wdr_value(enabled), separators=(",", ":"))
-    return _request(operation_code, f"<Type>inverse_mode</Type><Value>{value}</Value>")
+    return _picture_request(operation_code, WDR_STATUS, value)
 
 
 def tone_request(operation_code: str, mode: SoundMode) -> str:
@@ -399,7 +430,7 @@ def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, 
     ):
         raise ValueError("Invalid Husky status")
     name = status.attrib["Type"]
-    if (domain, name) == (3100, "device_ICR_DSS"):
+    if (domain, name) == DAY_NIGHT_STATUS:
         return name, _day_night(status.attrib["Value"])
     if (domain, name) == (3999, "CustomVoice"):
         return name, {"count": _voice_count(status.attrib["Value"])}

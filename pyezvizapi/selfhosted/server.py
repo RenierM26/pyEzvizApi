@@ -179,20 +179,36 @@ class _DeviceState:
     # Track receipt separately from public values: a repeat can be fresh
     # evidence for a write without being a change for subscribers.
     wdr_switch_seen: bool = False
-    wdr_status_seen: bool = False
+    fresh_picture: set[tuple[int, str]] = field(default_factory=set)
 
-    def consume_wdr_reports(self) -> None:
-        """Require both observations on this link since the last attempt."""
-        switch = self.switches_by_domain.get(_WDR_SWITCH)
+    def consume_picture_report(
+        self, key: tuple[int, str], expected: _settings.SettingValue | None
+    ) -> None:
+        """Recheck this selector under the command lock, then consume its evidence."""
         if (
             not self.connected
-            or not self.wdr_switch_seen
-            or not self.wdr_status_seen
-            or switch is None
-            or self.reported_settings.get(_settings.WDR_STATUS) != _settings.wdr_value(switch)
+            or key not in self.fresh_picture
+            or not isinstance(expected, Mapping)
+            or self.reported_settings.get(key) != expected
         ):
-            raise ValueError("Need fresh matching WDR reports in mode 0 at position 0")
-        self.wdr_switch_seen = self.wdr_status_seen = False
+            raise ValueError("Need fresh, unchanged picture reports on this connection")
+        if key == _settings.WDR_STATUS:
+            switch = self.switches_by_domain.get(_WDR_SWITCH)
+            if (
+                not self.wdr_switch_seen
+                or switch is None
+                or expected != _settings.wdr_value(switch)
+            ):
+                raise ValueError("Need fresh matching WDR reports in mode 0 at position 0")
+            self.wdr_switch_seen = False
+        elif key == _settings.DAY_NIGHT_STATUS:
+            if expected["mode"] != 0 or expected["sensitivity"] not in (1, 2, 3):
+                raise ValueError("Day/night sensitivity requires automatic mode and a known level")
+        elif key == _settings.IMAGE_STATUS and not all(
+            type(v) is int and 0 <= v <= 100 for v in expected.values()
+        ):
+            raise ValueError("Need reported image levels from 0 to 100")
+        self.fresh_picture.remove(key)
 
     def apply_settings_report(self, topic: tuple[int, int], body: bytes) -> bool:
         """Merge only reported values. An empty or partial report is not a reset."""
@@ -225,8 +241,8 @@ class _DeviceState:
             self.reported_plans[plan_key] = plan
         else:
             key, value = _settings.parse_setting(topic, body, self.subserial)
-            if key == _settings.WDR_STATUS:
-                self.wdr_status_seen = True
+            if key in _settings.PICTURE_STATUSES:
+                self.fresh_picture.add(key)
             if self.reported_settings.get(key) == value:
                 return False
             self.reported_settings[key] = value
@@ -562,15 +578,68 @@ class SelfHostedServer:
         session = self._settings_session(subserial)
         if blc_disabled is not True:
             raise ValueError("Confirm backlight compensation is disabled before setting WDR")
-        domain, command = _settings.WDR_SET
+        await self._set_picture(
+            session, _settings.WDR_STATUS, _settings.wdr_request(operation_code, enabled), timeout
+        )
+
+    async def set_image_parameters(
+        self,
+        subserial: str,
+        *,
+        brightness: int,
+        contrast: int,
+        saturation: int,
+        sharpness: int,
+        operation_code: str,
+        timeout: float = COMMAND_TIMEOUT,
+    ) -> None:
+        """Replace all four image levels (0-100) on the Husky settings trial.
+
+        Requires a current image_para report. An acknowledgment is not a
+        readback. Check a separate report before making another adjustment.
+        """
+        session = self._settings_session(subserial)
+        body = _settings.image_request(
+            operation_code,
+            brightness=brightness,
+            contrast=contrast,
+            saturation=saturation,
+            sharpness=sharpness,
+        )
+        await self._set_picture(session, _settings.IMAGE_STATUS, body, timeout)
+
+    async def set_day_night_sensitivity(
+        self,
+        subserial: str,
+        sensitivity: int,
+        *,
+        operation_code: str,
+        timeout: float = COMMAND_TIMEOUT,
+    ) -> None:
+        """Set automatic day/night sensitivity (1-3), not motion sensitivity.
+
+        Requires a current device_ICR_DSS report in automatic mode. Does not
+        select another mode or send the reported schedule.
+        """
+        session = self._settings_session(subserial)
+        body = _settings.day_night_request(operation_code, sensitivity)
+        await self._set_picture(session, _settings.DAY_NIGHT_STATUS, body, timeout)
+
+    async def _set_picture(
+        self, session: _Session, key: tuple[int, str], body: str, timeout: float
+    ) -> None:
+        # All three commands share a result route; reports are selector-specific.
+        domain, command = _settings.PICTURE_SET
+        state = session.state
+        expected = state.reported_settings.get(key)
         await self._exchange(
             session,
-            f"/{subserial}/{domain}/{command}",
-            _settings.WDR_REPLY,
-            _settings.wdr_request(operation_code, enabled),
+            f"/{state.subserial}/{domain}/{command}",
+            _settings.PICTURE_REPLY,
+            body,
             timeout,
             version="2.0",
-            before_send=session.state.consume_wdr_reports,
+            before_send=lambda: state.consume_picture_report(key, expected),
         )
 
     async def set_alarm_tone(
@@ -843,7 +912,8 @@ class SelfHostedServer:
                 state.switches.clear()
                 state.switches_by_domain.clear()
                 state.reported_settings.clear()
-                state.wdr_switch_seen = state.wdr_status_seen = False
+                state.wdr_switch_seen = False
+                state.fresh_picture.clear()
                 state.reported_plans.clear()
                 state.motion_sensitivity = None
                 state.alarm_tone = None
@@ -1030,7 +1100,7 @@ class SelfHostedServer:
             if topic == _TRIAL_REPORT:
                 state.wdr_switch_seen = False
             elif topic == (3100, 12382):
-                state.wdr_status_seen = False
+                state.fresh_picture.clear()
             # No body or operation field in diagnostics, even on malformed input.
             _LOGGER.debug("Unrecognized trial settings message on %s", topic)
             return

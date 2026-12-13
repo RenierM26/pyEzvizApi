@@ -60,6 +60,7 @@ def test_mqtt_storage_failure_prevents_connection(tmp_path, monkeypatch):
 @pytest.mark.parametrize("marker", [
     {"push_profile": "android-channel99"},
     {"brand": "beansview", "push_profile": "beansview-channel99"},
+    {"brand": "ezviz-cn", "push_profile": "ezviz-cn-channel99", "api_url": "api.ys7.com"},
 ])
 def test_saved_push_token_installs_callback_for_non_push_action(tmp_path, monkeypatch, marker):
     path = tmp_path / "token.json"

@@ -335,6 +335,25 @@ def test_temporary_update_retried_then_broker_attempted(monkeypatch, status, cod
     socket.assert_called_once()
 
 
+def test_branded_registration_business_404_is_not_retried(monkeypatch):
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b'{"meta":{"code":404}}'
+    send = Mock(return_value=response)
+    monkeypatch.setattr(requests.Session, "send", send)
+    persist = Mock()
+    run = attempt(
+        MQTTClient(saved(), requests.Session(), feature_code=PHONE, on_token_updated=persist)
+    )
+    wait = Mock(return_value=False)
+    monkeypatch.setattr(run._closed, "wait", wait)
+    with pytest.raises(EzvizPushFatalError, match="registration rejected"):
+        run.prepare()
+    wait.assert_not_called()
+    send.assert_called_once()
+    persist.assert_not_called()
+
+
 def test_failed_or_superseded_update_does_not_mark_registration_saved(monkeypatch):
     token = saved()
     saver = Mock(side_effect=OSError("storage unavailable"))

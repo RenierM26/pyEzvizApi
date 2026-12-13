@@ -12,6 +12,7 @@ These guides track `main`. For an installed PyPI version, use the docs at its
 | Integrate the Python SDK: sign in, persist tokens, and poll device state | [Python API](python-api.md) |
 | Use the command line | [CLI guide](cli.md) |
 | Fix sign-in, MFA, or token errors | [Getting started troubleshooting](getting-started.md#common-problems) and [login recovery](auth/login-recovery.md) |
+| Sign in to a mainland China account or investigate `1226` | [Mainland sign-in and diagnostics](auth/mainland-china.md) |
 | Receive push notifications or migrate an old push token | [Channel-99 push](channel99.md) |
 | Control a device without the cloud (self-hosted LBS/DAS) | [Self-hosted server](selfhosted.md) |
 | Use the SDK with Home Assistant | [Home Assistant integration status](home-assistant.md) |

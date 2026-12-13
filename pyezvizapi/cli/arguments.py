@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from pyezvizapi.cli.auth import add_mfa_arguments
+from pyezvizapi.cli.auth import add_account_arguments, add_mfa_arguments
 from pyezvizapi.cli.commands.lan import add_lan_arguments
 from pyezvizapi.cli.commands.recording_batch import add_recordings_arguments
 from pyezvizapi.constants import LOCAL_SDK_ECDH_DEFAULT_RECEIVER_PORT, BatteryCameraWorkMode
@@ -1576,21 +1576,8 @@ def add_stream_hcnetsdk_command_plan_generate_arguments(subparsers_stream: Any) 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI syntax without account, camera or optional decoder access."""
     parser = argparse.ArgumentParser(prog="pyezvizapi")
-    parser.add_argument(
-        "--brand",
-        choices=("ezviz", "beansview"),
-        help="Account brand for a fresh login (default: saved token brand or ezviz)",
-    )
-    parser.add_argument("-u", "--username", required=False, help="Ezviz username")
-    parser.add_argument("-p", "--password", required=False, help="Ezviz Password")
+    add_account_arguments(parser)
     add_mfa_arguments(parser)
-    parser.add_argument(
-        "-r",
-        "--region",
-        required=False,
-        default="apiieu.ezvizlife.com",
-        help="Ezviz API region",
-    )
     parser.add_argument("--debug", "-d", action="store_true", help="Print debug messages to stderr")
     parser.add_argument("--json", action="store_true", help="Force JSON output when possible")
     parser.add_argument(

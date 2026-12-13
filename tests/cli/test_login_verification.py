@@ -241,3 +241,16 @@ def test_named_otp_transition_is_terminal_for_every_challenge(monkeypatch, termi
     prompt.assert_called_once()
     cancel.assert_called_once()
     assert authenticate.call_args.kwargs == {'sms_code': '000000'}
+
+
+def test_app_only_terminal_challenge_never_suggests_requesting_a_code(
+    authentication_flow, monkeypatch
+):
+    run, authenticate = authentication_flow
+    authenticate.side_effect = EzvizAuthVerificationCode(
+        code=6002, reason="security_verification_required"
+    )
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("no code was requested"))
+    with pytest.raises(PyEzvizError, match="verification in the official app"):
+        run()
+    authenticate.assert_called_once()

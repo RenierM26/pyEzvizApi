@@ -267,12 +267,31 @@ also require the same sequence to count as repeats. Reports do not. A new
 connection starts fresh. There is no time-based or cross-source merging.
 Events do not trigger `on_update`, satisfy commands, or set motion state.
 
-One Air Husky vendor session showed both forms around a cloud reply.
-Four self-hosted runs showed matching request shapes but no subsequent
-alarm report; those runs did not retain the event names. Do not depend on
-a report following a request. The server sends no upload response, handles
-no media and keeps [diagnostics](#inspecting-camera-captures-offline)
-header-only for these routes. The [Channel-99 helper](channel99.md#reading-motion-notifications)
+### Local motion and notification cooldown
+
+In a 140-second session with a report-only policy, one Air Husky sent
+three channel-1 `2000/4103` requests labelled `motiondetect`.
+Each had a distinct sequence number and triggered an `upload_request`
+callback. The server sent no upload setup reply (`2000/4104`), and the
+camera sent no `2000/4101` alarm report. In a separate cloud session we
+saw all three messages in that order. **A local callback does not need an
+upload reply.** Do not rely on an alarm report following it.
+
+The requests arrived 65.775 and 45.941 seconds apart. The
+[cloud notification cooldown](channel99-evidence.md#notification-cooldown)
+was 60 seconds before and after the test. Do not assume it sets a
+minimum gap between local events. There were two deliberate walk-bys;
+the three requests do not establish three distinct incidents.
+
+For a local motion sensor, start or restart a timer for that device and
+channel on each accepted indication. Clear the sensor when the timer
+expires. This is an application policy, not a motion-ended signal from
+the camera. If you need fewer alerts, rate-limit notifications separately
+so that suppressed alerts still refresh the sensor.
+
+The server handles no media and keeps
+[diagnostics](#inspecting-camera-captures-offline) header-only for these
+routes. The [Channel-99 helper](channel99.md#reading-motion-notifications)
 produces the same event type independently.
 
 ## Opt-in camera status LED
@@ -622,7 +641,8 @@ update; all three mappings reset on reconnect.
   times are not retained. This is separate from `CustomVoice_Volume`.
 - `/1002/10` is a device push, not a getter. The channel-0 `AlarmSpan`
   decimal string is exposed as an integer under its reported business
-  domain, 2000. Do not assume it is the cloud notification cooldown.
+  domain, 2000. Do not equate it with the
+  [cloud notification cooldown](channel99-evidence.md#notification-cooldown).
 - `/2000/12343` supplies global `DEFENCE` (`Status`). `/1100/12315` supplies
   `AutoOnline`: when `Enable` is 1, `Date` contains seven days of up to four
   `(On, Off)` pairs each, in wire order. A disabled report replaces the

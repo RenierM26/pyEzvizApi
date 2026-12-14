@@ -83,6 +83,24 @@ Channel-99 feed during those windows. Device offline notifications are a
 preference, not an online/offline transition or channel switch 26. Keep
 readback for these settings.
 
+### Notification cooldown
+
+On one Air Husky, the channel-1 notification interval changed from 60 to
+120 seconds and back to 60 through `/v3/unifiedmsg/alarm-interval` with
+`deviceSync=0`. Fresh reads confirmed both values. From the first write
+until four seconds after the verified restoration, we observed no MQTT
+PUBLISH in either direction on the camera connection and no incoming
+Channel-99 frame. In contrast, changing motion sensitivity in the same
+test produced a camera request, reply and report.
+
+This is consistent with a cloud-side notification preference on this
+device. The test did not measure alert delivery rates or establish
+whether the MQTT broker or another service enforces the interval, or
+whether it affects image uploads or storage. On supported devices, the
+[SDK can request device sync](detection-and-outlet-controls.md).
+Do not apply this interval to
+[self-hosted motion events](selfhosted.md#local-motion-and-notification-cooldown).
+
 ### Alarm tone is not the Sound switch
 
 Across six observed tone changes on one Husky, each `2000/13331` was followed

@@ -8,7 +8,7 @@ import struct
 from xml.sax.saxutils import quoteattr
 
 from pyezvizapi.push.longlink import codec as client
-from pyezvizapi.selfhosted import DeviceProfile, SelfHostedServer, codec
+from pyezvizapi.selfhosted import DevicePolicy, DeviceProfile, SelfHostedServer, codec
 
 from ._peer import CODE, SERIAL, FakePlug, _mqtt_string, _read
 
@@ -22,7 +22,7 @@ ANSWER = '<Response><Result>0</Result><Algorithm Channel="1" Type="0" Value="5"/
 async def _connect(
     server: SelfHostedServer,
     device: FakePlug,
-    profile: DeviceProfile = DeviceProfile.CAMERA_SETTINGS_TRIAL,
+    profile: DeviceProfile | DevicePolicy = DeviceProfile.CAMERA_SETTINGS_TRIAL,
 ) -> None:
     server.add_device(SERIAL, CODE, profile=profile)
     device.auth_i_0102 = True

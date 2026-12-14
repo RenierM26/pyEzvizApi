@@ -30,10 +30,10 @@ from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
     TOPIC_SWITCH_RESULT,
-    TRIAL_PROFILES,
     DeviceProfile,
     Topic,
 )
+from ._policy import DeviceCapability, DevicePolicy
 from ._session import (
     MAX_PENDING_KEYS,
     Connection,
@@ -107,8 +107,9 @@ class SelfHostedServer:
     verification code printed on the device. ``das_address`` is the LAN IP the
     devices must use to reach this host. ``on_update`` is called (in the event
     loop) with the sub-serial whenever a device's :class:`DeviceState` changes.
-    On the camera settings trial only, ``switch_routes`` maps each opted-in
-    sub-serial to additional switch IDs and their expected result domains.
+    ``profiles`` accepts presets or an explicit device policy per serial. For
+    cameras with configured switch support, ``switch_routes`` maps additional
+    switch IDs to their expected result domains.
     """
 
     def __init__(
@@ -116,7 +117,7 @@ class SelfHostedServer:
         devices: Mapping[str, str],
         *,
         das_address: str,
-        profiles: Mapping[str, DeviceProfile] | None = None,
+        profiles: Mapping[str, DeviceProfile | DevicePolicy] | None = None,
         switch_routes: Mapping[str, Mapping[int, int]] | None = None,
         host: str | None = None,
         lbs_port: int = DEFAULT_LBS_PORT,
@@ -187,7 +188,7 @@ class SelfHostedServer:
         subserial: str,
         verification_code: str,
         *,
-        profile: DeviceProfile = DeviceProfile.CS_T30,
+        profile: DeviceProfile | DevicePolicy = DeviceProfile.CS_T30,
         switch_routes: Mapping[int, int] | None = None,
     ) -> DeviceState:
         """Replace keys and optional switch ID → result domain routes for this device."""
@@ -226,7 +227,10 @@ class SelfHostedServer:
         """Wait for the switch result, not a report. The deadline includes queue time."""
         session = self._sessions[subserial]
         command = _commands.switch_command(session.profile, switch_type, session.switch_routes)
-        if session.profile in TRIAL_PROFILES and type(enabled) is not bool:
+        if (
+            isinstance(session.profile, DevicePolicy)
+            or _commands.uses_strict_switches(session.profile)
+        ) and type(enabled) is not bool:
             raise ValueError("Expected a boolean switch value")
         await session.exchange(
             command,
@@ -234,21 +238,23 @@ class SelfHostedServer:
             timeout,
         )
 
-    def _settings_session(self, subserial: str) -> Session:
+    def _settings_session(self, subserial: str, capability: DeviceCapability) -> Session:
         session = self._sessions[subserial]
-        if session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
+        if isinstance(session.profile, DevicePolicy):
+            session.profile.require(capability)
+        elif session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
             raise ValueError("Requires the camera settings trial profile")
         return session
 
     async def get_motion_sensitivity(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
     ) -> int:
-        """Read channel 1, type 0 (wire scale 1-6) on the camera settings trial.
+        """Read channel 1, type 0 (wire scale 1-6).
 
         Supply an operation code separately from the label verification code.
         The returned level does not change the last independently reported state.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.GET_MOTION_SENSITIVITY)
         level = await session.exchange(
             _commands.SENSITIVITY_QUERY,
             _settings.sensitivity_request(operation_code),
@@ -266,12 +272,12 @@ class SelfHostedServer:
         operation_code: str,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Request channel 1, type 0 sensitivity (integer 1-6) on the camera settings trial.
+        """Request channel 1, type 0 sensitivity (integer 1-6).
 
         Acknowledgment does not update reported state. Check the device before
         retrying a timed-out request: the change may already have taken effect.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.SET_MOTION_SENSITIVITY)
         await session.exchange(
             _commands.SENSITIVITY_SET,
             _settings.sensitivity_set_request(operation_code, level),
@@ -281,11 +287,11 @@ class SelfHostedServer:
     async def get_motion_detection_area(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
     ) -> MotionDetectionArea:
-        """Read the channel-1 motion grid on the camera settings trial.
+        """Read the channel-1 motion grid.
 
         The result is returned only to the caller, not stored in DeviceState.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.GET_MOTION_DETECTION_AREA)
         area = await session.exchange(
             _commands.AREA_QUERY,
             _settings.area_request(operation_code, subserial),
@@ -303,12 +309,12 @@ class SelfHostedServer:
         operation_code: str,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Replace the entire channel-1 grid on the camera settings trial.
+        """Replace the entire channel-1 grid.
 
         Omitted cells are deselected. Acknowledgment is not a readback; use
         get_motion_detection_area to verify the selection, including after a timeout.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.SET_MOTION_DETECTION_AREA)
         await session.exchange(
             _commands.AREA_SET,
             _settings.area_set_request(operation_code, subserial, area),
@@ -324,14 +330,14 @@ class SelfHostedServer:
         blc_disabled: bool,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Request WDR on the camera settings trial, not manual backlight compensation.
+        """Request WDR, not manual backlight compensation.
 
         Set blc_disabled=True only after independently verifying that backlight
         compensation is off. Mode 0 can mask an active region. Both the switch
         and inverse_mode must have been reported since connection or the last
         attempt. Acknowledgment does not confirm the new state.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.SET_WIDE_DYNAMIC_RANGE)
         if blc_disabled is not True:
             raise ValueError("Confirm backlight compensation is disabled before setting WDR")
         await self._set_picture(
@@ -349,12 +355,12 @@ class SelfHostedServer:
         operation_code: str,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Replace all four image levels (0-100) on the camera settings trial.
+        """Replace all four image levels (0-100).
 
         Requires a current image_para report. An acknowledgment is not a
         readback. Check a separate report before making another adjustment.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.SET_IMAGE_PARAMETERS)
         body = _settings.image_request(
             operation_code,
             brightness=brightness,
@@ -377,7 +383,7 @@ class SelfHostedServer:
         Requires a current device_ICR_DSS report in automatic mode. Does not
         select another mode or send the reported schedule.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.SET_DAY_NIGHT_SENSITIVITY)
         body = _settings.day_night_request(operation_code, sensitivity)
         await self._set_picture(session, _settings.DAY_NIGHT_STATUS, body, timeout)
 
@@ -404,10 +410,10 @@ class SelfHostedServer:
     ) -> None:
         """Request a persistent Soft or Silent mode, not immediate sound playback.
 
-        Only the camera settings trial accepts this call. A result is not a state
-        report; a timeout does not establish whether the device applied the change.
+        A result is not a state report. A timeout does not establish whether
+        the device applied the change.
         """
-        session = self._settings_session(subserial)
+        session = self._settings_session(subserial, DeviceCapability.SET_ALARM_TONE)
         await session.exchange(
             _commands.TONE_SET,
             _settings.tone_request(operation_code, mode),
@@ -578,8 +584,10 @@ class SelfHostedServer:
             if self._closing or session.connection is not connection:
                 return
             state = session.state
-            if session.profile in TRIAL_PROFILES:
-                state.reset_trial_reports()
+            if isinstance(session.profile, DevicePolicy) or _commands.uses_strict_switches(
+                session.profile
+            ):
+                state.reset_reports()
             state.connected = True
             state.last_seen = self._clock()
             self._notify(state.subserial)
@@ -680,9 +688,9 @@ class SelfHostedServer:
     def _handle_switch_publish(
         self, session: Session, publish: codec.DevicePublish, topic: Topic
     ) -> None:
-        trial = session.profile in TRIAL_PROFILES
+        strict = _commands.uses_strict_switches(session.profile)
         is_result = topic in _commands.SWITCH_RESULTS
-        if trial:
+        if strict:
             if publish.topic != f"/{topic[0]}/{topic[1]}":
                 return
             # Legacy switch envelopes can omit MsgType. Pin the reply role as
@@ -705,16 +713,16 @@ class SelfHostedServer:
                 return
             changes = (
                 _settings.parse_switch_report(publish.body, session.state.subserial)
-                if trial
+                if strict
                 else codec.parse_switch_report(publish.body)
             )
         except (ParseError, ValueError, LookupError):
-            if not trial:
+            if not strict:
                 raise
             # An unknown trial payload proves neither success nor a state change.
             _LOGGER.debug("Unrecognized trial switch message on %s", topic)
             return
-        domain = topic[0] if session.profile is DeviceProfile.CAMERA_SETTINGS_TRIAL else None
+        domain = topic[0] if _commands.uses_settings_reports(session.profile) else None
         if session.state.apply_switches(changes, domain=domain):
             self._notify(session.state.subserial)
 
@@ -723,7 +731,7 @@ class SelfHostedServer:
     ) -> None:
         msg_type = publish.metadata.get("MsgType")
         if (
-            session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL
+            not _commands.uses_settings_reports(session.profile)
             or publish.topic != f"/{topic[0]}/{topic[1]}"
             or publish.sequence is None
             or type(msg_type) is not int

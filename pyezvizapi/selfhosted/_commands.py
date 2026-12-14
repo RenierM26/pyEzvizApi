@@ -8,6 +8,7 @@ from enum import Enum
 from types import MappingProxyType
 
 from . import _settings, codec
+from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 
 type Topic = tuple[int, int]
 type QueryValue = int | _settings.MotionDetectionArea | None
@@ -61,12 +62,28 @@ class DeviceProfile(Enum):
     CAMERA_SWITCH_TRIAL = "camera_switch_trial"
     CAMERA_SETTINGS_TRIAL = "camera_settings_trial"
 
+    @property
+    def category(self) -> DeviceCategory:
+        """The wire category used by this preset."""
+        return DeviceCategory.PLUG if self is DeviceProfile.CS_T30 else DeviceCategory.CAMERA
+
     def switch_topic(self, subserial: str, switch_type: int) -> str:
         """Default topic without any per-device switch routes."""
         return switch_command(self, switch_type, {}).topic(subserial)
 
 
-TRIAL_PROFILES = (DeviceProfile.CAMERA_SWITCH_TRIAL, DeviceProfile.CAMERA_SETTINGS_TRIAL)
+type Profile = DeviceProfile | DevicePolicy
+
+
+def uses_settings_reports(profile: Profile) -> bool:
+    """Select the strict camera report dialect independently of write grants."""
+    return profile is DeviceProfile.CAMERA_SETTINGS_TRIAL or (
+        isinstance(profile, DevicePolicy) and profile.category is DeviceCategory.CAMERA
+    )
+
+
+def uses_strict_switches(profile: Profile) -> bool:
+    return profile is DeviceProfile.CAMERA_SWITCH_TRIAL or uses_settings_reports(profile)
 
 
 def _validate_switch_id(switch_type: int) -> None:
@@ -78,32 +95,55 @@ def _legacy_result(body: bytes) -> tuple[int, None]:
     return codec.parse_result(body), None
 
 
-def switch_command(profile: DeviceProfile, switch_type: int, routes: Mapping[int, int]) -> Command:
+def _require_switch(policy: DevicePolicy, switch_type: int, routes: Mapping[int, int]) -> None:
+    if switch_type == SWITCH_STATUS_LED:
+        policy.require(DeviceCapability.STATUS_LED)
+    elif policy.category is DeviceCategory.PLUG:
+        if switch_type != SWITCH_RELAY:
+            raise ValueError("Unknown plug switch")
+        policy.require(DeviceCapability.RELAY)
+    elif switch_type not in routes:
+        raise ValueError("Camera switch requires an explicit route")
+    else:
+        policy.require(DeviceCapability.CONFIGURED_SWITCHES)
+
+
+def switch_command(profile: Profile, switch_type: int, routes: Mapping[int, int]) -> Command:
     """Only the explicitly configured switch routes can override the result domain."""
+    strict = uses_strict_switches(profile)
+    if strict or isinstance(profile, DevicePolicy):
+        _validate_switch_id(switch_type)
+    if isinstance(profile, DevicePolicy):
+        _require_switch(profile, switch_type, routes)
+
     reply = TOPIC_SWITCH_RESULT
-    if profile is DeviceProfile.CS_T30:
+    if profile.category is DeviceCategory.PLUG:
         request = _SWITCH_COMMAND_CS_T30
     else:
-        if profile in TRIAL_PROFILES:
-            _validate_switch_id(switch_type)
-        if profile is DeviceProfile.CAMERA_SETTINGS_TRIAL and switch_type in routes:
+        if uses_settings_reports(profile) and switch_type in routes:
             # The device chooses the module by Type, not by the outbound topic.
             reply = (routes[switch_type], 18700)
         elif profile is not DeviceProfile.CAMERA_SWITCH_TRIAL and switch_type != SWITCH_STATUS_LED:
             raise ValueError("The camera profile supports only the status LED by default")
         request = _SWITCH_COMMAND_CAMERA
-    parser = _settings.parse_ack if profile in TRIAL_PROFILES else _legacy_result
+    parser = _settings.parse_ack if strict else _legacy_result
     return Command(request, reply, parser, version="1.7")
 
 
 def validated_switch_routes(
-    profile: DeviceProfile, switch_routes: Mapping[int, int]
+    profile: Profile, switch_routes: Mapping[int, int]
 ) -> Mapping[int, int]:
     """Validate and detach the per-device reply domains at registration."""
+    if not isinstance(profile, (DeviceProfile, DevicePolicy)):
+        raise ValueError("Expected a DeviceProfile or DevicePolicy")
     if not isinstance(switch_routes, Mapping):
         raise ValueError("Expected a mapping of switch IDs to result domains")
     routes = dict(switch_routes)
-    if routes and profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
+    if routes and isinstance(profile, DevicePolicy):
+        profile.require(DeviceCapability.CONFIGURED_SWITCHES)
+        if SWITCH_STATUS_LED in routes:
+            profile.require(DeviceCapability.STATUS_LED)
+    elif routes and profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
         raise ValueError("Switch routes require the camera settings trial profile")
     for switch_type, domain in routes.items():
         _validate_switch_id(switch_type)

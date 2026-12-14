@@ -11,7 +11,7 @@ import math
 from . import codec
 from ._commands import (
     Command,
-    DeviceProfile,
+    Profile,
     QueryValue,
     Reply,
     Topic,
@@ -62,7 +62,7 @@ class Connection:
 class Session:
     shared: bytes
     state: MutableDeviceState
-    profile: DeviceProfile
+    profile: Profile
     switch_routes: Mapping[int, int] = field(default_factory=dict)
     device_id: bytes | None = None
     master: bytes | None = None

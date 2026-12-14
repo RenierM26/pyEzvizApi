@@ -1,5 +1,6 @@
 """Self-hosted LBS/DAS server: control EZVIZ devices on the LAN without the cloud."""
 
+from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._settings import DevicePlan, MotionDetectionArea
 from .server import (
     DEFAULT_DAS_PORT,
@@ -18,9 +19,12 @@ __all__ = [
     "DEFAULT_LBS_PORT",
     "SWITCH_RELAY",
     "SWITCH_STATUS_LED",
+    "DeviceCapability",
+    "DeviceCategory",
     "DeviceCommandError",
     "DeviceNotConnected",
     "DevicePlan",
+    "DevicePolicy",
     "DeviceProfile",
     "DeviceState",
     "MotionDetectionArea",

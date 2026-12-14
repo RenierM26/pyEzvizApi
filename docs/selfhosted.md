@@ -5,8 +5,9 @@ V1.0.1 build 200806) expose no control port on the LAN. They authenticate to
 an LBS (`litedev.<region>.ezvizlife.com:8666`), are redirected to a DAS and keep
 an encrypted MQTT 3.1.1 session open, over which they push state and receive
 commands. `pyezvizapi.selfhosted` implements the server side of that link so a
-LAN host can replace the cloud. It is the mirror of the mobile channel-99
-client in `push/longlink/`, and reuses its key derivation and AES helpers.
+LAN host can replace the cloud for supported operations. It reuses the
+key derivation and AES helpers in `push/longlink/`, but the device link is
+not the mobile Channel-99 notification feed.
 
 ## Usage
 
@@ -86,7 +87,7 @@ Commands pending on a replaced or stopped connection fail with
 Device topics handled: `/1100/12355` switch report (`Type` 14 relay, 3 status
 LED), `/1100/12354` network status, `/1100/12319` time query (answered on
 `/<sn>/1100/12320`), `/<sn>/1100/18699` set switch, answered on `/1100/18700`
-with the same `Seq`. The Husky profile sends LED commands on
+with the same `Seq`. The camera profile sends LED commands on
 `/<sn>/1001/18699` and uses the same result topic.
 
 ## Validation boundary
@@ -96,9 +97,67 @@ handshake, DAS session, commands, pushed state and restart recovery were also
 verified live against a CS-T30 on a LAN without internet access. For
 Husky validation and limitations, see below. Other models are unqualified.
 
+## Inspecting camera captures offline
+
+Use `pyezvizapi.selfhosted.diagnostics` to compare the structure of device
+DAS messages, not the phone's Channel-99 notifications. These helpers run
+only when called. They do not start a server, change authentication, update
+`DeviceState` or enable a command.
+
+`camera_route` works on a topic alone, even when the body is encrypted.
+Supply the direction and sub-serial from the connection. Numeric topics
+from the device do not identify it. Unknown routes, extra path components
+and mismatched device prefixes return `None`. Only routes from the H80x Dual
+capture below are recognized.
+
+```python
+from pyezvizapi.selfhosted import codec
+from pyezvizapi.selfhosted.diagnostics import camera_route, inspect_camera_publish
+
+serial = "Z00000001"  # Synthetic example
+topic = f"/iot/{serial}/global/0/basic/shadow/set"
+assert camera_route(topic, subserial=serial, direction="to_device") == "iot/basic/shadow/set"
+
+# In an offline analysis use the DevicePublish returned by codec.decode_publish
+# for an already authenticated session. This example uses a synthetic body.
+packet = codec.DevicePublish(
+    topic, 0, None, None, {}, b'{"state":{"desired":{"value":{"enable":true}}}}'
+)
+shape = inspect_camera_publish(packet, subserial=serial, direction="to_device")
+assert shape is not None and "$.state.desired.value.enable:boolean" in shape.fields
+```
+
+Use `direction="from_device"` for the other side of the connection.
+Inspect the returned shape, **not the original packet**, which contains
+identifiers and plaintext. JSON paths distinguish objects, arrays and
+scalar types. XML paths use `@` for attributes; repeated elements stay
+in order. A JSON object or array inside an XML `Value` is expanded.
+Unrecognized names become `?` and their contents are omitted. No field
+values, arbitrary keys, serials, resource IDs or sequence numbers are returned.
+
+The [offline fixtures](../tests/selfhosted/test_camera_diagnostics.py) show
+how to distinguish a single shadow object from an array, a direct patrol
+path from a wrapped one, and a panorama progress reply with repeated
+`Picl` entries from a result-only reply. The inspector preserves the
+structure it receives rather than requiring one of those layouts.
+
+Sixteen sensitive or unrelated routes are header-only (`format="omitted"`).
+Unsupported or malformed bodies, duplicate JSON keys and bodies exceeding
+16 KiB, 12 nesting levels or 256 projected fields return `format="unparsed"`
+with no partial fields. Only integer `MsgType` 1 and 2 yield `report` and
+`reply` hints; otherwise the role is `unknown`.
+
+One H80x Dual capture supplied **544 headers on 85 direction-specific
+routes** (28 to the device, 57 from it). The bodies were encrypted.
+Examples and tests use synthetic bodies informed by LC1C and Husky field
+names, not confirmed H80x schemas. Keep shadow set, set reply and report
+separate; do not infer a lens from domain 7000. A matching shape is not
+a successful write. Verify the request, same-session reply with matching
+sequence, and an independent report or read-back separately.
+
 ## Choosing a device profile
 
-Choose one profile per device with `profiles={serial: DeviceProfile.HUSKY}`
+Choose one profile per device with `profiles={serial: DeviceProfile.CAMERA}`
 in the constructor or the `profile` argument to `add_device()`. Profiles are
 not combined or detected automatically. Adding the same serial again drops
 the existing connection and resets its state.
@@ -106,27 +165,30 @@ the existing connection and resets its state.
 | `DeviceProfile` | Available commands |
 | --- | --- |
 | `CS_T30` (default) | Smart plug switches |
-| [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
-| [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, motion sensitivity read, Soft/Silent alarm tone requests |
+| [`CAMERA`](#opt-in-camera-status-led) | Status LED only |
+| [`CAMERA_SWITCH_TRIAL`](#experimental-camera-switch-routing) | Channel-0 boolean switches by numeric ID |
+| [`CAMERA_SETTINGS_TRIAL`](#experimental-camera-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and grid reads and writes, [picture levels and day/night sensitivity](#adjusting-picture-settings), [wide dynamic range](#setting-wide-dynamic-range), Soft/Silent alarm tone requests |
+
+A camera profile selects command routes. It does not imply support for every
+camera. For example, the H80x capture establishes topics, not local control.
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
 change a setting on connection.
 
-## Opt-in Husky status LED
+## Opt-in camera status LED
 
-For example, to add a Husky to a running server:
+To add a camera to a running server:
 
 ```python
 from pyezvizapi.selfhosted import SWITCH_STATUS_LED, DeviceProfile
 
-server.add_device("Q12345678", "ABCDEF", profile=DeviceProfile.HUSKY)
+server.add_device("Q12345678", "ABCDEF", profile=DeviceProfile.CAMERA)
 # Once server.state("Q12345678").connected is true:
 await server.set_switch("Q12345678", SWITCH_STATUS_LED, False)
 ```
 
-Only `SWITCH_STATUS_LED` is supported by the Husky profile. An absent
+Only `SWITCH_STATUS_LED` is supported by the camera profile. An absent
 `SWITCH_STATUS_LED` entry in `DeviceState.switches` means unknown, not off. A local lab trial
 on one Husky camera verified authentication and a physically observed LED
 off/on round trip. An independent LED state report was not observed during
@@ -142,9 +204,9 @@ also observed `1001/18699` for the status LED. That corroborates the topic
 only; it does not establish DB1 local control, its AUTH-I layout, or a
 default route for other cameras.
 
-## Experimental Husky switch routing
+## Experimental camera switch routing
 
-`DeviceProfile.HUSKY_SWITCH_TRIAL` is an opt-in profile for boolean switches.
+`DeviceProfile.CAMERA_SWITCH_TRIAL` is an opt-in profile for boolean switches.
 It sends the same channel-0 switch XML on `/<sn>/1001/18699` for any positive
 integer ID up to ten digits, including IDs not named by the SDK. Pass a Python
 `bool` for the value. An ID is not evidence that a device implements a switch
@@ -191,15 +253,59 @@ No independent `/3100/12355` report arrived, so the watermark state stayed
 unknown in the SDK. Apart from the LED and watermark, the switch commands
 have only been tested locally with an emulated device.
 
-## Experimental Husky settings
+## Per-device switch routes
 
-Only `DeviceProfile.HUSKY_SETTINGS_TRIAL` can issue these settings commands
-and consume their reports. Both examples assume a connected device with
-this profile. Supply a separately authorized `operation_code` (1–128 printable
-ASCII characters, excluding spaces), not the printed verification code.
-The server does not fetch or store it.
+Use `CAMERA_SETTINGS_TRIAL` to combine passive settings reports with selected
+switch writes on **one** local MQTT connection. Without configuration, its only
+writable switch is still the status LED (3). For example, on a Husky where
+you have verified the watermark and its result domain:
 
-The hardware trials used a fresh CAS operation code for each session.
+```python
+from pyezvizapi.selfhosted import DeviceProfile, SelfHostedServer
+
+server = SelfHostedServer(
+    {serial: verification_code},
+    host=lan_address,
+    das_address=lan_address,
+    profiles={serial: DeviceProfile.CAMERA_SETTINGS_TRIAL},
+    switch_routes={serial: {702: 3100}},  # switch ID -> expected result domain
+)
+# After starting the server and waiting for this device to connect:
+await server.set_switch(serial, 702, True)
+reported = server.state(serial).switches_by_domain.get((3100, 702))  # may be None
+```
+
+For `add_device()`, pass the inner mapping, e.g. `switch_routes={702: 3100}`.
+The server copies the mapping. It survives reconnects, but re-adding a device
+replaces its configuration. Other profiles do not accept additional routes.
+Reports never add routes. The built-in LED remains on 1100.
+
+- An entry opts in a channel-0 boolean ID and pins its **reply**, not its
+  destination. The camera selects the module by switch ID. All these writes
+  still go to `/<sn>/1001/18699`. A wrong domain can cause a timeout even
+  if the device applied the change. Verify the actual state before retrying.
+- With routes configured, switch results must carry integer `MsgType=2`
+  and a single numeric result on the expected `/<domain>/18700` with the
+  same sequence and connection. Only separate reports update state.
+- The six accepted domains are 1100, 2000, 3100, 3200, 3600 and 3999.
+  Switch results were observed on 1100 and 3100 only. The remaining four
+  result paths are firmware-derived and tested with an emulated peer, not
+  verified hardware controls. Do not copy a device's reports into the
+  allowlist, guess IDs or assume a reported switch is writable.
+
+Local authentication, passive reports and these switch requests use no
+cloud API, Channel-99 subscription or CAS operation code. This does not
+establish offline provisioning for the settings commands below.
+
+## Experimental camera settings
+
+Only `DeviceProfile.CAMERA_SETTINGS_TRIAL` can issue these settings commands
+and consume their reports. The examples assume a connected device with
+this profile. For these commands, supply a separately authorized
+`operation_code` (1–128 printable ASCII characters, excluding spaces), not
+the printed verification code. The server does not fetch or store it.
+
+The self-hosted hardware trials used a fresh CAS operation code per session.
 They did not establish whether the camera requires that code or whether
 it can be reused. Never log credentials or replay captured values.
 Use synthetic values for loopback tests.
@@ -210,8 +316,23 @@ level = await server.get_motion_sensitivity(serial, operation_code=operation_cod
 
 This requests `1100/18783` with no channel selector. It returns the
 channel 1, type 0 level from a successful `1100/18784` response on the
-1–6 wire scale, **not** a zero-based LAN value. It does not implement
-sensitivity writes or simulate a state report.
+1–6 wire scale, **not** a zero-based LAN value.
+
+### Setting motion sensitivity
+
+```python
+await server.set_motion_sensitivity(serial, 5, operation_code=operation_code)
+```
+
+Use an integer from 1 to 6. This sets only channel 1, type 0. Zero is not
+the lowest level and is rejected. Higher sensitivity can cause more motion
+events. The command sends `1100/18781` and waits for a result-only
+`1100/18782` reply. Success returns `None`, not the new level. Neither a
+query nor a write updates the last reported sensitivity. Verify the
+level separately with `get_motion_sensitivity`, especially after a timeout;
+do not retry a write automatically.
+
+### Requesting an alarm tone
 
 ```python
 from pyezvizapi.constants import SoundMode
@@ -236,6 +357,229 @@ start as `None` on each connection. A report can precede the result.
 The unrelated `3600/12336` PTZ report is ignored. Fetch a new snapshot
 after an update; offline values are stale.
 
+### Reading the motion grid
+
+```python
+area = await server.get_motion_detection_area(serial, operation_code=operation_code)
+selected = (5, 13) in area.selected_cells  # zero-based (row, column)
+```
+
+This sends `/<sn>/2000/19201` for channel 1. A successful `/2000/19202`
+reply returns a `MotionDetectionArea` with `width`, `height` and a frozen set
+of selected cells. The grid is returned to the caller, not cached in
+`DeviceState` or sent to `on_update`.
+
+Only the observed 22-column, 18-row layout is accepted: one big-endian
+32-bit word per row, column 0 in the low bit. The MQTT reply carries
+the 72 bytes as Base64 in `Data`.
+An unsupported resolution, malformed Base64 or bits outside the grid
+leave the query pending until a valid reply or the deadline.
+
+### Replacing the motion grid
+
+`set_motion_detection_area` replaces **all** channel-1 cells, not just the
+ones that changed. Omitted cells are deselected. Start with a fresh query
+and preserve any selection you want to keep. For example, to include one
+more cell using separately authorized operation codes:
+
+```python
+from dataclasses import replace
+
+area = await server.get_motion_detection_area(serial, operation_code=query_code)
+desired = replace(area, selected_cells=area.selected_cells | {(5, 13)})
+if desired != area:
+    await server.set_motion_detection_area(serial, desired, operation_code=write_code)
+    actual = await server.get_motion_detection_area(serial, operation_code=check_code)
+    if actual != desired:
+        raise RuntimeError("Motion grid did not match the requested selection")
+```
+
+Pass a `MotionDetectionArea` with width 22, height 18 and a nonempty
+`frozenset` of integer `(row, column)` pairs. Rows are 0–17, columns 0–21.
+The server rejects empty selections rather than guessing whether they
+mean all cells or none. The write (`2000/19203`) inserts a single space
+after the first 60 Base64 characters; read replies have no separator.
+
+A matching result-only `2000/19204` acknowledgment returns `None`. It does
+not update state or trigger a query. If the command times out, read the
+grid before deciding what to do. Retrying a full replacement could
+overwrite a change made by another client.
+
+### Adjusting picture settings
+
+All three picture commands on the camera settings trial use `1001/18829`
+and a result-only reply on `3100/18830`. Success returns `None`, not a
+readback. Only independent reports update the snapshot. A report can
+arrive **before** the reply.
+
+Each command requires its own matching `3100/12382` report on the current
+connection since the last send for that setting. An unreadable status
+invalidates the pending observations, not the public snapshot. The server
+checks the setting again when the command reaches the front of the queue.
+If it changed while waiting, fetch a fresh snapshot and reconsider the
+change. If the camera does not report the setting, the command is
+unavailable. No command retries automatically.
+
+#### Replacing all four image levels
+
+```python
+await server.set_image_parameters(
+    serial,
+    brightness=50,
+    contrast=51,
+    saturation=50,
+    sharpness=50,
+    operation_code=operation_code,
+)
+```
+
+This **replaces all four levels**. Use integers from 0 to 100. To change
+just one, copy the other three from the latest
+`reported_settings[(3100, "image_para")]`; the example assumes they are
+all 50. Never omit a level or assume an absent value means zero. The
+camera may reset omitted fields. The wire order is brightness, contrast,
+saturation, sharpness, not the native camera record's byte order.
+
+#### Adjusting automatic day/night sensitivity
+
+```python
+await server.set_day_night_sensitivity(serial, 3, operation_code=operation_code)
+```
+
+Use 1 (low), 2 (medium) or 3 (high). This is **not motion sensitivity**.
+The last `reported_settings[(3100, "device_ICR_DSS")]` must already show
+automatic mode (0) and a known sensitivity. The request includes only
+`mode` and `sensitivity`, not the two clock fields in the report.
+It cannot select fixed day, fixed night or timed mode.
+
+### Setting wide dynamic range
+
+On the tested Husky, wide dynamic range (WDR) and manual backlight
+compensation (BLC) share a setting. **First verify independently that BLC
+is off.** The camera can report mode 0 even with a nonzero BLC region.
+If you cannot check the region, do not send this command.
+
+```python
+# Only after checking BLC on the camera.
+await server.set_wide_dynamic_range(serial, True, operation_code=operation_code, blc_disabled=True)
+```
+
+Pass a boolean (`False` disables WDR). The server requires two matching
+reports on this connection since the last WDR attempt:
+
+- `switches_by_domain[(3100, 604)]` from the latest `3100/12355` report.
+- `reported_settings[(3100, "inverse_mode")]` from `3100/12382`, with
+  `mode=0`, `position=0` and `enable` equal to the switch value (0 or 1).
+
+A device that does not send both reports cannot use this command. The
+server checks the reports at dispatch, without querying the camera. An
+unreadable report on either topic invalidates that observation for writes.
+After each send, even a timeout or rejection, a new pair is required.
+The last reported values remain visible. Check the actual state after a
+write; do not retry automatically.
+
+The request uses `1001/18829` with type `inverse_mode`, **not** a generic
+switch write to ID 604. A matching `3100/18830` result acknowledges the
+request but does not change reported state. This is not a general
+key/value setter. Night vision, automatic night vision and display
+presets remain report-only. On this build the preview handler
+marks ROI unsupported even though it can return zero.
+
+### Reading passive reports
+
+```python
+state = server.state(serial)
+if state.connected:
+    switch = state.switches_by_domain.get((2000, 303))
+    light = state.reported_settings.get((2000, "Alarm_Light"))
+    span = state.reported_settings.get((2000, "AlarmSpan"))
+    day_night = state.reported_settings.get((3100, "device_ICR_DSS"))
+    voices = state.reported_settings.get((3999, "CustomVoice"))
+    storage = state.reported_settings.get((1100, "STORAGE"))
+    recording = state.reported_plans.get((3200, 1))
+    if recording is not None:
+        first_day = recording.days[0]  # up to eight (begin, end) pairs
+```
+
+These three read-only mappings use reports the device sends on its own.
+No query or operation code is needed. Missing keys mean unknown. A partial
+report does not clear unrelated values. Fetch a fresh snapshot after an
+update; all three mappings reset on reconnect.
+
+- `switches_by_domain[(domain, switch_id)]` holds channel-0 booleans from
+  `/<domain>/12355` on 1100, 2000, 3100, 3200, 3600 and 3999. The existing
+  `switches` mapping still reflects only 1100 on this profile. A reported
+  ID does not establish hardware support or enable writes. See
+  [per-device switch routes](#per-device-switch-routes) for explicit opt-in.
+- `reported_settings[(domain, name)]` holds an integer or a read-only
+  mapping of fields. For `/<domain>/12382`, only the names below with
+  their specific field sets are accepted. The values exposed for these
+  names are integers except for the `HH:MM` strings `autoTimeBegin` and
+  `autoTimeEnd` alongside `mode` and `sensitivity` in `device_ICR_DSS`.
+  The `luminance` field of `Alarm_Light` is separate from switch 303.
+- `CustomVoice` exposes only `{"count": n}` for up to three entries. An empty
+  list is a known zero; no report means unknown. Names, URLs and creation
+  times are not retained. This is separate from `CustomVoice_Volume`.
+- `/1002/10` is a device push, not a getter. The channel-0 `AlarmSpan`
+  decimal string is exposed as an integer under its reported business
+  domain, 2000. Do not assume it is the cloud notification cooldown.
+- `/2000/12343` supplies global `DEFENCE` (`Status`). `/1100/12315` supplies
+  `AutoOnline`: when `Enable` is 1, `Date` contains seven days of up to four
+  `(On, Off)` pairs each, in wire order. A disabled report replaces the
+  previous week with just `{"Enable": 0}`. This is not the sleep plan.
+- `/1100/12339` supplies `STORAGE`: `FormatingRate` (wire spelling) is
+  formatting progress from 0 to 100. When present, `Storage` is a tuple of
+  read-only mappings with one-based `Index`, raw `Type`, `Capacity`, `Status`
+  and `HealthLevel` (`None` for -1). No capacity unit or status label is
+  inferred. Card IDs and recording timestamps are discarded. A progress-only
+  report replaces the prior storage snapshot without a `Storage` key:
+  inventory is unknown, not necessarily empty.
+
+| Domain | Accepted `12382` names |
+| --- | --- |
+| 1100 | `ChimeMusic` |
+| 2000 | `Alarm_DetectHumanCar`, `Alarm_Light`, `CustomVoice_Volume` |
+| 3100 | `Auto_night_vision`, `NightVision_Model`, `device_ICR_DSS`, `display_mode`, `image_para`, `inverse_mode`, `video_para` |
+| 3200 | `Record_Mode` |
+| 3300 | `talkMode` |
+| 3999 | `Battery_WorkStatus`, `CustomVoice`, `ICR`, `Route_LinkageStatus` |
+
+### Reading device plans
+
+`reported_plans[(domain, plan_type)]` holds an immutable `DevicePlan` or
+`None` for a placeholder from `/<domain>/12366` (actor `D`, channel 0).
+A plan's `enabled` flag
+describes the schedule, not the current setting. For example, the defence
+plan and the current `DEFENCE` status can differ.
+
+| Domain | Observed plan types | Other fields |
+| --- | --- | --- |
+| 3200 | 1 (recording) | No event type or force flag |
+| 1100 | 4 (sleep) | `event_type=0` and a boolean `force` |
+| 2000 | 2 (defence), 5 (unmanned alarm), 7 (custom voice) | `event_type=0`, no force flag |
+| 2000 | 8 (light linkage), 11 (security lighting) | Placeholder only: the mapping value is `None` |
+
+The seven `days` follow wire weekday indices 0–6. Each is a tuple of
+`(begin, end)` pairs. Recording allows 0–8 pairs per day; the other schedules
+allow 0–4. Keep duplicates and original clock strings: recording and sleep
+can use unpadded times such as `8:5` and end at `24:0`; the alarm plans use
+`HH:MM`. The sender skips slots with **both** endpoints zero. Midnight alone
+is valid. An empty day does not imply the plan is disabled.
+
+Only voice plan 7 has `voice_indices`: use the same weekday and slot
+indices as `days`. The text attached to a slot is discarded. Only sleep has
+a `force` flag. Absent fields are `None`. The Husky can send plans 8 and 11
+without reading actual light configuration, so a present key with value
+`None` records the report but never implies the light is off.
+
+**Evidence limits:** Archived cloud-connected Husky traffic contained the
+grid exchanges, a full recording week, six other plans with empty days,
+an empty voice list, a disabled auto-online report and storage progress.
+Other accepted layouts are based on model-matched Husky firmware (build
+241111) and synthetic tests, not live observations. These reads have not
+been verified on a self-hosted camera and do not establish LC1C support.
+Receiving a report never triggers a query or a write.
+
 ### Hardware checks on one Husky
 
 - The self-hosted sensitivity query returned **5**, matching both cloud
@@ -245,6 +589,43 @@ after an update; offline values are stale.
   intermediate Soft mode and audible behavior were not independently verified.
 
 Neither trial produced a separate settings report on the local connection.
-Both snapshot fields remained `None`. The report parsers use XML layouts
-observed on a cloud-connected Husky and are tested with synthetic messages.
+Both snapshot fields remained `None`.
+
+A separate **cloud-connected** Husky test verified the sensitivity write
+layout at levels **5 → 6 → 5**. Both writes had matching acknowledgments
+and independent `1100/12336` reports. Native readbacks were **4 → 5 → 4**.
+This confirms the device MQTT format, not acceptance from a self-hosted
+server or a way to obtain an operation code offline.
+
+A second cloud-connected test changed one motion grid cell and restored it.
+The camera acknowledged both writes. Independent MQTT reads showed
+**396 → 395 → 396** selected cells, and the original local configuration
+was restored byte for byte. No separate grid report was observed. This
+verifies the wire format, not physical motion response, self-hosted
+acceptance or support on other models.
+
+A cloud-connected WDR trial on the same model (build 241111) confirmed
+**off → on → off**. Both writes had a result and separate switch and
+`inverse_mode` reports. Only switch 604 changed. Independent native reads
+showed WDR changing and the BLC region staying off. The original camera
+parameters were restored byte for byte. This verifies the device MQTT
+format, not visual quality or acceptance from a self-hosted server.
+
+Two further cloud-connected trials on the same Husky confirmed:
+
+- **Contrast 50 → 51 → 50:** the camera received all four image levels.
+  Only contrast changed in native readback. The other three levels stayed
+  at 50; individual changes to those three have not been tested.
+- **Automatic day/night sensitivity 2 → 3 → 2:** only the native night-to-day
+  threshold changed. Automatic mode, the day-to-night threshold and both
+  clock fields stayed fixed. The first report preceded the acknowledgment;
+  the second followed it.
+
+All four writes had independent reports and matching results. Both native
+configuration records matched their originals after each test. The level
+ranges come from camera capabilities and app controls, not physical tests
+of every value. Neither trial establishes physical self-hosted acceptance
+or offline operation-code provisioning.
+
+The tests use synthetic messages.
 The test suite needs no cloud credentials, hardware or raw captures.

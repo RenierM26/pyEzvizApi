@@ -246,8 +246,3 @@ def inspect_camera_publish(
     except (ValueError, ET.ParseError, RecursionError):
         return PublishShape(direction, route, role, "unparsed")
     return PublishShape(direction, route, role, fmt, fields)
-
-
-# Compatibility for offline tools that used the original model-specific names.
-h80x_route = camera_route
-inspect_h80x_publish = inspect_camera_publish

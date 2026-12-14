@@ -12,9 +12,7 @@ from pyezvizapi.selfhosted.diagnostics import (
     Direction,
     PublishShape,
     camera_route,
-    h80x_route,
     inspect_camera_publish,
-    inspect_h80x_publish,
 )
 
 from .test_camera_reads import _status
@@ -24,11 +22,6 @@ IOT = f"/iot/{SERIAL}/global/PRIVATE_RESOURCE/"
 SET = IOT + "basic/shadow/set"
 SERVICE = IOT + "model/service/operate/"
 TO = f"/{SERIAL}/"
-
-
-def test_model_specific_diagnostic_aliases() -> None:
-    assert h80x_route is camera_route
-    assert inspect_h80x_publish is inspect_camera_publish
 
 
 def _inspect(

@@ -48,9 +48,6 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Changed
 
-- Name [self-hosted camera profiles](docs/selfhosted.md#choosing-a-device-profile)
-  by category rather than model. The former `HUSKY` names and stored values
-  are accepted; enum names and values now use `CAMERA` and `camera` prefixes.
 - Include the device queue in self-hosted command deadlines and prevent queued
   commands from moving to a replacement connection.
 

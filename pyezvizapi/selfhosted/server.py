@@ -73,24 +73,6 @@ class DeviceProfile(Enum):
     CAMERA_SWITCH_TRIAL = "camera_switch_trial"
     CAMERA_SETTINGS_TRIAL = "camera_settings_trial"
 
-    # Keep existing Python callers and stored profile names on the same routes.
-    HUSKY = CAMERA
-    HUSKY_SWITCH_TRIAL = CAMERA_SWITCH_TRIAL
-    HUSKY_SETTINGS_TRIAL = CAMERA_SETTINGS_TRIAL
-
-    @classmethod
-    def _missing_(cls, value: object) -> DeviceProfile | None:
-        """Accept the original serialized values without creating extra profiles."""
-        match value:
-            case "husky":
-                return cls.CAMERA
-            case "husky_switch_trial":
-                return cls.CAMERA_SWITCH_TRIAL
-            case "husky_settings_trial":
-                return cls.CAMERA_SETTINGS_TRIAL
-            case _:
-                return None
-
     def switch_topic(self, subserial: str, switch_type: int) -> str:
         """Default topic without any per-device switch routes."""
         return _switch_route(self, subserial, switch_type, {})[0]

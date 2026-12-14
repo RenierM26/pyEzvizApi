@@ -108,8 +108,7 @@ only when called. They do not start a server, change authentication, update
 Supply the direction and sub-serial from the connection. Numeric topics
 from the device do not identify it. Unknown routes, extra path components
 and mismatched device prefixes return `None`. Only routes from the H80x Dual
-capture below are recognized. The old `h80x_route` and
-`inspect_h80x_publish` names remain aliases.
+capture below are recognized.
 
 ```python
 from pyezvizapi.selfhosted import codec
@@ -172,12 +171,6 @@ the existing connection and resets its state.
 
 A camera profile selects command routes. It does not imply support for every
 camera. For example, the H80x capture establishes topics, not local control.
-
-The old `HUSKY`, `HUSKY_SWITCH_TRIAL` and `HUSKY_SETTINGS_TRIAL` members
-remain aliases. `DeviceProfile(value)` accepts both old and new strings.
-For example, `DeviceProfile("husky") is DeviceProfile.CAMERA`. When saving
-profiles, note that `.name` and `.value` now use the camera names (here
-`CAMERA` and `"camera"`).
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to

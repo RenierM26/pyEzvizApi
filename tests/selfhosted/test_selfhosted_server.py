@@ -726,36 +726,22 @@ def test_auth_i_0102_retains_signature_and_length_checks() -> None:
 
 
 @pytest.mark.parametrize(
-    ("profile", "alias", "value", "legacy_value"),
+    ("profile", "value"),
     [
-        (DeviceProfile.CAMERA, DeviceProfile.HUSKY, "camera", "husky"),
-        (
-            DeviceProfile.CAMERA_SWITCH_TRIAL,
-            DeviceProfile.HUSKY_SWITCH_TRIAL,
-            "camera_switch_trial",
-            "husky_switch_trial",
-        ),
-        (
-            DeviceProfile.CAMERA_SETTINGS_TRIAL,
-            DeviceProfile.HUSKY_SETTINGS_TRIAL,
-            "camera_settings_trial",
-            "husky_settings_trial",
-        ),
+        (DeviceProfile.CAMERA, "camera"),
+        (DeviceProfile.CAMERA_SWITCH_TRIAL, "camera_switch_trial"),
+        (DeviceProfile.CAMERA_SETTINGS_TRIAL, "camera_settings_trial"),
     ],
 )
-def test_camera_profile_compatibility(
-    profile: DeviceProfile, alias: DeviceProfile, value: str, legacy_value: str
-) -> None:
-    assert alias is profile
-    assert DeviceProfile[legacy_value.upper()] is profile
-    assert DeviceProfile(legacy_value) is DeviceProfile(value) is profile
-    assert profile.name == value.upper()
+def test_camera_profile_values(profile: DeviceProfile, value: str) -> None:
+    assert DeviceProfile(value) is profile
     assert profile.value == value
 
 
-def test_camera_profiles_do_not_infer_capabilities_from_a_model() -> None:
+@pytest.mark.parametrize("model", ["husky", "h80x"])
+def test_camera_profiles_do_not_infer_capabilities_from_a_model(model: str) -> None:
     with pytest.raises(ValueError, match="not a valid DeviceProfile"):
-        DeviceProfile("h80x")
+        DeviceProfile(model)
 
 
 def test_camera_profile_routes_only_led_and_does_not_infer_state() -> None:

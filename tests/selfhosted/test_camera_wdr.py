@@ -15,9 +15,8 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_camera_reads import _status, _switches
-from .test_camera_settings import ACK, ANSWER, OP, _command, _connect, _send
-from .test_selfhosted_server import SERIAL, FakePlug, _run
+from ._camera import ACK, ANSWER, OP, _command, _connect, _send, _status, _switches
+from ._peer import SERIAL, FakePlug, _run
 
 ON = '<Type>inverse_mode</Type><Value>{"mode":0,"enable":1,"position":0}</Value>'
 OFF = '<Type>inverse_mode</Type><Value>{"mode":0,"enable":0,"position":0}</Value>'

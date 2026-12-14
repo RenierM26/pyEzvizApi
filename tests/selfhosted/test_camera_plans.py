@@ -10,9 +10,8 @@ import pytest
 
 from pyezvizapi.selfhosted import DevicePlan, DeviceProfile, SelfHostedServer, _settings, codec
 
-from .test_camera_reads import _status
-from .test_camera_settings import _connect, _send
-from .test_selfhosted_server import SERIAL, FakePlug, _run
+from ._camera import _connect, _send, _status
+from ._peer import SERIAL, FakePlug, _run
 
 SERIAL_TAG = f"<DevSerial>{SERIAL}</DevSerial>"
 CLOCK = '{"mode":1,"sensitivity":2,"autoTimeBegin":"21:30","autoTimeEnd":"06:45"}'

@@ -8,4 +8,14 @@ See [the self-hosted server guide](../../docs/selfhosted.md).
 | --- | --- |
 | `codec.py` | Pure frame builders/parsers: full and fast authentication, DAS redirect, MQTT packets, device XML |
 | `diagnostics.py` | [Offline camera route and payload inspection](../../docs/selfhosted.md#inspecting-camera-captures-offline), without values or device state |
-| `server.py` | `SelfHostedServer`: asyncio listeners, per-device sessions, pushed switch state, commands |
+| `server.py` | `SelfHostedServer`: public methods, listeners, handshakes and message dispatch |
+| `_commands.py` | Request/reply topics, wire versions, reply decoders and per-device switch routing |
+| `_session.py` | Per-device command queue, active connection, pending reply and deadline |
+| `_state.py` | Merge reports, track picture freshness and expose immutable `DeviceState` snapshots |
+| `_settings.py` | Encode setting requests and validate replies, reports and plans |
+
+A command binds its expected reply topic and decoder before sending. Only a
+matching reply on the current connection can complete it. Reports follow a
+separate path: a repeated picture report can refresh the evidence for a write
+without changing the snapshot or notifying subscribers. Diagnostic topics do
+not register commands or expand a profile's permissions.

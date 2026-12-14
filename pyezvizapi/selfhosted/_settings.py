@@ -16,34 +16,16 @@ from pyezvizapi.constants import SoundMode
 _DISALLOWED_XML = (b"<!", b"\0")
 # Match the decimal bound used by Channel-99 DeviceStatusEvent.switch_id.
 MAX_SWITCH_ID = 9_999_999_999
-SENSITIVITY_SET = (1100, 18781)
-SENSITIVITY_SET_REPLY = (1100, 18782)
-SENSITIVITY_QUERY = (1100, 18783)
-SENSITIVITY_REPLY = (1100, 18784)
 SENSITIVITY_REPORT = (1100, 12336)
-TONE_SET = (2000, 13331)
-TONE_REPLY = (2000, 13332)
 TONE_REPORT = (2000, 13333)
-AREA_QUERY = (2000, 19201)
-AREA_REPLY = (2000, 19202)
-AREA_SET = (2000, 19203)
-AREA_SET_REPLY = (2000, 19204)
-PICTURE_SET = (1001, 18829)
-PICTURE_REPLY = (3100, 18830)
+PICTURE_SWITCH_REPORT = (3100, 12355)
+PICTURE_STATUS_REPORT = (3100, 12382)
 WDR_STATUS = (3100, "inverse_mode")
 IMAGE_STATUS = (3100, "image_para")
 DAY_NIGHT_STATUS = (3100, "device_ICR_DSS")
 PICTURE_STATUSES = frozenset({WDR_STATUS, IMAGE_STATUS, DAY_NIGHT_STATUS})
 _AREA_WIDTH = 22
 _AREA_HEIGHT = 18
-REPLIES = (
-    SENSITIVITY_SET_REPLY,
-    SENSITIVITY_REPLY,
-    TONE_REPLY,
-    AREA_REPLY,
-    AREA_SET_REPLY,
-    PICTURE_REPLY,
-)
 # The base 1100 switch route still uses the shared switch handler.
 SWITCH_DOMAINS = frozenset({1100, 2000, 3100, 3200, 3600, 3999})
 EXTRA_SWITCH_REPORTS = {(domain, 12355) for domain in SWITCH_DOMAINS if domain != 1100}
@@ -302,10 +284,17 @@ def parse_area_reply(body: bytes) -> tuple[int, MotionDetectionArea | None]:
     return result, MotionDetectionArea(width, height, selected)
 
 
-def parse_reply(body: bytes, *, sensitivity: bool) -> tuple[int, int | None]:
-    """Return the result and, on a successful query only, the wire level."""
+def parse_ack(body: bytes) -> tuple[int, None]:
+    """A write returns only a result, never the new setting."""
     root, result = _response(body)
-    if result or not sensitivity:
+    _children(root, "Result")
+    return result, None
+
+
+def parse_sensitivity_reply(body: bytes) -> tuple[int, int | None]:
+    """A successful sensitivity query must include a wire level."""
+    root, result = _response(body)
+    if result:
         _children(root, "Result")
         return result, None
     _children(root, "Result", "Algorithm")

@@ -15,8 +15,8 @@ from pyezvizapi.selfhosted.diagnostics import (
     inspect_camera_publish,
 )
 
-from .test_camera_reads import _status
-from .test_selfhosted_server import SERIAL
+from ._camera import _status
+from ._peer import SERIAL
 
 IOT = f"/iot/{SERIAL}/global/PRIVATE_RESOURCE/"
 SET = IOT + "basic/shadow/set"

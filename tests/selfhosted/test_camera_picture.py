@@ -16,9 +16,8 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_camera_reads import _status
-from .test_camera_settings import ACK, ANSWER, OP, _command, _connect, _send
-from .test_selfhosted_server import SERIAL, FakePlug, _run
+from ._camera import ACK, ANSWER, OP, _command, _connect, _send, _status
+from ._peer import SERIAL, FakePlug, _run
 
 ROUTE = "1001/18829"
 RESULT = "/3100/18830"

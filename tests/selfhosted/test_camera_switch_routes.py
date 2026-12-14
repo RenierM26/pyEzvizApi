@@ -14,9 +14,8 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_camera_reads import _switches
-from .test_camera_settings import ACK, ANSWER, OP, _command, _send, _switch_command
-from .test_selfhosted_server import CODE, SERIAL, FakePlug, _read, _run
+from ._camera import ACK, ANSWER, OP, _command, _send, _switch_command, _switches
+from ._peer import CODE, SERIAL, FakePlug, _read, _run
 
 PROFILE = DeviceProfile.CAMERA_SETTINGS_TRIAL
 REJECT = "<Response><Result>-3</Result></Response>"

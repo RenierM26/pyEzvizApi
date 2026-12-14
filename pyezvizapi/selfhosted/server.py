@@ -17,21 +17,57 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass, field
-from enum import Enum
 import json
 import logging
-import math
 import os
 import time
-from types import MappingProxyType
-from typing import Any
 from xml.etree.ElementTree import ParseError
 
-from pyezvizapi.constants import DeviceSwitchType, SoundMode
+from pyezvizapi.constants import SoundMode
 
-from . import _settings, codec
+from . import _commands, _settings, codec
+from ._commands import (
+    SWITCH_RELAY,
+    SWITCH_STATUS_LED,
+    TOPIC_SWITCH_RESULT,
+    TRIAL_PROFILES,
+    DeviceProfile,
+    Topic,
+)
+from ._session import (
+    MAX_PENDING_KEYS,
+    Connection,
+    DeviceCommandError,
+    DeviceNotConnected,
+    Session,
+    close_writer,
+)
 from ._settings import DevicePlan, MotionDetectionArea
+from ._state import DeviceState, MutableDeviceState
+
+__all__ = [
+    "COMMAND_TIMEOUT",
+    "DEFAULT_DAS_PORT",
+    "DEFAULT_KEEPALIVE",
+    "DEFAULT_LBS_PORT",
+    "HANDSHAKE_TIMEOUT",
+    "MAX_FRAME",
+    "MAX_PENDING_KEYS",
+    "MAX_REFUSED_IDENTITIES",
+    "SWITCH_RELAY",
+    "SWITCH_STATUS_LED",
+    "TOPIC_NET_STATUS",
+    "TOPIC_SWITCH_REPORT",
+    "TOPIC_SWITCH_RESULT",
+    "TOPIC_TIME_QUERY",
+    "DeviceCommandError",
+    "DeviceNotConnected",
+    "DevicePlan",
+    "DeviceProfile",
+    "DeviceState",
+    "MotionDetectionArea",
+    "SelfHostedServer",
+]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,256 +75,13 @@ DEFAULT_LBS_PORT = 8666
 DEFAULT_DAS_PORT = 8820
 DEFAULT_KEEPALIVE = 30
 MAX_FRAME = 65536
-# Unused LBS keys kept per device: a replayed authentication that happens to
-# succeed cannot displace the key the genuine device has just negotiated.
-MAX_PENDING_KEYS = 4
 MAX_REFUSED_IDENTITIES = 128
 HANDSHAKE_TIMEOUT = 10.0
 COMMAND_TIMEOUT = 10.0
 
-# Switch types reported by ``SWITCHENABLE`` on CS-T30 smart plugs.
-SWITCH_RELAY = 14
-SWITCH_STATUS_LED = 3
-
 TOPIC_SWITCH_REPORT = (1100, 12355)
 TOPIC_NET_STATUS = (1100, 12354)
 TOPIC_TIME_QUERY = (1100, 12319)
-TOPIC_SWITCH_RESULT = (1100, 18700)
-_SWITCH_COMMAND_CS_T30 = (1100, 18699)
-_SWITCH_COMMAND_CAMERA = (1001, 18699)
-# Accept either observed domain without inferring a route from the switch ID.
-_TRIAL_REPORT = (3100, 12355)
-_TRIAL_RESULT = (3100, 18700)
-_WDR_SWITCH = (3100, DeviceSwitchType.WIDE_DYNAMIC_RANGE.value)
-_SWITCH_RESULTS = frozenset((domain, 18700) for domain in _settings.SWITCH_DOMAINS)
-_QueryValue = int | MotionDetectionArea | None
-_Reply = tuple[int, _QueryValue]  # result code and optional query value
-
-
-class DeviceProfile(Enum):
-    """Explicit command routing, not model detection or a list of supported devices."""
-
-    CS_T30 = "cs_t30"
-    CAMERA = "camera"
-    CAMERA_SWITCH_TRIAL = "camera_switch_trial"
-    CAMERA_SETTINGS_TRIAL = "camera_settings_trial"
-
-    def switch_topic(self, subserial: str, switch_type: int) -> str:
-        """Default topic without any per-device switch routes."""
-        return _switch_route(self, subserial, switch_type, {})[0]
-
-
-_TRIAL_PROFILES = (DeviceProfile.CAMERA_SWITCH_TRIAL, DeviceProfile.CAMERA_SETTINGS_TRIAL)
-
-
-def _validate_switch_id(switch_type: int) -> None:
-    if type(switch_type) is not int or not 1 <= switch_type <= _settings.MAX_SWITCH_ID:
-        raise ValueError("Expected a positive switch ID of at most ten digits")
-
-
-def _switch_route(
-    profile: DeviceProfile, subserial: str, switch_type: int, routes: Mapping[int, int]
-) -> tuple[str, tuple[int, int]]:
-    reply = TOPIC_SWITCH_RESULT
-    if profile is DeviceProfile.CS_T30:
-        domain, command = _SWITCH_COMMAND_CS_T30
-    else:
-        if profile in _TRIAL_PROFILES:
-            _validate_switch_id(switch_type)
-        if profile is DeviceProfile.CAMERA_SETTINGS_TRIAL and switch_type in routes:
-            # The device chooses the module by Type, not by the outbound topic.
-            reply = (routes[switch_type], 18700)
-        elif profile is not DeviceProfile.CAMERA_SWITCH_TRIAL and switch_type != SWITCH_STATUS_LED:
-            raise ValueError("The camera profile supports only the status LED by default")
-        domain, command = _SWITCH_COMMAND_CAMERA
-    return f"/{subserial}/{domain}/{command}", reply
-
-
-class DeviceNotConnected(ConnectionError):
-    """The device has no active DAS session."""
-
-
-class DeviceCommandError(RuntimeError):
-    """The device answered a command with a non-zero result."""
-
-    def __init__(self, result: int) -> None:
-        self.result = result
-        super().__init__(f"Device rejected command (Result={result})")
-
-
-def _freeze_json(value: Any) -> Any:
-    """Detach and freeze the JSON containers in a snapshot."""
-    if isinstance(value, Mapping):
-        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze_json(item) for item in value)
-    return value
-
-
-@dataclass(frozen=True)
-class DeviceState:
-    """Read-only snapshot of the last reports and link state of one device."""
-
-    subserial: str
-    connected: bool = False
-    switches: Mapping[int, bool] = field(default_factory=dict)
-    info: Mapping[str, Any] = field(default_factory=dict)
-    network: Mapping[str, str] = field(default_factory=dict)
-    last_seen: float | None = None
-    motion_sensitivity: int | None = None
-    alarm_tone: SoundMode | None = None
-    switches_by_domain: Mapping[tuple[int, int], bool] = field(default_factory=dict, repr=False)
-    reported_settings: Mapping[tuple[int, str], _settings.SettingValue] = field(
-        default_factory=dict, repr=False
-    )
-    reported_plans: Mapping[tuple[int, int], DevicePlan | None] = field(
-        default_factory=dict, repr=False
-    )
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "switches", MappingProxyType(dict(self.switches)))
-        object.__setattr__(self, "info", _freeze_json(self.info))
-        object.__setattr__(self, "network", MappingProxyType(dict(self.network)))
-        object.__setattr__(
-            self, "switches_by_domain", MappingProxyType(dict(self.switches_by_domain))
-        )
-        object.__setattr__(self, "reported_settings", _freeze_json(self.reported_settings))
-        object.__setattr__(self, "reported_plans", MappingProxyType(dict(self.reported_plans)))
-
-
-@dataclass
-class _DeviceState:
-    """Mutable state owned by the server."""
-
-    subserial: str
-    connected: bool = False
-    switches: dict[int, bool] = field(default_factory=dict)
-    info: dict[str, Any] = field(default_factory=dict)
-    network: dict[str, str] = field(default_factory=dict)
-    last_seen: float | None = None
-    motion_sensitivity: int | None = None
-    alarm_tone: SoundMode | None = None
-    switches_by_domain: dict[tuple[int, int], bool] = field(default_factory=dict)
-    reported_settings: dict[tuple[int, str], _settings.SettingValue] = field(
-        default_factory=dict, repr=False
-    )
-    reported_plans: dict[tuple[int, int], DevicePlan | None] = field(
-        default_factory=dict, repr=False
-    )
-
-    # Track receipt separately from public values: a repeat can be fresh
-    # evidence for a write without being a change for subscribers.
-    wdr_switch_seen: bool = False
-    fresh_picture: set[tuple[int, str]] = field(default_factory=set)
-
-    def consume_picture_report(
-        self, key: tuple[int, str], expected: _settings.SettingValue | None
-    ) -> None:
-        """Recheck this selector under the command lock, then consume its evidence."""
-        if (
-            not self.connected
-            or key not in self.fresh_picture
-            or not isinstance(expected, Mapping)
-            or self.reported_settings.get(key) != expected
-        ):
-            raise ValueError("Need fresh, unchanged picture reports on this connection")
-        if key == _settings.WDR_STATUS:
-            switch = self.switches_by_domain.get(_WDR_SWITCH)
-            if (
-                not self.wdr_switch_seen
-                or switch is None
-                or expected != _settings.wdr_value(switch)
-            ):
-                raise ValueError("Need fresh matching WDR reports in mode 0 at position 0")
-            self.wdr_switch_seen = False
-        elif key == _settings.DAY_NIGHT_STATUS:
-            if expected["mode"] != 0 or expected["sensitivity"] not in (1, 2, 3):
-                raise ValueError("Day/night sensitivity requires automatic mode and a known level")
-        elif key == _settings.IMAGE_STATUS and not all(
-            type(v) is int and 0 <= v <= 100 for v in expected.values()
-        ):
-            raise ValueError("Need reported image levels from 0 to 100")
-        self.fresh_picture.remove(key)
-
-    def apply_settings_report(self, topic: tuple[int, int], body: bytes) -> bool:
-        """Merge only reported values. An empty or partial report is not a reset."""
-        domain, _ = topic
-        if topic == _settings.SENSITIVITY_REPORT:
-            level = _settings.parse_sensitivity_report(body, self.subserial)
-            if level == self.motion_sensitivity:
-                return False
-            self.motion_sensitivity = level
-        elif topic == _settings.TONE_REPORT:
-            mode = _settings.parse_tone_report(body, self.subserial)
-            if mode is self.alarm_tone:
-                return False
-            self.alarm_tone = mode
-        elif topic in _settings.EXTRA_SWITCH_REPORTS:
-            switches = _settings.parse_switch_report(body, self.subserial, extra_domain=domain)
-            changes = {(domain, k): v for k, v in switches.items()}
-            if topic == _TRIAL_REPORT:
-                # The parser skips unknown entries. Require a usable 604 in
-                # the latest switch report, not just a cached value.
-                self.wdr_switch_seen = _WDR_SWITCH in changes
-            if all(self.switches_by_domain.get(k) == v for k, v in changes.items()):
-                return False
-            self.switches_by_domain.update(changes)
-        elif topic in _settings.PLAN_REPORTS:
-            kind, plan = _settings.parse_plan(body, self.subserial, domain)
-            plan_key = (domain, kind)
-            if plan_key in self.reported_plans and self.reported_plans[plan_key] == plan:
-                return False
-            self.reported_plans[plan_key] = plan
-        else:
-            key, value = _settings.parse_setting(topic, body, self.subserial)
-            if key in _settings.PICTURE_STATUSES:
-                self.fresh_picture.add(key)
-            if self.reported_settings.get(key) == value:
-                return False
-            self.reported_settings[key] = value
-        return True
-
-
-@dataclass(eq=False)
-class _Connection:
-    """One accepted DAS connection and the session key it proved."""
-
-    writer: asyncio.StreamWriter
-    key: bytes
-
-
-@dataclass
-class _Session:
-    shared: bytes
-    state: _DeviceState
-    profile: DeviceProfile
-    switch_routes: Mapping[int, int] = field(default_factory=dict)
-    device_id: bytes | None = None
-    master: bytes | None = None
-    # Keys issued by recent LBS authentications and not yet used. Each admits
-    # exactly one DAS CONNECT, which must prove it by carrying the encrypted
-    # devinfo Will; replays or key-less reconnects get CONNACK 0x0B. Issuing a
-    # key never touches the live connection, which keeps its own proven key.
-    pending_keys: list[bytes] = field(default_factory=list)
-    connection: _Connection | None = None
-    sequence: int = 1000
-    # Reply topic and sequence on this connection, with one legacy switch alias.
-    pending: dict[tuple[tuple[int, int], int], asyncio.Future[_Reply]] = field(default_factory=dict)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.switch_routes, Mapping):
-            raise ValueError("Expected a mapping of switch IDs to result domains")
-        routes = dict(self.switch_routes)
-        if routes and self.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
-            raise ValueError("Switch routes require the camera settings trial profile")
-        for switch_type, domain in routes.items():
-            _validate_switch_id(switch_type)
-            if type(domain) is not int or domain not in _settings.SWITCH_DOMAINS:
-                raise ValueError("Unknown camera switch result domain")
-            if switch_type == SWITCH_STATUS_LED and domain != TOPIC_SWITCH_RESULT[0]:
-                raise ValueError("The camera status LED uses domain 1100")
-        self.switch_routes = MappingProxyType(routes)
 
 
 async def _read_frame(reader: asyncio.StreamReader) -> tuple[int, bytes]:
@@ -305,11 +98,6 @@ async def _read_frame(reader: asyncio.StreamReader) -> tuple[int, bytes]:
     if length > MAX_FRAME:
         raise ValueError("Frame exceeds limit")
     return first, await reader.readexactly(length) if length else b""
-
-
-def _close(writer: asyncio.StreamWriter) -> None:
-    with suppress(Exception):
-        writer.close()
 
 
 class SelfHostedServer:
@@ -344,9 +132,9 @@ class SelfHostedServer:
         if switch_routes.keys() - devices.keys():
             raise ValueError("Switch routes require a configured device")
         self._sessions = {
-            serial: _Session(
+            serial: Session(
                 codec.share_key_for(serial, code),
-                _DeviceState(serial),
+                MutableDeviceState(serial),
                 profiles.get(serial, DeviceProfile.CS_T30),
                 switch_routes.get(serial, {}),
             )
@@ -384,7 +172,7 @@ class SelfHostedServer:
         for server in self._servers:
             server.close()
         for writer in list(self._writers):
-            _close(writer)
+            close_writer(writer)
         for session in self._sessions.values():
             self._retire(session)
         for server in self._servers:
@@ -403,9 +191,9 @@ class SelfHostedServer:
         switch_routes: Mapping[int, int] | None = None,
     ) -> DeviceState:
         """Replace keys and optional switch ID → result domain routes for this device."""
-        session = _Session(
+        session = Session(
             codec.share_key_for(subserial, verification_code),
-            _DeviceState(subserial),
+            MutableDeviceState(subserial),
             profile,
             switch_routes or {},
         )
@@ -421,20 +209,7 @@ class SelfHostedServer:
 
     def state(self, subserial: str) -> DeviceState:
         """Return a point-in-time snapshot of a configured device."""
-        state = self._sessions[subserial].state
-        return DeviceState(
-            subserial=state.subserial,
-            connected=state.connected,
-            switches=state.switches,
-            info=state.info,
-            network=state.network,
-            last_seen=state.last_seen,
-            motion_sensitivity=state.motion_sensitivity,
-            alarm_tone=state.alarm_tone,
-            switches_by_domain=state.switches_by_domain,
-            reported_settings=state.reported_settings,
-            reported_plans=state.reported_plans,
-        )
+        return self._sessions[subserial].state.snapshot()
 
     @property
     def subserials(self) -> list[str]:
@@ -450,19 +225,16 @@ class SelfHostedServer:
     ) -> None:
         """Wait for the switch result, not a report. The deadline includes queue time."""
         session = self._sessions[subserial]
-        topic, reply = _switch_route(session.profile, subserial, switch_type, session.switch_routes)
-        if session.profile in _TRIAL_PROFILES and type(enabled) is not bool:
+        command = _commands.switch_command(session.profile, switch_type, session.switch_routes)
+        if session.profile in TRIAL_PROFILES and type(enabled) is not bool:
             raise ValueError("Expected a boolean switch value")
-        await self._exchange(
-            session,
-            topic,
-            reply,
+        await session.exchange(
+            command,
             codec.switch_request(subserial, switch_type, enabled),
             timeout,
-            version="1.7",
         )
 
-    def _settings_session(self, subserial: str) -> _Session:
+    def _settings_session(self, subserial: str) -> Session:
         session = self._sessions[subserial]
         if session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
             raise ValueError("Requires the camera settings trial profile")
@@ -477,14 +249,10 @@ class SelfHostedServer:
         The returned level does not change the last independently reported state.
         """
         session = self._settings_session(subserial)
-        domain, command = _settings.SENSITIVITY_QUERY
-        level = await self._exchange(
-            session,
-            f"/{subserial}/{domain}/{command}",
-            _settings.SENSITIVITY_REPLY,
+        level = await session.exchange(
+            _commands.SENSITIVITY_QUERY,
             _settings.sensitivity_request(operation_code),
             timeout,
-            version="2.0",
         )
         if not isinstance(level, int):
             raise ValueError("Missing sensitivity value")
@@ -504,14 +272,10 @@ class SelfHostedServer:
         retrying a timed-out request: the change may already have taken effect.
         """
         session = self._settings_session(subserial)
-        domain, command = _settings.SENSITIVITY_SET
-        await self._exchange(
-            session,
-            f"/{subserial}/{domain}/{command}",
-            _settings.SENSITIVITY_SET_REPLY,
+        await session.exchange(
+            _commands.SENSITIVITY_SET,
             _settings.sensitivity_set_request(operation_code, level),
             timeout,
-            version="2.0",
         )
 
     async def get_motion_detection_area(
@@ -522,14 +286,10 @@ class SelfHostedServer:
         The result is returned only to the caller, not stored in DeviceState.
         """
         session = self._settings_session(subserial)
-        domain, command = _settings.AREA_QUERY
-        area = await self._exchange(
-            session,
-            f"/{subserial}/{domain}/{command}",
-            _settings.AREA_REPLY,
+        area = await session.exchange(
+            _commands.AREA_QUERY,
             _settings.area_request(operation_code, subserial),
             timeout,
-            version="2.0",
         )
         if not isinstance(area, MotionDetectionArea):
             raise ValueError("Missing motion grid")
@@ -549,14 +309,10 @@ class SelfHostedServer:
         get_motion_detection_area to verify the selection, including after a timeout.
         """
         session = self._settings_session(subserial)
-        domain, command = _settings.AREA_SET
-        await self._exchange(
-            session,
-            f"/{subserial}/{domain}/{command}",
-            _settings.AREA_SET_REPLY,
+        await session.exchange(
+            _commands.AREA_SET,
             _settings.area_set_request(operation_code, subserial, area),
             timeout,
-            version="2.0",
         )
 
     async def set_wide_dynamic_range(
@@ -626,19 +382,15 @@ class SelfHostedServer:
         await self._set_picture(session, _settings.DAY_NIGHT_STATUS, body, timeout)
 
     async def _set_picture(
-        self, session: _Session, key: tuple[int, str], body: str, timeout: float
+        self, session: Session, key: tuple[int, str], body: str, timeout: float
     ) -> None:
         # All three commands share a result route; reports are selector-specific.
-        domain, command = _settings.PICTURE_SET
         state = session.state
         expected = state.reported_settings.get(key)
-        await self._exchange(
-            session,
-            f"/{state.subserial}/{domain}/{command}",
-            _settings.PICTURE_REPLY,
+        await session.exchange(
+            _commands.PICTURE_SET,
             body,
             timeout,
-            version="2.0",
             before_send=lambda: state.consume_picture_report(key, expected),
         )
 
@@ -656,96 +408,17 @@ class SelfHostedServer:
         report; a timeout does not establish whether the device applied the change.
         """
         session = self._settings_session(subserial)
-        domain, command = _settings.TONE_SET
-        await self._exchange(
-            session,
-            f"/{subserial}/{domain}/{command}",
-            _settings.TONE_REPLY,
+        await session.exchange(
+            _commands.TONE_SET,
             _settings.tone_request(operation_code, mode),
             timeout,
-            version="2.0",
         )
-
-    async def _exchange(
-        self,
-        session: _Session,
-        topic: str,
-        reply: tuple[int, int],
-        body: str,
-        timeout: float,
-        *,
-        version: str,
-        before_send: Callable[[], None] | None = None,
-    ) -> _QueryValue:
-        subserial = session.state.subserial
-        connection = session.connection
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        if not math.isfinite(deadline):
-            raise ValueError("Command timeout must be finite")
-        async with asyncio.timeout_at(deadline), session.lock:
-            if loop.time() >= deadline:
-                raise TimeoutError
-            # Do not send a queued command on a replacement link.
-            if (
-                connection is None
-                or session.connection is not connection
-                or connection.writer.is_closing()
-            ):
-                raise DeviceNotConnected(subserial)
-            # Reports can change while queued. Check them under the device lock.
-            if before_send is not None:
-                before_send()
-            writer, key = connection.writer, connection.key
-            session.sequence = session.sequence + 1 if session.sequence < 0x7FFFFFFF else 1000
-            sequence = session.sequence
-            future: asyncio.Future[_Reply] = loop.create_future()
-            pending_key = (reply, sequence)
-            session.pending[pending_key] = future
-            try:
-                writer.write(codec.encode_publish(topic, key, sequence, body, version=version))
-                await writer.drain()
-                result, value = await future
-            except ConnectionError as exc:
-                if isinstance(exc, DeviceNotConnected):
-                    raise
-                raise DeviceNotConnected(subserial) from exc
-            finally:
-                session.pending.pop(pending_key, None)
-                if not future.done():
-                    future.cancel()
-                elif not future.cancelled():
-                    # Retirement may fail the reply while drain is still in progress.
-                    future.exception()
-        if result != 0:
-            raise DeviceCommandError(result)
-        return value
 
     # ----------------------------------------------------------------- internals
 
-    def _retire(self, session: _Session, *, publish: bool = True) -> None:
-        """Drop the active DAS connection and fail its pending commands.
-
-        Its handler then sees a closed socket and leaves the session alone.
-        ``publish`` reports the disconnection (skipped when a proven connection
-        replaces it at once).
-        """
-        connection, session.connection = session.connection, None
-        if connection is None:
-            return
-        _close(connection.writer)
-        for future in session.pending.values():
-            if not future.done():
-                future.set_exception(DeviceNotConnected(session.state.subserial))
-        session.state.connected = False
-        if publish:
+    def _retire(self, session: Session) -> None:
+        if session.retire():
             self._notify(session.state.subserial)
-
-    @staticmethod
-    def _issue_key(session: _Session, session_key: bytes) -> None:
-        """Offer a new single-use key for the next DAS CONNECT; the live link stays."""
-        session.pending_keys.append(session_key)
-        del session.pending_keys[:-MAX_PENDING_KEYS]
 
     def _notify(self, subserial: str) -> None:
         if self._on_update is not None:
@@ -766,10 +439,10 @@ class SelfHostedServer:
             _LOGGER.warning("LBS %s protocol error: %s", peer, err)
         finally:
             self._writers.discard(writer)
-            _close(writer)
+            close_writer(writer)
 
     async def _lbs_dialog(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        authenticated: tuple[_Session, bytes] | None = None
+        authenticated: tuple[Session, bytes] | None = None
         while True:
             first, payload = await _read_frame(reader)
             command = first >> 4
@@ -800,7 +473,7 @@ class SelfHostedServer:
 
     async def _full_auth(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
-    ) -> tuple[_Session, bytes] | None:
+    ) -> tuple[Session, bytes] | None:
         request = codec.parse_full_auth_i(payload)
         session = self._sessions.get(request.subserial)
         if session is None or not request.verify(session.shared):
@@ -825,13 +498,13 @@ class SelfHostedServer:
         if self._closing or self._sessions.get(subserial) is not session:
             return None
         session.device_id, session.master = device_id, master
-        self._issue_key(session, session_key)
+        session.issue_key(session_key)
         _LOGGER.info("LBS: %s full authentication complete", subserial)
         return session, session_key
 
     async def _refresh(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
-    ) -> tuple[_Session, bytes] | None:
+    ) -> tuple[Session, bytes] | None:
         refresh = codec.parse_refresh_i(payload)
         session = self._sessions.get(refresh.subserial)
         if session is None:
@@ -858,7 +531,7 @@ class SelfHostedServer:
             or session.master != master
         ):
             return None
-        self._issue_key(session, session_key)
+        session.issue_key(session_key)
         _LOGGER.info("LBS: %s fast re-authentication complete", refresh.subserial)
         return session, session_key
 
@@ -874,7 +547,7 @@ class SelfHostedServer:
             _LOGGER.debug("LBS: refused device; warning cache full (%s)", reason)
 
     @staticmethod
-    def _refresh_challenge(session: _Session, refresh: codec.RefreshRequest) -> int | None:
+    def _refresh_challenge(session: Session, refresh: codec.RefreshRequest) -> int | None:
         if session.master is None or session.device_id != refresh.device_id:
             return None
         try:
@@ -886,8 +559,8 @@ class SelfHostedServer:
     async def _das_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
         self._writers.add(writer)
-        session: _Session | None = None
-        connection: _Connection | None = None
+        session: Session | None = None
+        connection: Connection | None = None
         try:
             first, body = await asyncio.wait_for(_read_frame(reader), HANDSHAKE_TIMEOUT)
             if first >> 4 != 1:
@@ -899,24 +572,14 @@ class SelfHostedServer:
                 return
             session, key = accepted
             # The CONNECT proved a fresh key: only now replace the old link.
-            self._retire(session, publish=False)
-            connection = _Connection(writer, key)
-            session.connection = connection
+            connection = session.attach(writer, key)
             writer.write(codec.connack(codec.CONNACK_ACCEPTED))
             await writer.drain()
             if self._closing or session.connection is not connection:
                 return
             state = session.state
-            if session.profile in _TRIAL_PROFILES:
-                # Never present a previous connection's reports as fresh state.
-                state.switches.clear()
-                state.switches_by_domain.clear()
-                state.reported_settings.clear()
-                state.wdr_switch_seen = False
-                state.fresh_picture.clear()
-                state.reported_plans.clear()
-                state.motion_sensitivity = None
-                state.alarm_tone = None
+            if session.profile in TRIAL_PROFILES:
+                state.reset_trial_reports()
             state.connected = True
             state.last_seen = self._clock()
             self._notify(state.subserial)
@@ -932,9 +595,9 @@ class SelfHostedServer:
                 self._retire(session)
                 _LOGGER.info("DAS: %s disconnected", session.state.subserial)
             elif not writer.is_closing():
-                _close(writer)
+                close_writer(writer)
 
-    def _das_accept(self, packet: codec.ConnectPacket) -> tuple[_Session, bytes] | None:
+    def _das_accept(self, packet: codec.ConnectPacket) -> tuple[Session, bytes] | None:
         """Return the session and key for a CONNECT that proves an unused key."""
         session = self._sessions.get(packet.username or "")
         if (
@@ -959,8 +622,8 @@ class SelfHostedServer:
 
     async def _das_loop(
         self,
-        session: _Session,
-        connection: _Connection,
+        session: Session,
+        connection: Connection,
         reader: asyncio.StreamReader,
     ) -> None:
         subserial = session.state.subserial
@@ -1015,10 +678,10 @@ class SelfHostedServer:
             await writer.drain()
 
     def _handle_switch_publish(
-        self, session: _Session, publish: codec.DevicePublish, topic: tuple[int, int]
+        self, session: Session, publish: codec.DevicePublish, topic: Topic
     ) -> None:
-        trial = session.profile in _TRIAL_PROFILES
-        is_result = topic in _SWITCH_RESULTS
+        trial = session.profile in TRIAL_PROFILES
+        is_result = topic in _commands.SWITCH_RESULTS
         if trial:
             if publish.topic != f"/{topic[0]}/{topic[1]}":
                 return
@@ -1038,14 +701,7 @@ class SelfHostedServer:
                     if session.profile is DeviceProfile.CAMERA_SWITCH_TRIAL
                     else topic
                 )
-                future = session.pending.get((reply_topic, publish.sequence))
-                if future is not None and not future.done():
-                    reply = (
-                        _settings.parse_reply(publish.body, sensitivity=False)
-                        if trial
-                        else (codec.parse_result(publish.body), None)
-                    )
-                    future.set_result(reply)
+                session.accept_reply(reply_topic, publish.sequence, publish.body)
                 return
             changes = (
                 _settings.parse_switch_report(publish.body, session.state.subserial)
@@ -1058,16 +714,12 @@ class SelfHostedServer:
             # An unknown trial payload proves neither success nor a state change.
             _LOGGER.debug("Unrecognized trial switch message on %s", topic)
             return
-        if any(session.state.switches.get(k) != v for k, v in changes.items()):
-            session.state.switches.update(changes)
-            if session.profile is DeviceProfile.CAMERA_SETTINGS_TRIAL:
-                session.state.switches_by_domain.update(
-                    {(topic[0], k): v for k, v in changes.items()}
-                )
+        domain = topic[0] if session.profile is DeviceProfile.CAMERA_SETTINGS_TRIAL else None
+        if session.state.apply_switches(changes, domain=domain):
             self._notify(session.state.subserial)
 
     def _handle_settings_publish(
-        self, session: _Session, publish: codec.DevicePublish, topic: tuple[int, int]
+        self, session: Session, publish: codec.DevicePublish, topic: Topic
     ) -> None:
         msg_type = publish.metadata.get("MsgType")
         if (
@@ -1080,27 +732,14 @@ class SelfHostedServer:
             return
         state = session.state
         try:
-            if topic in _settings.REPLIES:
-                future = session.pending.get((topic, publish.sequence))
-                if msg_type == 2 and future is not None and not future.done():
-                    reply = (
-                        _settings.parse_area_reply(publish.body)
-                        if topic == _settings.AREA_REPLY
-                        else _settings.parse_reply(
-                            publish.body, sensitivity=topic == _settings.SENSITIVITY_REPLY
-                        )
-                    )
-                    future.set_result(reply)
+            if topic in _commands.SETTINGS_REPLIES:
+                if msg_type == 2:
+                    session.accept_reply(topic, publish.sequence, publish.body)
                 return
             if msg_type != 1 or not state.apply_settings_report(topic, publish.body):
                 return
         except (ParseError, ValueError, LookupError):
-            # An unreadable picture report could supersede the last good value.
-            # Keep the public snapshot, but do not authorize a write with it.
-            if topic == _TRIAL_REPORT:
-                state.wdr_switch_seen = False
-            elif topic == (3100, 12382):
-                state.fresh_picture.clear()
+            state.invalidate_picture_report(topic)
             # No body or operation field in diagnostics, even on malformed input.
             _LOGGER.debug("Unrecognized trial settings message on %s", topic)
             return
@@ -1108,7 +747,7 @@ class SelfHostedServer:
 
     def _handle_publish(
         self,
-        session: _Session,
+        session: Session,
         publish: codec.DevicePublish,
         writer: asyncio.StreamWriter,
         key: bytes,
@@ -1119,12 +758,14 @@ class SelfHostedServer:
             topic in (TOPIC_SWITCH_REPORT, TOPIC_SWITCH_RESULT)
             or (
                 session.profile is DeviceProfile.CAMERA_SWITCH_TRIAL
-                and topic in (_TRIAL_REPORT, _TRIAL_RESULT)
+                and topic in (_settings.PICTURE_SWITCH_REPORT, _commands.TRIAL_RESULT)
             )
-            or (session.switch_routes and topic in _SWITCH_RESULTS)
+            or (session.switch_routes and topic in _commands.SWITCH_RESULTS)
         ):
             self._handle_switch_publish(session, publish, topic)
-        elif topic is not None and (topic in _settings.REPLIES or topic in _settings.REPORTS):
+        elif topic is not None and (
+            topic in _commands.SETTINGS_REPLIES or topic in _settings.REPORTS
+        ):
             self._handle_settings_publish(session, publish, topic)
         elif topic == TOPIC_TIME_QUERY:
             writer.write(
@@ -1137,8 +778,7 @@ class SelfHostedServer:
             )
         elif topic == TOPIC_NET_STATUS:
             network = codec.parse_attributes(publish.body, "Adapter")
-            if network != session.state.network:
-                session.state.network = network
+            if session.state.apply_network(network):
                 self._notify(subserial)
         else:
             _LOGGER.debug(

@@ -8,7 +8,6 @@ import json
 import logging
 from types import MappingProxyType
 from typing import cast
-from xml.sax.saxutils import quoteattr
 
 import pytest
 
@@ -22,15 +21,24 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_camera_settings import ACK, ANSWER, OP, _command, _connect, _send, _switch_command
-from .test_selfhosted_server import SERIAL, FakePlug, _run
+from ._camera import (
+    ACK,
+    ANSWER,
+    OP,
+    _command,
+    _connect,
+    _send,
+    _status,
+    _switch_command,
+    _switches,
+)
+from ._peer import SERIAL, FakePlug, _run
 
 AREA_FIELDS = f"<DevSerial>{SERIAL}</DevSerial><Channel>1</Channel>"
 # Asymmetric, including both the lowest and highest usable bits, in network order.
 ROWS = bytes.fromhex("00000101 00200000") + bytes(60) + bytes.fromhex("00000002")
 PARTIAL = MotionDetectionArea(22, 18, frozenset({(0, 0), (0, 8), (1, 21), (17, 1)}))
 FULL = MotionDetectionArea(22, 18, frozenset((r, c) for r in range(18) for c in range(22)))
-START = f"<Request><DevSerial>{SERIAL}</DevSerial><Authorization/>"
 SPAN = '{"BusiID":2000,"Type":"AlarmSpan","Flag":0,"Version":1,"Value":[{"channel":0,"span":"60"}]}'
 
 
@@ -39,16 +47,6 @@ def _area(data: bytes) -> str:
         '<Response><Result>0</Result><Resolution width="22" height="18"/>'
         f"<Data>{b64encode(data).decode()}</Data></Response>"
     )
-
-
-def _switches(*pairs: tuple[int, int], special: bool = False) -> str:
-    label = "" if special else "<Type>SWITCHENABLE</Type>"
-    items = "".join(f'<Switch Channel="0" Type="{k}" Enable="{v}"/>' for k, v in pairs)
-    return f"{START}{label}<Params>{items}</Params></Request>"
-
-
-def _status(name: str, raw: str) -> str:
-    return f'{START}<Status Type="{name}" Value={quoteattr(raw)}/></Request>'
 
 
 def test_grid_query_requires_matching_reply_and_does_not_cache(

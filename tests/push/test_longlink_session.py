@@ -24,10 +24,12 @@ from pyezvizapi.push.mqtt import MQTTClient
 from pyezvizapi.push.notifications import (
     DefenceSettingEvent,
     DeviceStatusEvent,
+    LockStatusEvent,
     StatusLedEvent,
     SwitchStatusEvent,
     normalize_defence_setting_event,
     normalize_device_status_event,
+    normalize_lock_status_event,
     normalize_status_led_event,
     normalize_switch_status_event,
     summarize_notification,
@@ -830,4 +832,44 @@ def test_notification_layout_follows_account_not_wire_fields(brand: str) -> None
         "analysis_type": 0,
         "has_calling_id": True,
     }
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("mainland", [False, True])
+def test_unattributed_callback_before_lock_report_stays_unattributed(mainland: bool) -> None:
+    """A nearby report must not lend its identity to an opaque frame."""
+    token = {"username": "test"}
+    if mainland:
+        token.update(brand="ezviz-cn", api_url="api.ys7.com")
+    ext = {
+        "x-type": "devStatus",
+        "version": "v3",
+        "deviceSerial": "LOCK",
+        "localIndex": "0",
+        "key": "lock_status",
+        "value": {"door": "0", "signal": 7},
+    }
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=received.append)
+        connection = session(sdk._handle_payload)
+        first = _notification_message(1, {"deviceSerial": "LOCK", "ext": "4,private,LOCK,0"})
+        connection._receive(broker, first, KEY)
+        assert not sdk.messages_by_device
+        second = _notification_message(2, {"ext": json.dumps(ext)})
+        connection._receive(broker, second, KEY)
+        assert sdk.messages_by_device == {"LOCK": {"ext": ext}}
+
+    unknown, report = received
+    assert normalize_lock_status_event(unknown) is None
+    assert summarize_notification(unknown, target_serial="LOCK", include_structure=True) == {
+        "target": "unattributed",
+        "reason": "no_ext_serial",
+        "outer_serial_present": True,
+        "channel_type": 4,
+        "opaque_tail_length": 3,
+    }
+    assert report == {"ext": ext}
+    assert normalize_lock_status_event(report) == LockStatusEvent("LOCK", 0, door=0, signal=7)
     broker.publish.assert_not_called()

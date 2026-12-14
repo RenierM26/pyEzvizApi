@@ -5,6 +5,34 @@ not a list of supported models. For the public API, see
 [reading device status reports](channel99.md#reading-any-device-status-report).
 All offline replays use synthetic data.
 
+## Y3000FVX VideoLock
+
+**Observed on one mainland account.** In [issue #507](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7694987806)
+the SDK at `dbda7fe` received a target-matched family-14 call with type 0,
+status 1, analysis type 0 and a call ID after one unanswered press. The
+official app also notified. Neither client reported a separate package
+placement. That does not establish a dropped message or a package code.
+
+One property alternated A/B/A/B across an indoor opening, closing, facial
+unlock with opening, and closing again. Those letters compare **whole
+objects**. The actual key and changed members are unknown. Nearby callbacks
+without an attributable serial cannot be assigned to this lock by timing.
+
+**Android reference, not a capture.** In mainland `com.videogo` 7.9.9.261119,
+`PushDeviceControl.handleDeviceStatusMessage` reads v3 `lock_status`
+members independently: `door` → `dlDoor`, `lock` → `dlLock` and `signal` →
+`dlSignal`. The latter names are stored fields, not additional push keys.
+VideoLock display logic depends on device capabilities and more than one
+code. The [lock status helper](channel99.md#lock-status-reports) extracts
+codes without choosing display states. The app also lists the v4 feature
+`DoorLockCtrl/DoorLockStatus`; its delivery and schema on this model remain
+unverified. Do not substitute the magnetic sensor's `DoorMagnetic/DoorStatus`.
+
+The general door-lock history screen labels `openType=4` as face and
+`openType=5` as indoor opening. The VideoLock-specific adapter does not
+explicitly label those two. They are not established Channel-99 event
+codes. Likewise, the app's `app_package_watch` feature is not a push code.
+
 ## H9c
 
 ### Indicator light

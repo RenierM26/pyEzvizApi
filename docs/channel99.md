@@ -106,11 +106,14 @@ subscription acknowledgement succeeded. The SDK received **five callbacks
 from the lock in 90 seconds**. The official app stayed signed in and continued
 receiving notifications during that window.
 
-The app recorded an unanswered doorbell call alongside other activity. The
-observer could not match a callback to the press, and no package event was
-triggered. This confirms connectivity, not delivery or classification of
-either event. Saved-session restart and longer-term coexistence with the app
-still need live testing.
+In a [follow-up test on `dbda7fe`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7694987806),
+the same reporter reused the saved session across two days alongside the
+official app without another password login or push registration. A single
+unanswered doorbell press produced a matching **family-14 call** (type 0,
+status 1) and a notification in the app. A separate package test notified
+neither client, so package delivery is still unverified. See the
+[VideoLock observations](channel99-evidence.md#y3000fvx-videolock) for
+the limits of the door and lock evidence.
 
 To check individual events on a lock you own:
 
@@ -463,12 +466,34 @@ call, the summary would be:
 {'target': 'match', 'channel_type': 14, 'calling_type': 0, 'calling_status': 1, 'analysis_type': 0, 'has_calling_id': True}
 ```
 
-Only matching devices return details. A different device returns
-`other_device`; missing or conflicting serials return `unattributed`.
+Only matching devices return event codes. A different device returns
+`other_device`; missing, invalid or conflicting serials return `unattributed`.
 The summary retains zero, limits codes to 0–65535 and reports ID presence
-rather than values. Unknown JSON `x-type` names become `other`. It excludes
-custom fields, family-3 subtype, URLs, timestamps and raw payloads. It does
-not change other logging or sanitize the standalone CLI's message file.
+rather than values. It excludes custom fields, family-3 subtype, URLs,
+timestamps and raw payloads. It does not change other logging or sanitize
+the standalone CLI's message file.
+
+For an unknown callback or object-valued report, opt in inside the observer:
+
+```python
+summary = summarize_notification(payload, target_serial=target_serial, include_structure=True)
+```
+
+- **Unattributed:** `reason` distinguishes a missing or non-object `ext`,
+  no serial in `ext`, an empty or invalid identifier, and conflicting
+  identifiers. `outer_serial_present` only indicates presence. A known
+  message family or `x-type` may be shown (otherwise `other`), along with
+  `opaque_tail_length` for raw fields (32 means 32 or more). No event codes
+  or property details are included. Never infer a device from timing.
+- **Matching `devStatus`:** Check `version`, `has_domain`, `has_local_index`,
+  `lock_status_key` and `lock_feature` (the exact pair
+  `DoorLockCtrl/DoorLockStatus`). These are hints, not a property identity.
+  `value_type` and, on objects, `door_type`, `lock_type` and `signal_type`
+  describe JSON types, not values. `missing` and `null` are distinct.
+- **Other device:** Still only `{"target": "other_device"}`.
+
+Share only summaries and relative order. Keep identifiers, exact times,
+property names outside the allowlist, values and full events private.
 
 ### Reading any device status report
 
@@ -507,8 +532,9 @@ unknown key. It requires:
 - `ext["x-type"] == "devStatus"`, a nonblank string `key` and a present
   `value`. JSON null is a value (`event.value is None`), unlike a missing field.
   Lists and objects are copied. Numbers, strings and booleans are not coerced.
-- A `deviceSerial` of 1–32 ASCII letters or digits. If `device_serial` also
-  appears, the two must agree.
+- An `ext.deviceSerial` of 1–32 ASCII letters or digits. If `ext.device_serial`
+  or the outer `deviceSerial` appears, it must agree. Use the callback, not
+  the raw latest-message cache, to validate identity.
 - A string `localIndex` of 1–10 ASCII digits without leading zeros. The helper
   converts it to an integer channel. `"0"` is device-wide in the examples.
 - A nonblank string `domain` **if present**. A malformed domain cannot turn a
@@ -543,6 +569,28 @@ Three independent optional integer fields stay in wire units:
 `ext.messageServerTime` and `event.push_time` from the outer `pushTime`.
 Missing or mistyped metadata becomes `None`. Do not substitute one clock
 for another or assume they identify the instant a setting took effect.
+
+### Lock status reports
+
+Use `normalize_lock_status_event` from `pyezvizapi.push.notifications` on
+a decoded callback. It requires a [valid property](#reading-any-device-status-report)
+with explicit `version="v3"`, no domain, `key="lock_status"` and an object
+value. It returns a `LockStatusEvent` with `serial`, `channel` and three
+independent numeric codes: `door`, `lock` and `signal`.
+
+For example, a synthetic `value` of `{"door": "0", "signal": 7}` gives
+`door=0`, `lock=None`, `signal=7`. Integers and strings of 1–10 ASCII digits
+in the range 0–2147483647 are accepted, not booleans. Missing or invalid
+members are `None`; no usable members means no event. The helper never
+fills gaps from earlier reports. Use `normalize_device_status_event` for
+the original JSON types, unknown versions or domain-qualified features.
+
+**These codes do not establish open/closed, locked/unlocked or an unlock
+method.** To compare reports locally, group them by the same device,
+channel, domain and key. Compare each member independently during normal
+use. For a public report, assign A/B/C labels separately per member to
+represent equal values; mark missing members separately. Never post the
+codes themselves. A change in signal alone can change the whole object.
 
 ### Switch and defence reports
 

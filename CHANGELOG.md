@@ -11,13 +11,16 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   expose alarm ID aliases only on mainland accounts and support
   [call status updates](docs/intercom.md#call-updates)
   separately from alarms. Use the [callback summary](docs/channel99.md#summarizing-a-test-callback)
-  to compare event codes without sharing identifiers.
+  to compare event codes without sharing identifiers. Opt in to structural
+  diagnostics for unattributed callbacks and property shapes, and read
+  [v3 lock status codes](docs/channel99.md#lock-status-reports) independently.
 - Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
   for password login, refresh and Channel-99 registration. Select the login form
   from the app's three rollout flags and support explicitly requested trusted-device
   codes in the Python API. A [live Y3000FVX test](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362)
-  confirmed explicit v3 login and Channel-99 callbacks. Doorbell and package
-  events remain unverified.
+  confirmed explicit v3 login and Channel-99 callbacks. A
+  [follow-up test](docs/channel99-evidence.md#y3000fvx-videolock) confirmed
+  saved-session reuse and a doorbell call. Package delivery remains unverified.
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.
@@ -66,6 +69,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Reject device status reports with a conflicting outer device serial when
+  normalizing properties, without dropping the raw callback.
 - Stop CLI account commands before login when their token file cannot be read
   as a nonempty JSON object; an unreadable snapshot is not a fresh login.
 

@@ -22,6 +22,7 @@ from pyezvizapi.constants import (
     DeviceSwitchType,
 )
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.push._structure import value_type
 
 # Field names in the comma-separated ``ext`` payload from EZVIZ.
 EXT_FIELD_NAMES: Final[tuple[str, ...]] = (
@@ -200,31 +201,90 @@ def _diagnostic_code(value: Any) -> int | None:
     return value if type(value) is int and 0 <= value <= 65535 else None
 
 
+_Summary = dict[str, str | int | bool | None]
+_LOCK_MEMBERS = ("door", "lock", "signal")
+_KNOWN_KINDS = ("devStatus", "userDevEvent", "lmsEvent", "imEvent")
+
+
+def _serial_problem(payload: Mapping[str, Any], ext: Mapping[str, Any]) -> str | None:
+    """An envelope serial may corroborate ext, never supply a missing identity."""
+    if "device_serial" not in ext and "deviceSerial" not in ext:
+        return "no_ext_serial"
+    serial = ext.get("device_serial", ext.get("deviceSerial"))
+    identifiers = (serial, ext.get("deviceSerial", serial), payload.get("deviceSerial", serial))
+    if any(not isinstance(item, str) or not item.strip() for item in identifiers):
+        return "empty_or_invalid"
+    if any(item != serial for item in identifiers):
+        return "conflicting_identifiers"
+    return None
+
+
+def _unattributed_structure(ext: Mapping[str, Any]) -> _Summary:
+    """Only allowlisted routing hints, never event details from an unknown device."""
+    result: _Summary = {}
+    if "channel_type" in ext:
+        family = _diagnostic_code(ext["channel_type"])
+        result["channel_type"] = family if family in (1, 2, 3, 4, 10, 11, 14, 22) else "other"
+    tail = ext.get("raw_fields")
+    if isinstance(tail, list):
+        result["opaque_tail_length"] = min(len(tail), 32)
+    if "x-type" in ext:
+        kind = ext["x-type"]
+        result["x-type"] = kind if kind in _KNOWN_KINDS else "other"
+    return result
+
+
+def _status_structure(ext: Mapping[str, Any]) -> _Summary:
+    """Describe candidate properties on a matched device without naming arbitrary keys."""
+    version = ext.get("version")
+    result: _Summary = {
+        "version": version if version in ("v3", "v4") else "other",
+        "has_domain": "domain" in ext,
+        "has_local_index": "localIndex" in ext,
+        "lock_status_key": ext.get("key") == "lock_status",
+        "lock_feature": ext.get("domain") == "DoorLockCtrl" and ext.get("key") == "DoorLockStatus",
+        "value_type": value_type(ext, "value"),
+    }
+    value = ext.get("value")
+    if isinstance(value, Mapping):
+        for member in _LOCK_MEMBERS:
+            result[f"{member}_type"] = value_type(value, member)
+    return result
+
+
 def summarize_notification(
-    payload: Mapping[str, Any], *, target_serial: str
-) -> dict[str, str | int | bool | None]:
+    payload: Mapping[str, Any], *, target_serial: str, include_structure: bool = False
+) -> _Summary:
     """Summarize a decoded callback for a local event test, without logging it.
 
-    Match the device before projecting any codes. Never return identifiers,
-    free text, timestamps, property values, media or opaque device fields.
+    Match the device before projecting event codes. Opt in to routing hints for
+    unattributed messages and property shapes for matching devices. Never return
+    identifiers, free text, timestamps, property values, media or raw fields.
     """
     ext = payload.get("ext")
     if not isinstance(ext, Mapping):
-        return {"target": "unattributed"}
-    serial = ext.get("device_serial", ext.get("deviceSerial"))
-    if (
-        not isinstance(serial, str)
-        or not serial.strip()
-        or ext.get("deviceSerial", serial) != serial
-        or payload.get("deviceSerial", serial) != serial
-    ):
-        return {"target": "unattributed"}
-    if serial != target_serial:
+        problem: str | None = "invalid_ext" if "ext" in payload else "missing_ext"
+        ext = {}
+    else:
+        problem = _serial_problem(payload, ext)
+    if problem is not None:
+        result: _Summary = {"target": "unattributed"}
+        if include_structure:
+            result["reason"] = problem
+            result["outer_serial_present"] = "deviceSerial" in payload
+            result.update(_unattributed_structure(ext))
+        return result
+    if ext.get("device_serial", ext.get("deviceSerial")) != target_serial:
         return {"target": "other_device"}
 
-    result: dict[str, str | int | bool | None] = {"target": "match"}
+    result = {"target": "match"}
     if "x-type" in ext:
-        result["x-type"] = "devStatus" if ext["x-type"] == "devStatus" else "other"
+        kind = ext["x-type"]
+        result["x-type"] = (
+            kind if kind == "devStatus" or (include_structure and kind in _KNOWN_KINDS) else "other"
+        )
+        if include_structure and kind == "devStatus":
+            result.update(_status_structure(ext))
         return result
     family = _diagnostic_code(ext.get("channel_type"))
     result["channel_type"] = family
@@ -295,12 +355,10 @@ def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEve
     if not isinstance(ext, Mapping) or ext.get("x-type") != "devStatus":
         return None
     serial, index, key = ext.get("deviceSerial"), ext.get("localIndex"), ext.get("key")
-    # The raw cache prefers device_serial. Never derive a property for a
-    # different device from the same notification.
     if (
         not isinstance(serial, str)
         or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial)
-        or ext.get("device_serial", serial) != serial
+        or _serial_problem(payload, ext) is not None
     ):
         return None
     if (
@@ -334,6 +392,45 @@ def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEve
         domain=domain,
         timestamp=timestamp if type(timestamp) is int else None,
     )
+
+
+@dataclass(frozen=True)
+class LockStatusEvent:
+    """Independent v3 status codes, not booleans or a complete device snapshot."""
+
+    serial: str = field(repr=False)
+    channel: int
+    door: int | None = field(default=None, repr=False)
+    lock: int | None = field(default=None, repr=False)
+    signal: int | None = field(default=None, repr=False)
+
+
+def _lock_code(value: object) -> int | None:
+    """Accept nonnegative Android integer codes, including digit strings and zero."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
+        value = int(value)
+    return value if type(value) is int and 0 <= value < 2**31 else None
+
+
+def normalize_lock_status_event(payload: Mapping[str, Any]) -> LockStatusEvent | None:
+    """Extract the v3 lock_status members read by Android PushDeviceControl.
+
+    A missing or invalid member is unknown. Do not infer a physical state,
+    merge earlier reports or apply this layout to domain-qualified features.
+    """
+    event = normalize_device_status_event(payload)
+    if (
+        event is None
+        or event.version != "v3"
+        or event.domain is not None
+        or event.key != "lock_status"
+        or not isinstance(event.value, Mapping)
+    ):
+        return None
+    door, lock, signal = (_lock_code(event.value.get(key)) for key in _LOCK_MEMBERS)
+    if door is None and lock is None and signal is None:
+        return None
+    return LockStatusEvent(event.serial, event.channel, door, lock, signal)
 
 
 @dataclass(frozen=True)

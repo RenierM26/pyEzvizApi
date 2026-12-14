@@ -164,9 +164,12 @@ with type **0**, not a missing type. Other statuses stay numeric and are
 not incoming calls. Correlate updates locally by serial and call ID;
 repeated incoming messages need not be new calls.
 
-This is not proof of a physical button press or a package event. No new
-alarm code is mapped. Use the [callback summary](channel99.md#summarizing-a-test-callback)
-instead of posting identifiers or raw messages.
+A [mainland Y3000FVX test](channel99-evidence.md#y3000fvx-videolock)
+confirmed this pattern after one unanswered doorbell press. An incoming
+call alone does not prove a physical button press on every device or
+identify a package event. No new alarm code is mapped. Use the
+[callback summary](channel99.md#summarizing-a-test-callback) instead of
+posting identifiers or raw messages.
 
 ## Provenance and remaining acceptance
 

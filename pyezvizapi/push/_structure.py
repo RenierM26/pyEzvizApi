@@ -21,6 +21,11 @@ _VALUE_TYPES = {
 }
 
 
+def value_type(fields: Mapping[str, Any], key: str) -> str:
+    """Label JSON types without echoing values or arbitrary type names."""
+    return _VALUE_TYPES.get(type(fields[key]), "other") if key in fields else "missing"
+
+
 def trace_envelope(domain: int, command: int, size: int) -> None:
     """Include even unhandled routes without logging the identifying topic prefix."""
     _LOGGER.debug(
@@ -58,7 +63,7 @@ def trace_notification(payload: Mapping[str, Any]) -> None:
         ):
             key = "other"
         value = ext.get("value")
-        kind = _VALUE_TYPES.get(type(value), "other") if "value" in ext else "missing"
+        kind = value_type(ext, "value")
         if isinstance(value, dict):
             kinds = {_VALUE_TYPES.get(type(item), "other") for item in value.values()}
             kind += "[" + ",".join(sorted(kinds)) + "]"

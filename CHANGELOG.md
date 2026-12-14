@@ -16,6 +16,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.
+- Add [per-device command policies](docs/selfhosted.md#per-device-capabilities)
+  for self-hosted cameras and plugs. Accept reports without granting controls
+  and enable individual commands by device. Existing presets are unchanged.
 - Add an opt-in camera profile for local status LED commands. The CS-T30
   remains the default; command acknowledgments do not imply reported LED state.
 - Add two [experimental camera profiles](docs/selfhosted.md#choosing-a-device-profile).

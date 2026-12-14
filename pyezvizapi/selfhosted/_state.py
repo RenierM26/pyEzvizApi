@@ -96,7 +96,7 @@ class MutableDeviceState:
             reported_plans=self.reported_plans,
         )
 
-    def reset_trial_reports(self) -> None:
+    def reset_reports(self) -> None:
         # Never present a previous connection's reports as fresh state.
         self.switches.clear()
         self.switches_by_domain.clear()

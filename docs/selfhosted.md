@@ -157,10 +157,11 @@ sequence, and an independent report or read-back separately.
 
 ## Choosing a device profile
 
-Choose one profile per device with `profiles={serial: DeviceProfile.CAMERA}`
-in the constructor or the `profile` argument to `add_device()`. Profiles are
-not combined or detected automatically. Adding the same serial again drops
-the existing connection and resets its state.
+Choose a [per-device policy](#per-device-capabilities) or an existing preset
+with `profiles={serial: ...}` in the constructor or `profile=...` in
+`add_device()`. Omission still selects the **CS-T30 smart plug** preset, not
+a report-only device. The server does not detect a profile from traffic.
+Adding the same serial again replaces its configuration and connection.
 
 | `DeviceProfile` | Available commands |
 | --- | --- |
@@ -175,6 +176,55 @@ camera. For example, the H80x capture establishes topics, not local control.
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
 change a setting on connection.
+
+## Per-device capabilities
+
+Use `DevicePolicy` to select the device category and allow only the commands
+you need. An **empty policy** accepts reports but allows no user commands,
+not even the status LED. It does not disable protocol replies such as time
+synchronization. For example, this camera can query motion sensitivity but
+cannot write it, and this plug can switch its relay but not its LED:
+
+```python
+from pyezvizapi.selfhosted import (
+    DeviceCapability,
+    DeviceCategory,
+    DevicePolicy,
+    SelfHostedServer,
+)
+
+camera = DevicePolicy(DeviceCategory.CAMERA, {DeviceCapability.GET_MOTION_SENSITIVITY})
+plug = DevicePolicy(DeviceCategory.PLUG, {DeviceCapability.RELAY})
+server = SelfHostedServer(
+    {"Q12345678": "ABCDEF", "Q12345679": "GHIJKL"},  # Synthetic labels
+    das_address="192.0.2.1",
+    profiles={"Q12345678": camera, "Q12345679": plug},
+)
+# A third device can report state but cannot be controlled.
+server.add_device("Q12345680", "MNOPQR", profile=DevicePolicy(DeviceCategory.CAMERA))
+```
+
+| Category | Independent `DeviceCapability` grants |
+| --- | --- |
+| Either | `STATUS_LED` |
+| Plug | `RELAY` |
+| Camera switches | `CONFIGURED_SWITCHES` **and** an explicit [route per switch](#per-device-switch-routes) |
+| Camera motion | `GET_MOTION_SENSITIVITY`, `SET_MOTION_SENSITIVITY`, `GET_MOTION_DETECTION_AREA`, `SET_MOTION_DETECTION_AREA` |
+| Camera picture | `SET_IMAGE_PARAMETERS`, `SET_DAY_NIGHT_SENSITIVITY`, `SET_WIDE_DYNAMIC_RANGE` |
+| Camera alarm | `SET_ALARM_TONE` |
+
+A camera policy receives the same passive reports as the settings trial.
+A plug uses the CS-T30 wire format. These are local permissions, not
+discovered hardware features. Reports never add grants or routes. Setters
+do not imply getters or vice versa. Operation codes, input validation and
+fresh-report checks still apply. To verify a write with a getter, grant
+both explicitly.
+
+The policy copies and freezes the grant set. Unknown members, mismatched
+categories and invalid routes raise `ValueError` before replacing an existing
+device. To change permissions, register the device again with the new policy.
+Existing presets require no migration. Unlike `CAMERA_SWITCH_TRIAL`, a custom
+policy never authorizes arbitrary switch IDs.
 
 ## Opt-in camera status LED
 
@@ -255,9 +305,10 @@ have only been tested locally with an emulated device.
 
 ## Per-device switch routes
 
-Use `CAMERA_SETTINGS_TRIAL` to combine passive settings reports with selected
-switch writes on **one** local MQTT connection. Without configuration, its only
-writable switch is still the status LED (3). For example, on a Husky where
+Use a camera policy with `CONFIGURED_SWITCHES` or the `CAMERA_SETTINGS_TRIAL`
+preset to combine passive reports with selected switch writes on **one** local
+MQTT connection. The preset also allows the status LED (3); a policy needs
+`STATUS_LED` for that, even if ID 3 appears in the map. For example, on a Husky where
 you have verified the watermark and its result domain:
 
 ```python
@@ -277,7 +328,7 @@ reported = server.state(serial).switches_by_domain.get((3100, 702))  # may be No
 
 For `add_device()`, pass the inner mapping, e.g. `switch_routes={702: 3100}`.
 The server copies the mapping. It survives reconnects, but re-adding a device
-replaces its configuration. Other profiles do not accept additional routes.
+replaces its configuration. Other presets do not accept additional routes.
 Reports never add routes. The built-in LED remains on 1100.
 
 - An entry opts in a channel-0 boolean ID and pins its **reply**, not its
@@ -299,9 +350,9 @@ establish offline provisioning for the settings commands below.
 
 ## Experimental camera settings
 
-Only `DeviceProfile.CAMERA_SETTINGS_TRIAL` can issue these settings commands
-and consume their reports. The examples assume a connected device with
-this profile. For these commands, supply a separately authorized
+The examples assume a connected device using `DeviceProfile.CAMERA_SETTINGS_TRIAL`
+or a [camera policy](#per-device-capabilities) granting the specific command.
+For these commands, supply a separately authorized
 `operation_code` (1–128 printable ASCII characters, excluding spaces), not
 the printed verification code. The server does not fetch or store it.
 
@@ -407,7 +458,7 @@ overwrite a change made by another client.
 
 ### Adjusting picture settings
 
-All three picture commands on the camera settings trial use `1001/18829`
+All three picture commands use `1001/18829`
 and a result-only reply on `3100/18830`. Success returns `None`, not a
 readback. Only independent reports update the snapshot. A report can
 arrive **before** the reply.

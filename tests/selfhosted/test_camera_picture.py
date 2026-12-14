@@ -9,7 +9,10 @@ from typing import cast
 import pytest
 
 from pyezvizapi.selfhosted import (
+    DeviceCapability,
+    DeviceCategory,
     DeviceCommandError,
+    DevicePolicy,
     DeviceProfile,
     SelfHostedServer,
     _settings,
@@ -49,6 +52,30 @@ async def _image(server: SelfHostedServer, *, timeout: float = 2) -> None:
 
 async def _automatic(server: SelfHostedServer) -> None:
     await server.set_day_night_sensitivity(SERIAL, 3, operation_code=OP, timeout=2)
+
+
+def test_shared_picture_route_does_not_grant_other_controls() -> None:
+    async def scenario(server: SelfHostedServer, device: FakePlug, _updates: list[str]) -> None:
+        policy = DevicePolicy(DeviceCategory.CAMERA, {DeviceCapability.SET_IMAGE_PARAMETERS})
+        await _connect(server, device, policy)
+        with pytest.raises(ValueError, match="fresh"):
+            await _image(server)
+        await _report(device, IMAGE, LEVELS)
+        await _report(device, ICR, AUTO)
+        with pytest.raises(ValueError, match="set_day_night_sensitivity"):
+            await _automatic(server)
+        with pytest.raises(ValueError, match="set_wide_dynamic_range"):
+            await server.set_wide_dynamic_range(SERIAL, True, operation_code=OP, blc_disabled=True)
+
+        task = asyncio.create_task(_image(server))
+        seq = await _command(device, ROUTE, IMAGE_FIELDS)
+        await _send(device, RESULT, seq, ACK)
+        await task
+        assert server.state(SERIAL).reported_settings[3100, IMAGE] == LEVELS
+        with pytest.raises(ValueError, match="fresh"):
+            await _image(server)
+
+    _run(scenario)
 
 
 def test_picture_results_are_scoped_to_command_and_reports_to_selector() -> None:

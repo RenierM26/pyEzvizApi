@@ -101,6 +101,19 @@ whether it affects image uploads or storage. On supported devices, the
 Do not apply this interval to
 [self-hosted motion events](selfhosted.md#local-motion-and-notification-cooldown).
 
+### Camera reporting interval
+
+The Husky separately reported `AlarmSpan` as `30` on channel 0 via
+`1002/10` (business domain 2000). In four older self-hosted sessions,
+12 of the 14 gaps between consecutive `2000/4103` requests on the same
+connection were within one second of 30 seconds. Two cloud sessions
+also showed gaps of roughly 29–33 seconds on that route.
+
+Those recordings did not retain the event labels. The timing suggests
+a camera-side interval worth testing, but does not establish that
+`AlarmSpan` controls channel-1 motion requests. Do not count each request
+as a separate incident or use `AlarmSpan` as the cloud cooldown.
+
 ### Alarm tone is not the Sound switch
 
 Across six observed tone changes on one Husky, each `2000/13331` was followed

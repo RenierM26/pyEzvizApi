@@ -1,4 +1,4 @@
-"""Husky picture settings: synthetic peers only, not vendor sessions."""
+"""Camera picture settings: synthetic peers only, not vendor sessions."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_husky_reads import _status
-from .test_husky_settings import ACK, ANSWER, OP, _command, _connect, _send
+from .test_camera_reads import _status
+from .test_camera_settings import ACK, ANSWER, OP, _command, _connect, _send
 from .test_selfhosted_server import SERIAL, FakePlug, _run
 
 ROUTE = "1001/18829"
@@ -144,7 +144,7 @@ def test_picture_preconditions_reject_unknown_manual_and_stale_reports() -> None
         await _report(device, ICR, AUTO)
         replacement = FakePlug(device.lbs_port)
         try:
-            replacement.husky = True
+            replacement.auth_i_0102 = True
             await replacement.authenticate()
             assert await replacement.connect() == codec.CONNACK_ACCEPTED
             for write in (_image, _automatic):
@@ -189,7 +189,7 @@ def test_queued_picture_change_does_not_overwrite_newer_report() -> None:
 
 
 @pytest.mark.parametrize(
-    "profile", [DeviceProfile.CS_T30, DeviceProfile.HUSKY, DeviceProfile.HUSKY_SWITCH_TRIAL]
+    "profile", [DeviceProfile.CS_T30, DeviceProfile.CAMERA, DeviceProfile.CAMERA_SWITCH_TRIAL]
 )
 def test_picture_writes_require_settings_trial(profile: DeviceProfile) -> None:
     async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:

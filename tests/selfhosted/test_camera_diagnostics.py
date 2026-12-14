@@ -11,11 +11,13 @@ from pyezvizapi.selfhosted import codec
 from pyezvizapi.selfhosted.diagnostics import (
     Direction,
     PublishShape,
+    camera_route,
     h80x_route,
+    inspect_camera_publish,
     inspect_h80x_publish,
 )
 
-from .test_husky_reads import _status
+from .test_camera_reads import _status
 from .test_selfhosted_server import SERIAL
 
 IOT = f"/iot/{SERIAL}/global/PRIVATE_RESOURCE/"
@@ -24,12 +26,17 @@ SERVICE = IOT + "model/service/operate/"
 TO = f"/{SERIAL}/"
 
 
+def test_model_specific_diagnostic_aliases() -> None:
+    assert h80x_route is camera_route
+    assert inspect_h80x_publish is inspect_camera_publish
+
+
 def _inspect(
     topic: str, body: bytes, direction: Direction = "to_device", msg_type: object = None
 ) -> PublishShape:
     metadata = {"Seq": 987654, "PRIVATE_KEY": "PRIVATE", "MsgType": msg_type}
     packet = codec.DevicePublish(topic, 0, None, 987654, metadata, body)
-    shape = inspect_h80x_publish(packet, subserial=SERIAL, direction=direction)
+    shape = inspect_camera_publish(packet, subserial=SERIAL, direction=direction)
     assert shape is not None
     for marker in (SERIAL, "PRIVATE", "987654"):
         assert marker not in repr(shape)
@@ -65,18 +72,19 @@ def _inspect(
 def test_only_exact_direction_specific_topics(topic: str, direction: str) -> None:
     packet = codec.DevicePublish(topic, 0, None, None, {}, b"{}")
     assert (
-        inspect_h80x_publish(packet, subserial=SERIAL, direction=cast(Direction, direction)) is None
+        inspect_camera_publish(packet, subserial=SERIAL, direction=cast(Direction, direction))
+        is None
     )
 
 
 def test_serial_and_topic_structure() -> None:
-    assert h80x_route(TO + "3600/13105", subserial="Z00000002", direction="to_device") is None
-    assert h80x_route("/3600/13106", subserial="bad/#", direction="from_device") is None
-    assert h80x_route(SET, subserial=SERIAL, direction="to_device") == "iot/basic/shadow/set"
+    assert camera_route(TO + "3600/13105", subserial="Z00000002", direction="to_device") is None
+    assert camera_route("/3600/13106", subserial="bad/#", direction="from_device") is None
+    assert camera_route(SET, subserial=SERIAL, direction="to_device") == "iot/basic/shadow/set"
     for command in ("12382", "18830"):
         for domain in ("2000", "3100", "3600", "7000"):
             route = f"{domain}/{command}"
-            assert h80x_route("/" + route, subserial=SERIAL, direction="from_device") == route
+            assert camera_route("/" + route, subserial=SERIAL, direction="from_device") == route
 
 
 def test_shadow_object_array_and_report_do_not_collapse() -> None:
@@ -171,7 +179,7 @@ def test_synthetic_das_round_trip_exposes_only_shape(caplog: pytest.LogCaptureFi
     while wire[offset] & 0x80:
         offset += 1
     packet = codec.decode_publish(wire[0], wire[offset + 1 :], key)
-    shape = inspect_h80x_publish(packet, subserial=SERIAL, direction="to_device")
+    shape = inspect_camera_publish(packet, subserial=SERIAL, direction="to_device")
     assert shape == PublishShape(
         "to_device",
         "1001/18829",

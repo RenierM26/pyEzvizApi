@@ -1,4 +1,4 @@
-"""Offline Husky grid commands and passive reports, with synthetic values only."""
+"""Offline camera grid commands and passive reports, with synthetic values only."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_husky_settings import ACK, ANSWER, OP, _command, _connect, _send, _switch_command
+from .test_camera_settings import ACK, ANSWER, OP, _command, _connect, _send, _switch_command
 from .test_selfhosted_server import SERIAL, FakePlug, _run
 
 AREA_FIELDS = f"<DevSerial>{SERIAL}</DevSerial><Channel>1</Channel>"
@@ -232,7 +232,7 @@ def test_grid_rejection_deadline_and_disconnect() -> None:
 
 
 @pytest.mark.parametrize(
-    "profile", [DeviceProfile.CS_T30, DeviceProfile.HUSKY, DeviceProfile.HUSKY_SWITCH_TRIAL]
+    "profile", [DeviceProfile.CS_T30, DeviceProfile.CAMERA, DeviceProfile.CAMERA_SWITCH_TRIAL]
 )
 def test_grid_commands_and_reports_require_settings_trial(profile: DeviceProfile) -> None:
     async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
@@ -342,7 +342,7 @@ def test_reports_are_immutable_deduplicated_and_scoped_to_connection() -> None:
         }
         replacement = FakePlug(device.lbs_port)
         try:
-            replacement.husky = True
+            replacement.auth_i_0102 = True
             await replacement.authenticate()
             assert await replacement.connect() == codec.CONNACK_ACCEPTED
             state = server.state(SERIAL)

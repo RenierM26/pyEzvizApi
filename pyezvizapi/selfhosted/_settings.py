@@ -1,4 +1,4 @@
-"""Strict XML and JSON codecs for the opt-in Husky switch and settings profiles."""
+"""Strict XML and JSON codecs for the opt-in camera switch and settings profiles."""
 
 from __future__ import annotations
 
@@ -222,10 +222,10 @@ def tone_request(operation_code: str, mode: SoundMode) -> str:
 def _xml(body: bytes, root_name: str) -> ET.Element:
     raw = body.rstrip(b"\0")
     if len(raw) > 4096 or any(marker in raw for marker in _DISALLOWED_XML):
-        raise ValueError("Invalid Husky payload")
+        raise ValueError("Invalid camera payload")
     root = ET.fromstring(raw.decode("utf-8"))
     if root.tag != root_name or root.attrib:
-        raise ValueError("Unexpected Husky root")
+        raise ValueError("Unexpected camera root")
     return root
 
 
@@ -235,7 +235,7 @@ def _children(parent: ET.Element, *tags: str) -> None:
         or (parent.text or "").strip()
         or any((el.tail or "").strip() for el in parent)
     ):
-        raise ValueError("Unexpected Husky fields")
+        raise ValueError("Unexpected camera fields")
 
 
 def _text(node: ET.Element) -> str:
@@ -259,15 +259,15 @@ def _level(node: ET.Element, selector: str) -> int:
 def _response(body: bytes) -> tuple[ET.Element, int]:
     root = _xml(body, "Response")
     if not len(root) or root[0].tag != "Result":
-        raise ValueError("Missing Husky result")
+        raise ValueError("Missing camera result")
     raw = _text(root[0])
     if not re.fullmatch(r"-?[0-9]{1,10}", raw):
-        raise ValueError("Invalid Husky result")
+        raise ValueError("Invalid camera result")
     return root, int(raw)
 
 
 def parse_area_reply(body: bytes) -> tuple[int, MotionDetectionArea | None]:
-    """Decode only the observed Husky MQTT motion-grid reply."""
+    """Decode only the observed camera MQTT motion-grid reply."""
     root, result = _response(body)
     if result:
         _children(root, "Result")
@@ -359,17 +359,17 @@ def parse_switch_report(
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     fields = dict(pairs)
     if len(fields) != len(pairs):
-        raise ValueError("Repeated Husky status field")
+        raise ValueError("Repeated camera status field")
     return fields
 
 
 def _json_value(raw: str) -> object:
     if len(raw) > 4096:
-        raise ValueError("Oversized Husky status")
+        raise ValueError("Oversized camera status")
     try:
         return json.loads(raw, object_pairs_hook=_unique_fields)
     except RecursionError:
-        raise ValueError("Excessively nested Husky status") from None
+        raise ValueError("Excessively nested camera status") from None
 
 
 def _day_night(raw: str) -> dict[str, int | str]:
@@ -390,7 +390,7 @@ def _day_night(raw: str) -> dict[str, int | str]:
 
 def _decimal(value: str, *, signed: bool = False) -> int:
     if not re.fullmatch(r"-?[0-9]{1,10}" if signed else r"[0-9]{1,10}", value):
-        raise ValueError("Invalid Husky numeric field")
+        raise ValueError("Invalid camera numeric field")
     return int(value)
 
 
@@ -428,7 +428,7 @@ def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, 
         or (status.text or "").strip()
         or status.attrib.keys() != {"Type", "Value"}
     ):
-        raise ValueError("Invalid Husky status")
+        raise ValueError("Invalid camera status")
     name = status.attrib["Type"]
     if (domain, name) == DAY_NIGHT_STATUS:
         return name, _day_night(status.attrib["Value"])
@@ -436,7 +436,7 @@ def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, 
         return name, {"count": _voice_count(status.attrib["Value"])}
     fields = _STATUS_FIELDS.get((domain, name))
     if fields is None:
-        raise ValueError("Unknown Husky status")
+        raise ValueError("Unknown camera status")
     value = _json_value(status.attrib["Value"])
     if not fields and type(value) is int:
         return name, value
@@ -447,7 +447,7 @@ def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, 
         and all(type(v) is int for v in value.values())
     ):
         return name, value
-    raise ValueError("Unexpected Husky status value")
+    raise ValueError("Unexpected camera status value")
 
 
 def parse_alarm_span(body: bytes) -> int:
@@ -462,7 +462,7 @@ def parse_alarm_span(body: bytes) -> int:
         or type(report["Flag"]) is not int
         or type(report["Version"]) is not int
     ):
-        raise ValueError("Unexpected Husky shadow report")
+        raise ValueError("Unexpected camera shadow report")
     values = report["Value"]
     if not isinstance(values, list) or len(values) != 1:
         raise ValueError("Expected one AlarmSpan value")
@@ -481,7 +481,7 @@ def parse_alarm_span(body: bytes) -> int:
 
 def _flag(value: str) -> bool:
     if value not in ("0", "1"):
-        raise ValueError("Invalid Husky flag")
+        raise ValueError("Invalid camera flag")
     return value == "1"
 
 

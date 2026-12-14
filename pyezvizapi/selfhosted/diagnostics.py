@@ -1,4 +1,4 @@
-"""Passive H80x DAS diagnostics. No session handling, device state or command dispatch."""
+"""Passive camera DAS diagnostics. No session handling, device state or command dispatch."""
 
 from __future__ import annotations
 
@@ -102,8 +102,8 @@ class PublishShape:
     fields: tuple[str, ...] = ()
 
 
-def h80x_route(topic: str, *, subserial: str, direction: Direction) -> str | None:
-    """Normalize a known topic without retaining its device or resource identifier.
+def camera_route(topic: str, *, subserial: str, direction: Direction) -> str | None:
+    """Normalize a known camera topic without retaining device or resource IDs.
 
     Use the direction and device identity from the connection. Numeric topics
     from the device carry no identity of their own.
@@ -221,7 +221,7 @@ def _body(body: bytes) -> tuple[_Format, tuple[str, ...]]:
     return fmt, result
 
 
-def inspect_h80x_publish(
+def inspect_camera_publish(
     publish: DevicePublish, *, subserial: str, direction: Direction
 ) -> PublishShape | None:
     """Inspect an already decoded DAS publish offline, without inferring state.
@@ -229,7 +229,7 @@ def inspect_h80x_publish(
     Return None for unrecognized topics. A recognized topic can have no
     fields if its body was deliberately omitted or could not be parsed.
     """
-    route = h80x_route(publish.topic, subserial=subserial, direction=direction)
+    route = camera_route(publish.topic, subserial=subserial, direction=direction)
     if route is None:
         return None
     msg_type = publish.metadata.get("MsgType")
@@ -246,3 +246,8 @@ def inspect_h80x_publish(
     except (ValueError, ET.ParseError, RecursionError):
         return PublishShape(direction, route, role, "unparsed")
     return PublishShape(direction, route, role, fmt, fields)
+
+
+# Compatibility for offline tools that used the original model-specific names.
+h80x_route = camera_route
+inspect_h80x_publish = inspect_camera_publish

@@ -87,7 +87,7 @@ Commands pending on a replaced or stopped connection fail with
 Device topics handled: `/1100/12355` switch report (`Type` 14 relay, 3 status
 LED), `/1100/12354` network status, `/1100/12319` time query (answered on
 `/<sn>/1100/12320`), `/<sn>/1100/18699` set switch, answered on `/1100/18700`
-with the same `Seq`. The Husky profile sends LED commands on
+with the same `Seq`. The camera profile sends LED commands on
 `/<sn>/1001/18699` and uses the same result topic.
 
 ## Validation boundary
@@ -97,32 +97,34 @@ handshake, DAS session, commands, pushed state and restart recovery were also
 verified live against a CS-T30 on a LAN without internet access. For
 Husky validation and limitations, see below. Other models are unqualified.
 
-## Inspecting H80x captures offline
+## Inspecting camera captures offline
 
 Use `pyezvizapi.selfhosted.diagnostics` to compare the structure of device
 DAS messages, not the phone's Channel-99 notifications. These helpers run
 only when called. They do not start a server, change authentication, update
 `DeviceState` or enable a command.
 
-`h80x_route` works on a topic alone, even when the body is encrypted.
+`camera_route` works on a topic alone, even when the body is encrypted.
 Supply the direction and sub-serial from the connection. Numeric topics
 from the device do not identify it. Unknown routes, extra path components
-and mismatched device prefixes return `None`.
+and mismatched device prefixes return `None`. Only routes from the H80x Dual
+capture below are recognized. The old `h80x_route` and
+`inspect_h80x_publish` names remain aliases.
 
 ```python
 from pyezvizapi.selfhosted import codec
-from pyezvizapi.selfhosted.diagnostics import h80x_route, inspect_h80x_publish
+from pyezvizapi.selfhosted.diagnostics import camera_route, inspect_camera_publish
 
 serial = "Z00000001"  # Synthetic example
 topic = f"/iot/{serial}/global/0/basic/shadow/set"
-assert h80x_route(topic, subserial=serial, direction="to_device") == "iot/basic/shadow/set"
+assert camera_route(topic, subserial=serial, direction="to_device") == "iot/basic/shadow/set"
 
 # In an offline analysis use the DevicePublish returned by codec.decode_publish
 # for an already authenticated session. This example uses a synthetic body.
 packet = codec.DevicePublish(
     topic, 0, None, None, {}, b'{"state":{"desired":{"value":{"enable":true}}}}'
 )
-shape = inspect_h80x_publish(packet, subserial=serial, direction="to_device")
+shape = inspect_camera_publish(packet, subserial=serial, direction="to_device")
 assert shape is not None and "$.state.desired.value.enable:boolean" in shape.fields
 ```
 
@@ -134,7 +136,7 @@ in order. A JSON object or array inside an XML `Value` is expanded.
 Unrecognized names become `?` and their contents are omitted. No field
 values, arbitrary keys, serials, resource IDs or sequence numbers are returned.
 
-The [offline fixtures](../tests/selfhosted/test_h80x_diagnostics.py) show
+The [offline fixtures](../tests/selfhosted/test_camera_diagnostics.py) show
 how to distinguish a single shadow object from an array, a direct patrol
 path from a wrapped one, and a panorama progress reply with repeated
 `Picl` entries from a result-only reply. The inspector preserves the
@@ -156,7 +158,7 @@ sequence, and an independent report or read-back separately.
 
 ## Choosing a device profile
 
-Choose one profile per device with `profiles={serial: DeviceProfile.HUSKY}`
+Choose one profile per device with `profiles={serial: DeviceProfile.CAMERA}`
 in the constructor or the `profile` argument to `add_device()`. Profiles are
 not combined or detected automatically. Adding the same serial again drops
 the existing connection and resets its state.
@@ -164,27 +166,36 @@ the existing connection and resets its state.
 | `DeviceProfile` | Available commands |
 | --- | --- |
 | `CS_T30` (default) | Smart plug switches |
-| [`HUSKY`](#opt-in-husky-status-led) | Status LED only |
-| [`HUSKY_SWITCH_TRIAL`](#experimental-husky-switch-routing) | Channel-0 boolean switches by numeric ID |
-| [`HUSKY_SETTINGS_TRIAL`](#experimental-husky-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and grid reads and writes, [picture levels and day/night sensitivity](#adjusting-picture-settings), [wide dynamic range](#setting-wide-dynamic-range), Soft/Silent alarm tone requests |
+| [`CAMERA`](#opt-in-camera-status-led) | Status LED only |
+| [`CAMERA_SWITCH_TRIAL`](#experimental-camera-switch-routing) | Channel-0 boolean switches by numeric ID |
+| [`CAMERA_SETTINGS_TRIAL`](#experimental-camera-settings) | Status LED, [configured switches](#per-device-switch-routes), motion sensitivity and grid reads and writes, [picture levels and day/night sensitivity](#adjusting-picture-settings), [wide dynamic range](#setting-wide-dynamic-range), Soft/Silent alarm tone requests |
+
+A camera profile selects command routes. It does not imply support for every
+camera. For example, the H80x capture establishes topics, not local control.
+
+The old `HUSKY`, `HUSKY_SWITCH_TRIAL` and `HUSKY_SETTINGS_TRIAL` members
+remain aliases. `DeviceProfile(value)` accepts both old and new strings.
+For example, `DeviceProfile("husky") is DeviceProfile.CAMERA`. When saving
+profiles, note that `.name` and `.value` now use the camera names (here
+`CAMERA` and `"camera"`).
 
 Both trial profiles are experimental. They start each new connection with
 empty switch state and no reported settings. They send no commands to
 change a setting on connection.
 
-## Opt-in Husky status LED
+## Opt-in camera status LED
 
-For example, to add a Husky to a running server:
+To add a camera to a running server:
 
 ```python
 from pyezvizapi.selfhosted import SWITCH_STATUS_LED, DeviceProfile
 
-server.add_device("Q12345678", "ABCDEF", profile=DeviceProfile.HUSKY)
+server.add_device("Q12345678", "ABCDEF", profile=DeviceProfile.CAMERA)
 # Once server.state("Q12345678").connected is true:
 await server.set_switch("Q12345678", SWITCH_STATUS_LED, False)
 ```
 
-Only `SWITCH_STATUS_LED` is supported by the Husky profile. An absent
+Only `SWITCH_STATUS_LED` is supported by the camera profile. An absent
 `SWITCH_STATUS_LED` entry in `DeviceState.switches` means unknown, not off. A local lab trial
 on one Husky camera verified authentication and a physically observed LED
 off/on round trip. An independent LED state report was not observed during
@@ -200,9 +211,9 @@ also observed `1001/18699` for the status LED. That corroborates the topic
 only; it does not establish DB1 local control, its AUTH-I layout, or a
 default route for other cameras.
 
-## Experimental Husky switch routing
+## Experimental camera switch routing
 
-`DeviceProfile.HUSKY_SWITCH_TRIAL` is an opt-in profile for boolean switches.
+`DeviceProfile.CAMERA_SWITCH_TRIAL` is an opt-in profile for boolean switches.
 It sends the same channel-0 switch XML on `/<sn>/1001/18699` for any positive
 integer ID up to ten digits, including IDs not named by the SDK. Pass a Python
 `bool` for the value. An ID is not evidence that a device implements a switch
@@ -251,7 +262,7 @@ have only been tested locally with an emulated device.
 
 ## Per-device switch routes
 
-Use `HUSKY_SETTINGS_TRIAL` to combine passive settings reports with selected
+Use `CAMERA_SETTINGS_TRIAL` to combine passive settings reports with selected
 switch writes on **one** local MQTT connection. Without configuration, its only
 writable switch is still the status LED (3). For example, on a Husky where
 you have verified the watermark and its result domain:
@@ -263,7 +274,7 @@ server = SelfHostedServer(
     {serial: verification_code},
     host=lan_address,
     das_address=lan_address,
-    profiles={serial: DeviceProfile.HUSKY_SETTINGS_TRIAL},
+    profiles={serial: DeviceProfile.CAMERA_SETTINGS_TRIAL},
     switch_routes={serial: {702: 3100}},  # switch ID -> expected result domain
 )
 # After starting the server and waiting for this device to connect:
@@ -293,9 +304,9 @@ Local authentication, passive reports and these switch requests use no
 cloud API, Channel-99 subscription or CAS operation code. This does not
 establish offline provisioning for the settings commands below.
 
-## Experimental Husky settings
+## Experimental camera settings
 
-Only `DeviceProfile.HUSKY_SETTINGS_TRIAL` can issue these settings commands
+Only `DeviceProfile.CAMERA_SETTINGS_TRIAL` can issue these settings commands
 and consume their reports. The examples assume a connected device with
 this profile. For these commands, supply a separately authorized
 `operation_code` (1–128 printable ASCII characters, excluding spaces), not
@@ -403,7 +414,7 @@ overwrite a change made by another client.
 
 ### Adjusting picture settings
 
-All three picture commands on the Husky settings trial use `1001/18829`
+All three picture commands on the camera settings trial use `1001/18829`
 and a result-only reply on `3100/18830`. Success returns `None`, not a
 readback. Only independent reports update the snapshot. A report can
 arrive **before** the reply.

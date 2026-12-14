@@ -66,19 +66,37 @@ _Reply = tuple[int, _QueryValue]  # result code and optional query value
 
 
 class DeviceProfile(Enum):
-    """Explicit routing for a device family, with separate experimental profiles."""
+    """Explicit command routing, not model detection or a list of supported devices."""
 
     CS_T30 = "cs_t30"
-    HUSKY = "husky"
-    HUSKY_SWITCH_TRIAL = "husky_switch_trial"
-    HUSKY_SETTINGS_TRIAL = "husky_settings_trial"
+    CAMERA = "camera"
+    CAMERA_SWITCH_TRIAL = "camera_switch_trial"
+    CAMERA_SETTINGS_TRIAL = "camera_settings_trial"
+
+    # Keep existing Python callers and stored profile names on the same routes.
+    HUSKY = CAMERA
+    HUSKY_SWITCH_TRIAL = CAMERA_SWITCH_TRIAL
+    HUSKY_SETTINGS_TRIAL = CAMERA_SETTINGS_TRIAL
+
+    @classmethod
+    def _missing_(cls, value: object) -> DeviceProfile | None:
+        """Accept the original serialized values without creating extra profiles."""
+        match value:
+            case "husky":
+                return cls.CAMERA
+            case "husky_switch_trial":
+                return cls.CAMERA_SWITCH_TRIAL
+            case "husky_settings_trial":
+                return cls.CAMERA_SETTINGS_TRIAL
+            case _:
+                return None
 
     def switch_topic(self, subserial: str, switch_type: int) -> str:
         """Default topic without any per-device switch routes."""
         return _switch_route(self, subserial, switch_type, {})[0]
 
 
-_TRIAL_PROFILES = (DeviceProfile.HUSKY_SWITCH_TRIAL, DeviceProfile.HUSKY_SETTINGS_TRIAL)
+_TRIAL_PROFILES = (DeviceProfile.CAMERA_SWITCH_TRIAL, DeviceProfile.CAMERA_SETTINGS_TRIAL)
 
 
 def _validate_switch_id(switch_type: int) -> None:
@@ -95,11 +113,11 @@ def _switch_route(
     else:
         if profile in _TRIAL_PROFILES:
             _validate_switch_id(switch_type)
-        if profile is DeviceProfile.HUSKY_SETTINGS_TRIAL and switch_type in routes:
+        if profile is DeviceProfile.CAMERA_SETTINGS_TRIAL and switch_type in routes:
             # The device chooses the module by Type, not by the outbound topic.
             reply = (routes[switch_type], 18700)
-        elif profile is not DeviceProfile.HUSKY_SWITCH_TRIAL and switch_type != SWITCH_STATUS_LED:
-            raise ValueError("The Husky profile supports only the status LED by default")
+        elif profile is not DeviceProfile.CAMERA_SWITCH_TRIAL and switch_type != SWITCH_STATUS_LED:
+            raise ValueError("The camera profile supports only the status LED by default")
         domain, command = _SWITCH_COMMAND_CAMERA
     return f"/{subserial}/{domain}/{command}", reply
 
@@ -280,14 +298,14 @@ class _Session:
         if not isinstance(self.switch_routes, Mapping):
             raise ValueError("Expected a mapping of switch IDs to result domains")
         routes = dict(self.switch_routes)
-        if routes and self.profile is not DeviceProfile.HUSKY_SETTINGS_TRIAL:
-            raise ValueError("Switch routes require the Husky settings trial profile")
+        if routes and self.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
+            raise ValueError("Switch routes require the camera settings trial profile")
         for switch_type, domain in routes.items():
             _validate_switch_id(switch_type)
             if type(domain) is not int or domain not in _settings.SWITCH_DOMAINS:
-                raise ValueError("Unknown Husky switch result domain")
+                raise ValueError("Unknown camera switch result domain")
             if switch_type == SWITCH_STATUS_LED and domain != TOPIC_SWITCH_RESULT[0]:
-                raise ValueError("The Husky status LED uses domain 1100")
+                raise ValueError("The camera status LED uses domain 1100")
         self.switch_routes = MappingProxyType(routes)
 
 
@@ -319,7 +337,7 @@ class SelfHostedServer:
     verification code printed on the device. ``das_address`` is the LAN IP the
     devices must use to reach this host. ``on_update`` is called (in the event
     loop) with the sub-serial whenever a device's :class:`DeviceState` changes.
-    On the Husky settings trial only, ``switch_routes`` maps each opted-in
+    On the camera settings trial only, ``switch_routes`` maps each opted-in
     sub-serial to additional switch IDs and their expected result domains.
     """
 
@@ -464,14 +482,14 @@ class SelfHostedServer:
 
     def _settings_session(self, subserial: str) -> _Session:
         session = self._sessions[subserial]
-        if session.profile is not DeviceProfile.HUSKY_SETTINGS_TRIAL:
-            raise ValueError("Requires the Husky settings trial profile")
+        if session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
+            raise ValueError("Requires the camera settings trial profile")
         return session
 
     async def get_motion_sensitivity(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
     ) -> int:
-        """Read channel 1, type 0 (wire scale 1-6) on the Husky settings trial.
+        """Read channel 1, type 0 (wire scale 1-6) on the camera settings trial.
 
         Supply an operation code separately from the label verification code.
         The returned level does not change the last independently reported state.
@@ -498,7 +516,7 @@ class SelfHostedServer:
         operation_code: str,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Request channel 1, type 0 sensitivity (integer 1-6) on the Husky settings trial.
+        """Request channel 1, type 0 sensitivity (integer 1-6) on the camera settings trial.
 
         Acknowledgment does not update reported state. Check the device before
         retrying a timed-out request: the change may already have taken effect.
@@ -517,7 +535,7 @@ class SelfHostedServer:
     async def get_motion_detection_area(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
     ) -> MotionDetectionArea:
-        """Read the channel-1 motion grid on the Husky settings trial.
+        """Read the channel-1 motion grid on the camera settings trial.
 
         The result is returned only to the caller, not stored in DeviceState.
         """
@@ -543,7 +561,7 @@ class SelfHostedServer:
         operation_code: str,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Replace the entire channel-1 grid on the Husky settings trial.
+        """Replace the entire channel-1 grid on the camera settings trial.
 
         Omitted cells are deselected. Acknowledgment is not a readback; use
         get_motion_detection_area to verify the selection, including after a timeout.
@@ -568,7 +586,7 @@ class SelfHostedServer:
         blc_disabled: bool,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Request WDR on the Husky settings trial, not manual backlight compensation.
+        """Request WDR on the camera settings trial, not manual backlight compensation.
 
         Set blc_disabled=True only after independently verifying that backlight
         compensation is off. Mode 0 can mask an active region. Both the switch
@@ -593,7 +611,7 @@ class SelfHostedServer:
         operation_code: str,
         timeout: float = COMMAND_TIMEOUT,
     ) -> None:
-        """Replace all four image levels (0-100) on the Husky settings trial.
+        """Replace all four image levels (0-100) on the camera settings trial.
 
         Requires a current image_para report. An acknowledgment is not a
         readback. Check a separate report before making another adjustment.
@@ -652,7 +670,7 @@ class SelfHostedServer:
     ) -> None:
         """Request a persistent Soft or Silent mode, not immediate sound playback.
 
-        Only the Husky settings trial accepts this call. A result is not a state
+        Only the camera settings trial accepts this call. A result is not a state
         report; a timeout does not establish whether the device applied the change.
         """
         session = self._settings_session(subserial)
@@ -1035,7 +1053,7 @@ class SelfHostedServer:
                 # Only the original switch trial accepts interchangeable results.
                 reply_topic = (
                     TOPIC_SWITCH_RESULT
-                    if session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
+                    if session.profile is DeviceProfile.CAMERA_SWITCH_TRIAL
                     else topic
                 )
                 future = session.pending.get((reply_topic, publish.sequence))
@@ -1060,7 +1078,7 @@ class SelfHostedServer:
             return
         if any(session.state.switches.get(k) != v for k, v in changes.items()):
             session.state.switches.update(changes)
-            if session.profile is DeviceProfile.HUSKY_SETTINGS_TRIAL:
+            if session.profile is DeviceProfile.CAMERA_SETTINGS_TRIAL:
                 session.state.switches_by_domain.update(
                     {(topic[0], k): v for k, v in changes.items()}
                 )
@@ -1071,7 +1089,7 @@ class SelfHostedServer:
     ) -> None:
         msg_type = publish.metadata.get("MsgType")
         if (
-            session.profile is not DeviceProfile.HUSKY_SETTINGS_TRIAL
+            session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL
             or publish.topic != f"/{topic[0]}/{topic[1]}"
             or publish.sequence is None
             or type(msg_type) is not int
@@ -1118,7 +1136,7 @@ class SelfHostedServer:
         if (
             topic in (TOPIC_SWITCH_REPORT, TOPIC_SWITCH_RESULT)
             or (
-                session.profile is DeviceProfile.HUSKY_SWITCH_TRIAL
+                session.profile is DeviceProfile.CAMERA_SWITCH_TRIAL
                 and topic in (_TRIAL_REPORT, _TRIAL_RESULT)
             )
             or (session.switch_routes and topic in _SWITCH_RESULTS)

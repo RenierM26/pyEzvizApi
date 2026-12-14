@@ -7,5 +7,5 @@ See [the self-hosted server guide](../../docs/selfhosted.md).
 | Module | Responsibility |
 | --- | --- |
 | `codec.py` | Pure frame builders/parsers: full and fast authentication, DAS redirect, MQTT packets, device XML |
-| `diagnostics.py` | [Offline H80x route and payload inspection](../../docs/selfhosted.md#inspecting-h80x-captures-offline), without values or device state |
+| `diagnostics.py` | [Offline camera route and payload inspection](../../docs/selfhosted.md#inspecting-camera-captures-offline), without values or device state |
 | `server.py` | `SelfHostedServer`: asyncio listeners, per-device sessions, pushed switch state, commands |

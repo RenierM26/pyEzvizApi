@@ -141,8 +141,9 @@ def _strip_header(frame: bytes) -> bytes:
     return frame[index + 1 :]
 
 
-def _device_auth_i(random_1: int, *, husky: bool = False) -> bytes:
-    marker = bytes([1, 2, 0, 0]) if husky else bytes([1, 1, 0])
+def _device_auth_i(random_1: int, *, auth_i_0102: bool = False) -> bytes:
+    # The extra mode byte was observed on a Husky, not inferred from its profile.
+    marker = bytes([1, 2, 0, 0]) if auth_i_0102 else bytes([1, 1, 0])
     body = marker + bytes([len(SERIAL)]) + SERIAL.encode() + bytes([random_1])
     body += client.signature(SERIAL.encode() + bytes([random_1]), SHARED)
     return client.header(1, len(body)) + body
@@ -169,7 +170,7 @@ class FakePlug:
 
     def __init__(self, lbs_port: int) -> None:
         self.lbs_port = lbs_port
-        self.husky = False
+        self.auth_i_0102 = False
         self.device_id: bytes | None = None
         self.master: bytes | None = None
         self.session_key: bytes | None = None
@@ -201,7 +202,7 @@ class FakePlug:
                 writer.write(client.refresh_iii(self.master, random_b))
             else:
                 self.lbs_log.append("full")
-                writer.write(_device_auth_i(0x31, husky=self.husky))
+                writer.write(_device_auth_i(0x31, auth_i_0102=self.auth_i_0102))
                 command, payload = await _read(reader)
                 assert command >> 4 == 2
                 random_2 = client.authentication_ii(payload, SERIAL.encode(), SHARED, 0x31)
@@ -715,8 +716,8 @@ def test_command_acknowledgment_does_not_replace_reported_state() -> None:
     _run(scenario)
 
 
-def test_husky_auth_i_retains_signature_and_length_checks() -> None:
-    body = _device_auth_i(7, husky=True)[2:]
+def test_auth_i_0102_retains_signature_and_length_checks() -> None:
+    body = _device_auth_i(7, auth_i_0102=True)[2:]
     assert codec.parse_full_auth_i(body).verify(SHARED)
     changed = body[:-1] + bytes([body[-1] ^ 1])
     assert not codec.parse_full_auth_i(changed).verify(SHARED)
@@ -724,10 +725,43 @@ def test_husky_auth_i_retains_signature_and_length_checks() -> None:
         codec.parse_full_auth_i(body[:-1])
 
 
-def test_husky_profile_routes_only_led_and_does_not_infer_state() -> None:
+@pytest.mark.parametrize(
+    ("profile", "alias", "value", "legacy_value"),
+    [
+        (DeviceProfile.CAMERA, DeviceProfile.HUSKY, "camera", "husky"),
+        (
+            DeviceProfile.CAMERA_SWITCH_TRIAL,
+            DeviceProfile.HUSKY_SWITCH_TRIAL,
+            "camera_switch_trial",
+            "husky_switch_trial",
+        ),
+        (
+            DeviceProfile.CAMERA_SETTINGS_TRIAL,
+            DeviceProfile.HUSKY_SETTINGS_TRIAL,
+            "camera_settings_trial",
+            "husky_settings_trial",
+        ),
+    ],
+)
+def test_camera_profile_compatibility(
+    profile: DeviceProfile, alias: DeviceProfile, value: str, legacy_value: str
+) -> None:
+    assert alias is profile
+    assert DeviceProfile[legacy_value.upper()] is profile
+    assert DeviceProfile(legacy_value) is DeviceProfile(value) is profile
+    assert profile.name == value.upper()
+    assert profile.value == value
+
+
+def test_camera_profiles_do_not_infer_capabilities_from_a_model() -> None:
+    with pytest.raises(ValueError, match="not a valid DeviceProfile"):
+        DeviceProfile("h80x")
+
+
+def test_camera_profile_routes_only_led_and_does_not_infer_state() -> None:
     async def scenario(server: SelfHostedServer, device: FakePlug, _updates: list[str]) -> None:
-        server.add_device(SERIAL, CODE, profile=DeviceProfile.HUSKY)
-        device.husky = True
+        server.add_device(SERIAL, CODE, profile=DeviceProfile.CAMERA)
+        device.auth_i_0102 = True
         await device.authenticate()
         assert await device.connect() == codec.CONNACK_ACCEPTED
         assert device.reader is not None and device.session_key is not None
@@ -753,12 +787,12 @@ def test_husky_profile_routes_only_led_and_does_not_infer_state() -> None:
 @pytest.mark.parametrize("switch_type", [1, 3, 10, 22, 702, 98765])
 @pytest.mark.parametrize("domain", [1100, 3100])
 @pytest.mark.parametrize("report_first", [False, True])
-def test_husky_trial_switch_exchange(switch_type: int, domain: int, report_first: bool) -> None:
+def test_camera_trial_switch_exchange(switch_type: int, domain: int, report_first: bool) -> None:
     """Either domain can answer any ID, independently of the report domain."""
 
     async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
-        server.add_device(SERIAL, CODE, profile=DeviceProfile.HUSKY_SWITCH_TRIAL)
-        device.husky = True
+        server.add_device(SERIAL, CODE, profile=DeviceProfile.CAMERA_SWITCH_TRIAL)
+        device.auth_i_0102 = True
         await device.authenticate()
         assert await device.connect() == codec.CONNACK_ACCEPTED
         assert device.reader and device.writer and device.session_key
@@ -819,12 +853,12 @@ def test_husky_trial_switch_exchange(switch_type: int, domain: int, report_first
 
 
 @pytest.mark.parametrize(
-    "profile", [DeviceProfile.HUSKY, DeviceProfile.CS_T30, DeviceProfile.HUSKY_SETTINGS_TRIAL]
+    "profile", [DeviceProfile.CAMERA, DeviceProfile.CS_T30, DeviceProfile.CAMERA_SETTINGS_TRIAL]
 )
 def test_standard_profiles_ignore_trial_domain(profile: DeviceProfile) -> None:
     async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
         server.add_device(SERIAL, CODE, profile=profile)
-        device.husky = profile is not DeviceProfile.CS_T30
+        device.auth_i_0102 = profile is not DeviceProfile.CS_T30
         await device.authenticate()
         assert await device.connect() == codec.CONNACK_ACCEPTED
         assert device.reader and device.session_key
@@ -846,21 +880,21 @@ def test_standard_profiles_ignore_trial_domain(profile: DeviceProfile) -> None:
     _run(scenario)
 
 
-def test_husky_switch_trial_is_explicit_and_scoped() -> None:
-    for profile in (DeviceProfile.HUSKY, DeviceProfile.HUSKY_SETTINGS_TRIAL):
+def test_camera_switch_trial_is_explicit_and_scoped() -> None:
+    for profile in (DeviceProfile.CAMERA, DeviceProfile.CAMERA_SETTINGS_TRIAL):
         for kind in (1, 10, 22, 702, 98765):
             with pytest.raises(ValueError, match="only the status LED"):
                 profile.switch_topic(SERIAL, kind)
     for kind in (True, False, 0, -1, 10_000_000_000):
         with pytest.raises(ValueError, match="positive switch ID"):
-            DeviceProfile.HUSKY_SWITCH_TRIAL.switch_topic(SERIAL, kind)
+            DeviceProfile.CAMERA_SWITCH_TRIAL.switch_topic(SERIAL, kind)
     assert DeviceProfile.CS_T30.switch_topic(SERIAL, 14) == f"/{SERIAL}/1100/18699"
 
 
-def test_husky_trial_unsolicited_switches_and_rejection() -> None:
+def test_camera_trial_unsolicited_switches_and_rejection() -> None:
     async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
-        server.add_device(SERIAL, CODE, profile=DeviceProfile.HUSKY_SWITCH_TRIAL)
-        device.husky = True
+        server.add_device(SERIAL, CODE, profile=DeviceProfile.CAMERA_SWITCH_TRIAL)
+        device.auth_i_0102 = True
         await device.authenticate()
         assert await device.connect() == codec.CONNACK_ACCEPTED
         assert device.reader and device.session_key

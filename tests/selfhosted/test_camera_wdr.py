@@ -1,4 +1,4 @@
-"""Offline WDR commands against the synthetic Husky peer."""
+"""Offline WDR commands against the synthetic camera peer."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_husky_reads import _status, _switches
-from .test_husky_settings import ACK, ANSWER, OP, _command, _connect, _send
+from .test_camera_reads import _status, _switches
+from .test_camera_settings import ACK, ANSWER, OP, _command, _connect, _send
 from .test_selfhosted_server import SERIAL, FakePlug, _run
 
 ON = '<Type>inverse_mode</Type><Value>{"mode":0,"enable":1,"position":0}</Value>'
@@ -115,7 +115,7 @@ def test_wdr_requires_agreeing_neutral_reports_on_this_link() -> None:
 
         replacement = FakePlug(device.lbs_port)
         try:
-            replacement.husky = True
+            replacement.auth_i_0102 = True
             await replacement.authenticate()
             assert await replacement.connect() == codec.CONNACK_ACCEPTED
             with pytest.raises(ValueError, match="reports"):
@@ -192,7 +192,7 @@ def test_wdr_rechecks_reports_after_queue_and_consumes_them_on_timeout() -> None
 
 
 @pytest.mark.parametrize(
-    "profile", [DeviceProfile.CS_T30, DeviceProfile.HUSKY, DeviceProfile.HUSKY_SWITCH_TRIAL]
+    "profile", [DeviceProfile.CS_T30, DeviceProfile.CAMERA, DeviceProfile.CAMERA_SWITCH_TRIAL]
 )
 def test_wdr_requires_settings_profile(profile: DeviceProfile) -> None:
     async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:

@@ -10,8 +10,8 @@ import pytest
 
 from pyezvizapi.selfhosted import DevicePlan, DeviceProfile, SelfHostedServer, _settings, codec
 
-from .test_husky_reads import _status
-from .test_husky_settings import _connect, _send
+from .test_camera_reads import _status
+from .test_camera_settings import _connect, _send
 from .test_selfhosted_server import SERIAL, FakePlug, _run
 
 SERIAL_TAG = f"<DevSerial>{SERIAL}</DevSerial>"
@@ -120,7 +120,7 @@ def test_plan_slots_and_current_values_are_independent(caplog: pytest.LogCapture
         assert current.reported_settings == previous.reported_settings
         replacement = FakePlug(device.lbs_port)
         try:
-            replacement.husky = True
+            replacement.auth_i_0102 = True
             await replacement.authenticate()
             assert await replacement.connect() == codec.CONNACK_ACCEPTED
             fresh = server.state(SERIAL)
@@ -357,7 +357,7 @@ def test_other_profiles_and_bad_envelopes_cannot_set_reported_state(profile: Dev
         await _connect(server, device, profile)
         updates.clear()
         for topic, body in reports:
-            if profile is not DeviceProfile.HUSKY_SETTINGS_TRIAL:
+            if profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
                 await _send(device, topic, 1, body, 1)
             else:
                 await _send(device, topic, 1, body, 2)

@@ -1,4 +1,4 @@
-"""Synthetic camera exchanges for explicit Husky settings switch routes."""
+"""Synthetic camera exchanges for explicit camera settings switch routes."""
 
 from __future__ import annotations
 
@@ -14,18 +14,18 @@ from pyezvizapi.selfhosted import (
     codec,
 )
 
-from .test_husky_reads import _switches
-from .test_husky_settings import ACK, ANSWER, OP, _command, _send, _switch_command
+from .test_camera_reads import _switches
+from .test_camera_settings import ACK, ANSWER, OP, _command, _send, _switch_command
 from .test_selfhosted_server import CODE, SERIAL, FakePlug, _read, _run
 
-PROFILE = DeviceProfile.HUSKY_SETTINGS_TRIAL
+PROFILE = DeviceProfile.CAMERA_SETTINGS_TRIAL
 REJECT = "<Response><Result>-3</Result></Response>"
 # Synthetic routes exercise the protocol, not a list of writable capabilities.
 ROUTES = {1: 1100, 303: 2000, 702: 3100, 29: 3200, 25: 3600, 15: 3999}
 
 
 async def _link(device: FakePlug) -> None:
-    device.husky = True
+    device.auth_i_0102 = True
     await device.authenticate()
     assert await device.connect() == codec.CONNACK_ACCEPTED
 
@@ -117,7 +117,7 @@ def test_bad_routes_fail_before_replacing_a_device() -> None:
     server = SelfHostedServer({SERIAL: CODE}, das_address="127.0.0.1")
     with pytest.raises(ValueError):
         SelfHostedServer({}, das_address="127.0.0.1", switch_routes={SERIAL: ROUTES})
-    for profile in (DeviceProfile.CS_T30, DeviceProfile.HUSKY, DeviceProfile.HUSKY_SWITCH_TRIAL):
+    for profile in (DeviceProfile.CS_T30, DeviceProfile.CAMERA, DeviceProfile.CAMERA_SWITCH_TRIAL):
         with pytest.raises(ValueError):
             server.add_device(SERIAL, CODE, profile=profile, switch_routes=ROUTES)
     invalid: tuple[dict[int, int], ...] = (

@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
+  and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
+  Distinguish provisional picture requests from alarm reports without
+  enabling commands, replying to upload requests or changing device state.
 - Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
   for password login, refresh and Channel-99 registration. Select the login form
   from the app's three rollout flags and support explicitly requested trusted-device

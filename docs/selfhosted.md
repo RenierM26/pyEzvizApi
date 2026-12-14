@@ -226,6 +226,55 @@ device. To change permissions, register the device again with the new policy.
 Existing presets require no migration. Unlike `CAMERA_SWITCH_TRIAL`, a custom
 policy never authorizes arbitrary switch IDs.
 
+## Passive camera events
+
+Pass a fast, synchronous `on_event` callback to receive motion observations on
+the server's event loop. Any camera preset or policy works, including an
+empty command policy. Plugs never emit camera events. For example, to react
+to **early indications only**, without enabling camera commands:
+
+```python
+from pyezvizapi.selfhosted import CameraEvent, DeviceCategory, DevicePolicy, SelfHostedServer
+
+
+def handle_event(event: CameraEvent) -> None:
+    if event.event_type == "motion" and event.source == "upload_request":
+        print("Provisional motion indication on channel", event.channel)
+
+
+server = SelfHostedServer(
+    {"Q12345678": "ABCDEF"},  # Synthetic label
+    das_address="192.0.2.1",
+    profiles={"Q12345678": DevicePolicy(DeviceCategory.CAMERA)},
+    on_event=handle_event,
+)
+```
+
+**Choose one source per automation.** Both observations can describe the same
+incident, but a request has no alarm ID and a report can arrive alone:
+
+- `upload_request` (device `2000/4103`): the camera requested picture upload
+  details for `motiondetect`. `provisional` is true. This is not proof of an
+  upload. There is no event timestamp or alarm reference.
+- `alarm_report` (device `2000/4101`): the camera reported `motiondetect` with
+  a matching device, channel and alarm ID ending in `-10002`. `timestamp` is
+  local wall time without a timezone; `alarm_ref` is the device's `alarmId`.
+  This does not establish motion start, end, or ongoing occupancy.
+
+The server ignores unknown forms. On each connection it remembers the last
+32 accepted observations to suppress repeats. Identical provisional events
+also require the same sequence to count as repeats. Reports do not. A new
+connection starts fresh. There is no time-based or cross-source merging.
+Events do not trigger `on_update`, satisfy commands, or set motion state.
+
+One Air Husky vendor session showed both forms around a cloud reply.
+Four self-hosted runs showed matching request shapes but no subsequent
+alarm report; those runs did not retain the event names. Do not depend on
+a report following a request. The server sends no upload response, handles
+no media and keeps [diagnostics](#inspecting-camera-captures-offline)
+header-only for these routes. The [Channel-99 helper](channel99.md#reading-motion-notifications)
+produces the same event type independently.
+
 ## Opt-in camera status LED
 
 To add a camera to a running server:

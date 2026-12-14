@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 import math
+
+from pyezvizapi.devices.camera_events import CameraEvent
 
 from . import codec
 from ._commands import (
@@ -56,6 +59,17 @@ class Connection:
     key: bytes
     # The device lock covers the entire exchange, so a link has at most one waiter.
     pending: _Pending | None = None
+    _recent_events: deque[tuple[CameraEvent, int | None]] = field(
+        default_factory=lambda: deque(maxlen=32), init=False, repr=False
+    )
+
+    def first_observation(self, event: CameraEvent, sequence: int | None) -> bool:
+        """Suppress repeats on this link only. Requests have no alarm reference."""
+        key = (event, sequence if event.provisional else None)
+        if key in self._recent_events:
+            return False
+        self._recent_events.append(key)
+        return True
 
 
 @dataclass

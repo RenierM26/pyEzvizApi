@@ -24,8 +24,9 @@ import time
 from xml.etree.ElementTree import ParseError
 
 from pyezvizapi.constants import SoundMode
+from pyezvizapi.devices.camera_events import CameraEvent
 
-from . import _commands, _settings, codec
+from . import _commands, _events, _settings, codec
 from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
@@ -33,7 +34,7 @@ from ._commands import (
     DeviceProfile,
     Topic,
 )
-from ._policy import DeviceCapability, DevicePolicy
+from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._session import (
     MAX_PENDING_KEYS,
     Connection,
@@ -107,12 +108,15 @@ class SelfHostedServer:
     verification code printed on the device. ``das_address`` is the LAN IP the
     devices must use to reach this host. ``on_update`` is called (in the event
     loop) with the sub-serial whenever a device's :class:`DeviceState` changes.
+    ``on_event`` is a fast synchronous callback on that loop, separate from
+    state changes. Select one source for automation: a provisional upload
+    request and a subsequent alarm report can describe the same incident.
     ``profiles`` accepts presets or an explicit device policy per serial. For
     cameras with configured switch support, ``switch_routes`` maps additional
     switch IDs to their expected result domains.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - keep the existing keyword-only options compatible
         self,
         devices: Mapping[str, str],
         *,
@@ -124,6 +128,7 @@ class SelfHostedServer:
         das_port: int = DEFAULT_DAS_PORT,
         keepalive: int = DEFAULT_KEEPALIVE,
         on_update: Callable[[str], None] | None = None,
+        on_event: Callable[[CameraEvent], None] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         profiles = profiles or {}
@@ -147,6 +152,7 @@ class SelfHostedServer:
         self.das_port = das_port
         self.keepalive = keepalive
         self._on_update = on_update
+        self._on_event = on_event
         self._clock = clock
         self._servers: list[asyncio.Server] = []
         self._writers: set[asyncio.StreamWriter] = set()
@@ -753,6 +759,23 @@ class SelfHostedServer:
             return
         self._notify(state.subserial)
 
+    def _handle_event(self, session: Session, publish: codec.DevicePublish) -> None:
+        connection = session.connection
+        if (
+            self._on_event is None
+            or session.profile.category is not DeviceCategory.CAMERA
+            or connection is None
+        ):
+            return
+        event = _events.camera_event(publish, session.state.subserial)
+        if event is None or not connection.first_observation(event, publish.sequence):
+            return
+        try:
+            self._on_event(event)
+        except Exception:
+            # A callback exception can include private event fields.
+            _LOGGER.warning("on_event callback failed")
+
     def _handle_publish(
         self,
         session: Session,
@@ -761,6 +784,9 @@ class SelfHostedServer:
         key: bytes,
     ) -> None:
         subserial = session.state.subserial
+        if publish.topic in _events.EVENT_TOPICS:
+            self._handle_event(session, publish)
+            return
         topic = publish.command
         if (
             topic in (TOPIC_SWITCH_REPORT, TOPIC_SWITCH_RESULT)

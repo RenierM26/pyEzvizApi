@@ -170,5 +170,5 @@ also match the observed switch command numbers (`0x490B` = 18699 and
 evidence that firmware was installed. Neither body was decoded on the Husky.
 
 For direct commands on an enrolled Husky, see the
-[self-hosted server](selfhosted.md#opt-in-husky-status-led). These are not
+[self-hosted server](selfhosted.md#opt-in-camera-status-led). These are not
 commands for the Channel-99 account subscription.

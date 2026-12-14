@@ -17,6 +17,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   codes in the Python API. A [live Y3000FVX test](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362)
   confirmed explicit v3 login and Channel-99 callbacks. Doorbell and package
   events remain unverified.
+- Capture a [single JPEG over the LAN](docs/media-saving.md#one-local-jpeg-without-a-stream)
+  with `HcNetSdkPurePythonClient.capture_jpeg()`. No preview, cloud call, vendor
+  library or optional media package is needed. Verified on Air Husky.
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.

@@ -9431,7 +9431,7 @@ def test_local_reboot_requires_confirmation_before_connecting() -> None:
         client.reboot_camera()
 
 
-def _reboot_test_client(
+def _identity_checked_client(
     monkeypatch: pytest.MonkeyPatch,
     *,
     expected_serial: str,
@@ -9477,6 +9477,63 @@ def _reboot_test_client(
 
 
 @pytest.mark.parametrize(
+    ("expected", "status", "reply", "error"),
+    [
+        ("C00000001", 1, "jpeg", None),
+        ("C00000002", 1, "", "serial"),
+        ("", 1, "", "serial"),
+        ("C00000001", 23, "", "login"),
+        ("C00000001", 1, "rejected", "status 23"),
+        ("C00000001", 1, "empty", "JPEG"),
+        ("C00000001", 1, "oversize", "exceeds|too large"),
+    ],
+)
+def test_local_jpeg_single_authenticated_request(
+    monkeypatch: pytest.MonkeyPatch,
+    expected: str,
+    status: int,
+    reply: str,
+    error: str | None,
+) -> None:
+    # A NUL, metadata thumbnail and nonzero alignment bytes must not be
+    # treated as text delimiters, an early EOI, or part of the returned JPEG.
+    jpeg = bytes.fromhex(
+        "ffd8 ffe1 0006 ffd8 ffd9 ffc0 000b 08 0001 0001 01 01 11 00"
+        "ffda 0008 01 01 00 00 3f 00 0102 ffd9"
+    )
+    frame = build_hcnetsdk_tcp_frame(
+        jpeg + b"abc" if reply in ("jpeg", "rejected") else b"",
+        field_8=23 if reply == "rejected" else 1,
+    )
+    if reply == "oversize":
+        frame = (16 + 2 * 1024 * 1024 + 1).to_bytes(4, "big") + frame[4:]
+    control = _FakeSocket([frame[:9], frame[9:]])
+    client, login, sockets = _identity_checked_client(
+        monkeypatch,
+        expected_serial=expected,
+        serial_field=b"CS-CV310-C00000001\x00",
+        login_status=status,
+        control=control,
+    )
+    client.rsa_key = object()  # scripted_login supplies a synthetic session
+    if error is None:
+        assert client.capture_jpeg() == jpeg
+    else:
+        with pytest.raises(PyEzvizError, match=error):
+            client.capture_jpeg()
+    assert login.closed == bool(expected)
+    if not reply:
+        assert not control.sent
+        assert sockets == ([control] if expected else [login, control])
+    else:
+        assert control.closed and not sockets
+        (request,) = control.sent
+        sent = parse_hcnetsdk_tcp_frame(request)
+        assert sent.header.field_12 == 0x30009
+        assert sent.body[16:] == bytes.fromhex("00000001 00ff 0001")
+
+
+@pytest.mark.parametrize(
     ("expected_serial", "login_status", "reply", "error"),
     [
         ("C00000001", 1, build_hcnetsdk_tcp_frame(field_8=1), None),
@@ -9500,7 +9557,7 @@ def test_local_reboot_checks_identity_and_never_replays(
     error: str | None,
 ) -> None:
     control = _FakeSocket([reply])
-    client, login, sockets = _reboot_test_client(
+    client, login, sockets = _identity_checked_client(
         monkeypatch,
         expected_serial=expected_serial,
         serial_field=b"LC1C-C00000001\x00",
@@ -9530,7 +9587,7 @@ def test_local_reboot_requires_intact_printable_login_serial(
     monkeypatch: pytest.MonkeyPatch, serial_field: bytes
 ) -> None:
     control = _FakeSocket([])
-    client, login, sockets = _reboot_test_client(
+    client, login, sockets = _identity_checked_client(
         monkeypatch,
         expected_serial="C00000001", serial_field=serial_field, login_status=1, control=control
     )
@@ -9553,7 +9610,7 @@ def test_local_reboot_transport_failure_is_ambiguous_and_not_retried(
             raise ConnectionResetError("read interrupted")
 
     control = FailingSocket([])
-    client, login, sockets = _reboot_test_client(
+    client, login, sockets = _identity_checked_client(
         monkeypatch,
         expected_serial="C00000001", serial_field=b"C00000001", login_status=1, control=control
     )

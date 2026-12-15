@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 import math
+
+from pyezvizapi.devices.camera_events import CameraEvent
 
 from . import codec
 from ._commands import (
@@ -17,6 +20,7 @@ from ._commands import (
     Topic,
     validated_switch_routes,
 )
+from ._pictures import PictureUpload
 from ._state import MutableDeviceState
 
 # Unused LBS keys kept per device: a replayed authentication that happens to
@@ -56,6 +60,18 @@ class Connection:
     key: bytes
     # The device lock covers the entire exchange, so a link has at most one waiter.
     pending: _Pending | None = None
+    upload: PictureUpload | None = field(default=None, repr=False)
+    _recent_events: deque[tuple[CameraEvent, int | None]] = field(
+        default_factory=lambda: deque(maxlen=32), init=False, repr=False
+    )
+
+    def first_observation(self, event: CameraEvent, sequence: int | None) -> bool:
+        """Suppress repeats on this link only. Requests have no alarm reference."""
+        key = (event, sequence if event.provisional else None)
+        if key in self._recent_events:
+            return False
+        self._recent_events.append(key)
+        return True
 
 
 @dataclass
@@ -64,6 +80,8 @@ class Session:
     state: MutableDeviceState
     profile: Profile
     switch_routes: Mapping[int, int] = field(default_factory=dict)
+    image_password: str | None = field(default=None, repr=False, kw_only=True)
+    last_picture_id: str | None = field(default=None, init=False, repr=False)
     device_id: bytes | None = None
     master: bytes | None = None
     # Keys issued by recent LBS authentications and not yet used. Each admits
@@ -94,6 +112,8 @@ class Session:
         connection, self.connection = self.connection, None
         if connection is None:
             return False
+        if connection.upload is not None:
+            connection.upload.close()
         close_writer(connection.writer)
         pending = connection.pending
         if pending is not None and not pending.future.done():

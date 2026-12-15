@@ -7,6 +7,10 @@ offline HTTP coverage; live firmware acceptance has not been verified.
   `set_device_message_interval(minutes, channel=...)` accepts 1–30 whole
   minutes. Both read the current device subcategory and target channel 2 on
   the C8PF, matching Android. If the subcategory is unknown, neither guesses.
+  This is the cloud **notification cooldown**, not a motion reset timer.
+  The getter sends `deviceSync=0`. The setter requests device sync only
+  when support extension 406 is `1`. See the
+  [Air Husky observations](channel99-evidence.md#notification-cooldown).
 - `get_human_detection_duration(channel=...)` and
   `set_human_detection_duration(seconds, channel=...)` target the explicit
   channel (including channel 0). The setter checks support extension 363

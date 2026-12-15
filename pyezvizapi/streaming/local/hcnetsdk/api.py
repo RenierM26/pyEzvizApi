@@ -63,6 +63,7 @@ from pyezvizapi.streaming.local.hcnetsdk.motion import (
     decode_legacy_motion,
     decode_legacy_motion_schedule,
 )
+from pyezvizapi.streaming.local.hcnetsdk import jpeg as _jpeg
 from pyezvizapi.streaming.local.hcnetsdk.network import (
     NETWORK_CONFIG_READ_COMMAND,
     NETWORK_CONFIG_WRITE_COMMAND,
@@ -4951,6 +4952,26 @@ class HcNetSdkPurePythonClient:
             monotonic=monotonic,
             deadline=deadline,
         )
+
+    def capture_jpeg(self, channel: int = 1) -> bytes:
+        """Request one local still without preview, storage, cloud or image codecs.
+
+        Uses automatic size and quality code 1. The device chooses the resolution.
+        A new request is not a lookup of an earlier alarm picture.
+        """
+        tail = _jpeg.jpeg_request(channel)
+        if not self.endpoint.serial or not self.endpoint.serial.strip():
+            raise PyEzvizError("JPEG capture requires an expected device serial")
+        timeout = self.timeout if self.timeout is not None else 10.0
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise PyEzvizError("JPEG capture requires a positive finite timeout")
+        template = HcNetSdkCommandPortControlTemplate(
+            _jpeg.CAPTURE_JPEG_COMMAND, body_tail=tail, name="NET_DVR_CaptureJPEGPicture_NEW"
+        )
+        reply = self.execute_template(template, deadline=time.monotonic() + timeout).response
+        if reply.header.field_8 != 1:
+            raise PyEzvizError(f"Camera rejected JPEG capture (status {reply.header.field_8})")
+        return _jpeg.jpeg_payload(reply.body)
 
     def reboot_camera(self, *, confirm: bool = False) -> bool:
         """Request a whole-device LAN reboot once; True means acknowledged, not recovered.

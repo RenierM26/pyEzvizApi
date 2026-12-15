@@ -15,6 +15,7 @@ import pytest
 import requests
 
 from pyezvizapi.constants import DeviceSwitchType
+from pyezvizapi.devices.camera_events import normalize_camera_event
 from pyezvizapi.devices.intercom_events import normalize_intercom_call, normalize_intercom_event
 from pyezvizapi.exceptions import EzvizPushFatalError
 from pyezvizapi.push.longlink import codec as wire
@@ -453,6 +454,11 @@ def test_husky_alarm_and_led_share_one_notification_route(alarm_first: bool) -> 
     assert received_alarm["ext"]["channel_no"] == 1
     assert received_alarm["ext"]["alert_type_code"] == 10002
     assert received_alarm["ext"]["msgId"] == "synthetic-message"
+    motion = normalize_camera_event(received_alarm)
+    assert motion is not None and motion.channel == 1 and motion.serial == serial
+    assert motion.source == "channel99" and motion.message_id == "synthetic-message"
+    assert motion.alarm_ref is None
+    assert normalize_camera_event(received_led) is None
     assert normalize_status_led_event(received_alarm) is None
     assert received_led["ext"] == led
     assert normalize_status_led_event(received_led) == StatusLedEvent(serial, False)

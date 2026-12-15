@@ -9,7 +9,7 @@ import json
 import struct
 
 from pyezvizapi.push.longlink import codec as client
-from pyezvizapi.selfhosted import SelfHostedServer, codec
+from pyezvizapi.selfhosted import CameraEvent, SelfHostedServer, codec
 
 SERIAL = "Z00000001"
 CODE = "ABCDEF"
@@ -190,7 +190,11 @@ async def _start_server(server: SelfHostedServer) -> None:
     server.das_port = int(das.sockets[0].getsockname()[1])
 
 
-def _run(scenario: Callable[[SelfHostedServer, FakePlug, list[str]], Awaitable[None]]) -> None:
+def _run(
+    scenario: Callable[[SelfHostedServer, FakePlug, list[str]], Awaitable[None]],
+    *,
+    on_event: Callable[[CameraEvent], None] | None = None,
+) -> None:
     async def main() -> None:
         updates: list[str] = []
         server = SelfHostedServer(
@@ -200,6 +204,7 @@ def _run(scenario: Callable[[SelfHostedServer, FakePlug, list[str]], Awaitable[N
             lbs_port=0,
             das_port=0,
             on_update=updates.append,
+            on_event=on_event,
             clock=lambda: 1_700_000_000.0,
         )
         await _start_server(server)

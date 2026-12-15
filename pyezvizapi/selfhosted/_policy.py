@@ -28,6 +28,7 @@ class DeviceCapability(Enum):
     SET_IMAGE_PARAMETERS = "set_image_parameters"
     SET_DAY_NIGHT_SENSITIVITY = "set_day_night_sensitivity"
     SET_ALARM_TONE = "set_alarm_tone"
+    RECEIVE_ALARM_PICTURES = "receive_alarm_pictures"
 
 
 _ALLOWED = {
@@ -43,6 +44,7 @@ _ALLOWED = {
         DeviceCapability.SET_IMAGE_PARAMETERS,
         DeviceCapability.SET_DAY_NIGHT_SENSITIVITY,
         DeviceCapability.SET_ALARM_TONE,
+        DeviceCapability.RECEIVE_ALARM_PICTURES,
     },
 }
 

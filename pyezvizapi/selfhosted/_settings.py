@@ -352,7 +352,7 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return fields
 
 
-def _json_value(raw: str) -> object:
+def parse_camera_json(raw: str) -> object:
     if len(raw) > 4096:
         raise ValueError("Oversized camera status")
     try:
@@ -362,7 +362,7 @@ def _json_value(raw: str) -> object:
 
 
 def _day_night(raw: str) -> dict[str, int | str]:
-    value = _json_value(raw)
+    value = parse_camera_json(raw)
     if (
         not isinstance(value, dict)
         or value.keys() != {"mode", "sensitivity", "autoTimeBegin", "autoTimeEnd"}
@@ -385,7 +385,7 @@ def _decimal(value: str, *, signed: bool = False) -> int:
 
 def _voice_count(raw: str) -> int:
     """The Husky checks three slots. Keep no voice labels, URLs or timestamps."""
-    items = _json_value(raw)
+    items = parse_camera_json(raw)
     if not isinstance(items, list) or len(items) > 3:
         raise ValueError("Invalid custom voice list")
     indices: set[int] = set()
@@ -426,7 +426,7 @@ def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, 
     fields = _STATUS_FIELDS.get((domain, name))
     if fields is None:
         raise ValueError("Unknown camera status")
-    value = _json_value(status.attrib["Value"])
+    value = parse_camera_json(status.attrib["Value"])
     if not fields and type(value) is int:
         return name, value
     if (
@@ -441,7 +441,7 @@ def parse_status_report(body: bytes, subserial: str, domain: int) -> tuple[str, 
 
 def parse_alarm_span(body: bytes) -> int:
     """Extract the device's channel-0 AlarmSpan, not a cloud notification interval."""
-    report = _json_value(body.rstrip(b"\0").decode("utf-8"))
+    report = parse_camera_json(body.rstrip(b"\0").decode("utf-8"))
     if (
         not isinstance(report, dict)
         or report.keys() != {"BusiID", "Type", "Flag", "Version", "Value"}

@@ -18,6 +18,7 @@ from types import ModuleType as _ModuleType
 from typing import TYPE_CHECKING
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.local.hcnetsdk.jpeg import CAPTURE_JPEG_COMMAND, MAX_JPEG_BYTES
 from pyezvizapi.streaming.local.hcnetsdk.network import (
     NETWORK_CONFIG_READ_COMMAND,
     NETWORK_CONFIG_WRITE_COMMAND,
@@ -1792,13 +1793,9 @@ def hcnetsdk_command_port_execute_template(  # noqa: PLR0913 -- explicit runtime
     ``deadline`` (on the ``monotonic`` clock) bounds the whole call: both
     connects, the two login round trips, the write and the read.
     """
-    # These commands return a small login exchange followed by a 492-byte record
-    # or acknowledgment. Bound the socket read before accepting its declared length.
-    frame_limit = (
-        4096
-        if template.command_id in (NETWORK_CONFIG_READ_COMMAND, NETWORK_CONFIG_WRITE_COMMAND)
-        else None
-    )
+    # Bound the login separately from a potentially much larger binary still.
+    bounded = (NETWORK_CONFIG_READ_COMMAND, NETWORK_CONFIG_WRITE_COMMAND, CAPTURE_JPEG_COMMAND)
+    frame_limit = 4096 if template.command_id in bounded else None
     if ack_timeout is not None and not ack_timeout > 0:
         raise _owner.PyEzvizError("HCNetSDK command-port ack_timeout must be positive")
     clock = _owner.time.monotonic if monotonic is None else monotonic
@@ -1833,6 +1830,9 @@ def hcnetsdk_command_port_execute_template(  # noqa: PLR0913 -- explicit runtime
         )
     if template.command_id == NETWORK_CONFIG_WRITE_COMMAND:
         require_matching_login(login_session, endpoint.serial, "Alarm destination change")
+    elif template.command_id == CAPTURE_JPEG_COMMAND:
+        require_matching_login(login_session, endpoint.serial, "JPEG capture")
+        frame_limit = MAX_JPEG_BYTES + _owner.HCNETSDK_TCP_HEADER_LENGTH
     request = template.to_frame(
         session_id=login_session.session_id,
         auth_seed=login_session.auth_seed,

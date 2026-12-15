@@ -7,6 +7,46 @@ for release availability. Install FFmpeg for remuxing and the `streaming` extra
 for PyAV-based APIs. The commands below acquire media or trigger snapshots;
 they are not read-only capability inspection. Replace all example identifiers.
 
+## One local JPEG without a stream
+
+Use `HcNetSdkPurePythonClient.capture_jpeg(channel=1)` for a still on a
+compatible camera with HikSDK enabled. It uses the existing LAN login and a
+single capture request. Unlike `EzvizClient.capture_picture()`, it returns
+JPEG bytes directly. It does not open a preview, use RTSP, read a recording,
+contact EZVIZ, or save a file. No vendor library, Pillow, PyAV or FFmpeg is
+required for this operation.
+
+```python
+from getpass import getpass
+from pyezvizapi import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
+
+endpoint = HcNetSdkLanEndpoint(serial="YOUR_DEVICE_SERIAL", host="192.0.2.10", command_port=8000)
+camera = HcNetSdkPurePythonClient(endpoint, getpass("Device LAN password: "), timeout=5)
+jpeg = camera.capture_jpeg(channel=1)
+```
+
+Use the expected serial and the camera's one-based LAN channel, not an RTSP
+stream ID. The login must identify the expected device. The camera chooses the
+resolution (automatic size, quality code 1). The client checks for one baseline
+JPEG with a single scan, accepts up to 2 MiB including word alignment and removes
+only alignment bytes after the image. Framing checks are not a pixel decoder.
+Protect the returned bytes, including any camera metadata. A rejected request,
+unexpected format or oversized response is an error, not a reason to switch to
+cloud capture. The call is blocking; in an async application use a worker, for
+example `jpeg = await asyncio.to_thread(camera.capture_jpeg, channel=1)`.
+
+On one Air Husky with no storage disk reported, all six test calls returned
+distinct, independently decoded 768 × 432 stills in 217–343 ms including login.
+The camera returned an empty JPEG capability response but supported the actual
+capture. Neither observation establishes support on other devices.
+
+**Motion timing:** `capture_jpeg()` takes a fresh still. It does not retrieve
+the [original alarm picture](selfhosted.md#receiving-original-alarm-pictures).
+Request the still on the earliest relevant event rather than waiting for
+image upload or push delivery. Coalesce overlapping requests per camera and
+channel instead of queuing stale captures. The times above measure function
+calls, not exposure time or latency from motion.
+
 ## CLI and Python capture APIs
 
 Person-friendly media save commands for scripts and Home Assistant

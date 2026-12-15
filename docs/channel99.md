@@ -495,6 +495,32 @@ summary = summarize_notification(payload, target_serial=target_serial, include_s
 Share only summaries and relative order. Keep identifiers, exact times,
 property names outside the allowlist, values and full events private.
 
+### Reading motion notifications
+
+Use the existing decoded callback, without changing the raw message cache:
+
+```python
+from pyezvizapi.devices.camera_events import normalize_camera_event
+
+
+def on_message(payload):
+    event = normalize_camera_event(payload)
+    if event is not None:
+        print(event.event_type, event.source, event.channel)
+```
+
+This returns a [CameraEvent](selfhosted.md#passive-camera-events) with
+`source="channel99"` for a family-1 alarm with numeric code `10002`, an
+explicit device and a positive channel. Calls, status changes and unsupported
+codes return `None`, not a motion-clear signal. No translated title is used.
+An observed local time is returned as a naive datetime, not converted to UTC.
+
+The optional `alarm_ref` comes from a matching base `file_id`; it does not
+come from the picture URL or the separate `message_id` (`msgId`). Treat these
+fields and the serial as private. An unrecognized reference or timestamp
+is left unset. Similar ID formats across transports do not establish
+same-incident delivery. The helper is stateless and never merges messages.
+
 ### Reading any device status report
 
 An alarm, a call and a setting change can all arrive on the same MQTT

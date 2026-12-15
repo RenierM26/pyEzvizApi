@@ -17,16 +17,18 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from datetime import datetime
 import json
 import logging
 import os
+import re
 import time
 from xml.etree.ElementTree import ParseError
 
 from pyezvizapi.constants import SoundMode
 from pyezvizapi.devices.camera_events import CameraEvent
 
-from . import _commands, _events, _settings, codec
+from . import _commands, _events, _picture_http, _settings, codec
 from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
@@ -34,6 +36,8 @@ from ._commands import (
     DeviceProfile,
     Topic,
 )
+from ._picture_http import AlarmPictureListener
+from ._pictures import PictureUpload
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._session import (
     MAX_PENDING_KEYS,
@@ -113,7 +117,8 @@ class SelfHostedServer:
     request and a subsequent alarm report can describe the same incident.
     ``profiles`` accepts presets or an explicit device policy per serial. For
     cameras with configured switch support, ``switch_routes`` maps additional
-    switch IDs to their expected result domains.
+    switch IDs to their expected result domains. Original pictures require
+    an explicit listener, per-camera receive grant and separate image password.
     """
 
     def __init__(  # noqa: PLR0913 - keep the existing keyword-only options compatible
@@ -130,6 +135,8 @@ class SelfHostedServer:
         on_update: Callable[[str], None] | None = None,
         on_event: Callable[[CameraEvent], None] | None = None,
         clock: Callable[[], float] = time.time,
+        alarm_pictures: AlarmPictureListener | None = None,
+        image_passwords: Mapping[str, str] | None = None,
     ) -> None:
         profiles = profiles or {}
         if profiles.keys() - devices.keys():
@@ -137,12 +144,17 @@ class SelfHostedServer:
         switch_routes = switch_routes or {}
         if switch_routes.keys() - devices.keys():
             raise ValueError("Switch routes require a configured device")
+        self._alarm_pictures = alarm_pictures
+        image_passwords = image_passwords or {}
+        if image_passwords.keys() - devices.keys():
+            raise ValueError("Image passwords require a configured device")
         self._sessions = {
-            serial: Session(
-                codec.share_key_for(serial, code),
-                MutableDeviceState(serial),
+            serial: self._new_session(
+                serial,
+                code,
                 profiles.get(serial, DeviceProfile.CS_T30),
                 switch_routes.get(serial, {}),
+                image_passwords.get(serial),
             )
             for serial, code in devices.items()
         }
@@ -159,18 +171,57 @@ class SelfHostedServer:
         self._closing = False
         self._reported_unknown: dict[str, None] = {}
 
+    def _new_session(
+        self,
+        serial: str,
+        code: str,
+        profile: DeviceProfile | DevicePolicy,
+        routes: Mapping[int, int],
+        password: str | None,
+    ) -> Session:
+        session = Session(
+            codec.share_key_for(serial, code), MutableDeviceState(serial), profile, routes
+        )
+        if (
+            isinstance(profile, DevicePolicy)
+            and DeviceCapability.RECEIVE_ALARM_PICTURES in profile.capabilities
+        ):
+            if self._alarm_pictures is None or not isinstance(password, str) or not password:
+                raise ValueError("Alarm pictures require a listener and an explicit image password")
+            if not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
+                raise ValueError("Invalid alarm picture serial")
+            session.image_password = password
+        elif password is not None:
+            raise ValueError("Image password requires a receive_alarm_pictures camera policy")
+        return session
+
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
-        """Bind both listeners. Raises ``OSError`` if a port is unavailable."""
+        """Bind LBS, DAS and the optional picture listener. Roll back partial binds."""
         self._closing = False
-        lbs = await asyncio.start_server(self._lbs_client, self.host, self.lbs_port)
+        listeners = []
         try:
-            das = await asyncio.start_server(self._das_client, self.host, self.das_port)
-        except BaseException:  # includes cancellation: never leak the LBS port
-            lbs.close()
+            if pictures := self._alarm_pictures:
+                listeners.append(
+                    await asyncio.start_server(
+                        self._picture_client,
+                        pictures.host,
+                        pictures.port,
+                        limit=_picture_http.HEADER_LIMIT,
+                        ssl=pictures.ssl_context,
+                        ssl_handshake_timeout=_picture_http.HEADER_TIMEOUT
+                        if pictures.ssl_context
+                        else None,
+                    )
+                )
+            listeners.append(await asyncio.start_server(self._lbs_client, self.host, self.lbs_port))
+            listeners.append(await asyncio.start_server(self._das_client, self.host, self.das_port))
+        except BaseException:  # includes cancellation
+            for listener in listeners:
+                listener.close()
             raise
-        self._servers = [lbs, das]
+        self._servers = listeners
         _LOGGER.info("EZVIZ self-hosted LBS :%s, DAS :%s", self.lbs_port, self.das_port)
 
     async def stop(self) -> None:
@@ -196,13 +247,11 @@ class SelfHostedServer:
         *,
         profile: DeviceProfile | DevicePolicy = DeviceProfile.CS_T30,
         switch_routes: Mapping[int, int] | None = None,
+        image_password: str | None = None,
     ) -> DeviceState:
-        """Replace keys and optional switch ID → result domain routes for this device."""
-        session = Session(
-            codec.share_key_for(subserial, verification_code),
-            MutableDeviceState(subserial),
-            profile,
-            switch_routes or {},
+        """Replace this device's keys, permissions and optional switch routes."""
+        session = self._new_session(
+            subserial, verification_code, profile, switch_routes or {}, image_password
         )
         self.remove_device(subserial)
         self._sessions[subserial] = session
@@ -759,22 +808,90 @@ class SelfHostedServer:
             return
         self._notify(state.subserial)
 
+    def _claim_picture(self, ticket: bytes) -> tuple[PictureUpload, str] | None:
+        if not self._closing:
+            for session in self._sessions.values():
+                link = session.connection
+                if (
+                    session.image_password
+                    and link
+                    and not link.writer.is_closing()
+                    and link.upload
+                    and link.upload.claim(ticket)
+                ):
+                    return link.upload, session.image_password
+        return None
+
+    async def _picture_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        self._writers.add(writer)
+        try:
+            if self._closing or not self._alarm_pictures:
+                return
+            status = await _picture_http.receive(
+                reader, self._alarm_pictures.hostname, self._claim_picture
+            )
+            writer.write(
+                (
+                    f"HTTP/1.1 {status.value} {status.phrase}\r\n"
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n"
+                ).encode("ascii")
+            )
+            await writer.drain()
+        except OSError:
+            pass
+        finally:
+            self._writers.discard(writer)
+            close_writer(writer)
+
+    def _offer_picture(self, session: Session, link: Connection, sequence: int) -> None:
+        config = self._alarm_pictures
+        if config is None or (link.upload and link.upload.active):
+            return
+        serial = session.state.subserial
+        stamp = datetime.fromtimestamp(self._clock(), config.timezone).strftime("%Y%m%d%H%M%S")
+        event_id = f"{stamp}-{serial}-1-10002"
+        # The wire ID only has second resolution. Never reissue it on a rapid retry.
+        if session.last_picture_id == event_id:
+            return
+        session.last_picture_id = event_id
+        link.upload = PictureUpload(serial, event_id)
+        link.writer.write(link.upload.reply(config.hostname, link.key, sequence))
+
     def _handle_event(self, session: Session, publish: codec.DevicePublish) -> None:
         connection = session.connection
         if (
-            self._on_event is None
+            (self._on_event is None and session.image_password is None)
             or session.profile.category is not DeviceCategory.CAMERA
             or connection is None
+            or connection.writer.is_closing()
+            or self._closing
         ):
             return
-        event = _events.camera_event(publish, session.state.subserial)
-        if event is None or not connection.first_observation(event, publish.sequence):
+        parsed = _events.parse_event(publish, session.state.subserial)
+        if parsed is None:
             return
-        try:
-            self._on_event(event)
-        except Exception:
-            # A callback exception can include private event fields.
-            _LOGGER.warning("on_event callback failed")
+        event, data = parsed
+        first = connection.first_observation(event, publish.sequence)
+        if session.image_password and event.channel == 1:
+            if first and event.provisional and publish.sequence is not None:
+                self._offer_picture(session, connection, publish.sequence)
+            elif not event.provisional and connection.upload and self._alarm_pictures:
+                # Passive deduplication excludes file metadata. A corrected report
+                # can still match the pending image, but only once.
+                picture = connection.upload.confirm(event, data)
+                if picture is not None:
+                    try:
+                        self._alarm_pictures.on_picture(picture)
+                    except Exception:
+                        _LOGGER.warning("on_picture callback failed")
+        if first and self._on_event is not None:
+            try:
+                self._on_event(event)
+            except Exception:
+                # A callback exception can include private event fields.
+                _LOGGER.warning("on_event callback failed")
 
     def _handle_publish(
         self,

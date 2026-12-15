@@ -20,6 +20,7 @@ from ._commands import (
     Topic,
     validated_switch_routes,
 )
+from ._pictures import PictureUpload
 from ._state import MutableDeviceState
 
 # Unused LBS keys kept per device: a replayed authentication that happens to
@@ -59,6 +60,7 @@ class Connection:
     key: bytes
     # The device lock covers the entire exchange, so a link has at most one waiter.
     pending: _Pending | None = None
+    upload: PictureUpload | None = field(default=None, repr=False)
     _recent_events: deque[tuple[CameraEvent, int | None]] = field(
         default_factory=lambda: deque(maxlen=32), init=False, repr=False
     )
@@ -78,6 +80,8 @@ class Session:
     state: MutableDeviceState
     profile: Profile
     switch_routes: Mapping[int, int] = field(default_factory=dict)
+    image_password: str | None = field(default=None, repr=False, kw_only=True)
+    last_picture_id: str | None = field(default=None, init=False, repr=False)
     device_id: bytes | None = None
     master: bytes | None = None
     # Keys issued by recent LBS authentications and not yet used. Each admits
@@ -108,6 +112,8 @@ class Session:
         connection, self.connection = self.connection, None
         if connection is None:
             return False
+        if connection.upload is not None:
+            connection.upload.close()
         close_writer(connection.writer)
         pending = connection.pending
         if pending is not None and not pending.future.done():

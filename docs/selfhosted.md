@@ -212,6 +212,7 @@ server.add_device("Q12345680", "MNOPQR", profile=DevicePolicy(DeviceCategory.CAM
 | Camera motion | `GET_MOTION_SENSITIVITY`, `SET_MOTION_SENSITIVITY`, `GET_MOTION_DETECTION_AREA`, `SET_MOTION_DETECTION_AREA` |
 | Camera picture | `SET_IMAGE_PARAMETERS`, `SET_DAY_NIGHT_SENSITIVITY`, `SET_WIDE_DYNAMIC_RANGE` |
 | Camera alarm | `SET_ALARM_TONE` |
+| Camera uploads | `RECEIVE_ALARM_PICTURES` **and** an [upload listener and image password](#receiving-original-alarm-pictures) |
 
 A camera policy receives the same passive reports as the settings trial.
 A plug uses the CS-T30 wire format. These are local permissions, not
@@ -289,9 +290,9 @@ expires. This is an application policy, not a motion-ended signal from
 the camera. If you need fewer alerts, rate-limit notifications separately
 so that suppressed alerts still refresh the sensor.
 
-The server handles no media and keeps
-[diagnostics](#inspecting-camera-captures-offline) header-only for these
-routes. The [Channel-99 helper](channel99.md#reading-motion-notifications)
+By default the server neither replies to upload requests nor handles media.
+[Diagnostics](#inspecting-camera-captures-offline) remain header-only for these
+routes, even with uploads enabled. The [Channel-99 helper](channel99.md#reading-motion-notifications)
 produces the same event type independently.
 
 ### Motion pictures and fresh local stills
@@ -308,8 +309,8 @@ could not confirm delivery of the image.
 
 In a separate test, an Air Husky sent its **original alarm picture** to a
 local HTTPS receiver. A test controller supplied the upload instructions.
-Neither component is part of `SelfHostedServer`: its callback observes
-events, not image bytes.
+That test used a separate prototype, not the SDK implementation below.
+The SDK's `on_event` callback still observes events, not image bytes.
 
 Times below start at receipt of the camera's channel-1 `2000/4103` request,
 not at physical motion or exposure.
@@ -335,6 +336,79 @@ the buffer rejected this valid image. Parsing the JPEG through its end
 marker and excluding only the alignment bytes yielded identical decoded
 pixels (768 × 432). Do not strip a fixed number of bytes or search for the
 first end marker: JPEG metadata can contain a thumbnail.
+
+#### Receiving original alarm pictures
+
+To receive the camera's own picture **instead of taking another exposure**,
+enable the following experimental path for each participating camera. It
+supports the single channel-1 motion JPEG exchange above, not video or a
+general object store. No preset, empty policy or `on_event` callback enables it.
+
+```python
+import os
+from zoneinfo import ZoneInfo
+
+from pyezvizapi.selfhosted import (
+    AlarmPicture, AlarmPictureListener, DeviceCapability, DeviceCategory,
+    DevicePolicy, SelfHostedServer,
+)
+
+
+def handle_picture(picture: AlarmPicture) -> None:
+    # Fast synchronous callback on the server loop. Queue any disk or UI work.
+    print("Confirmed motion on channel", picture.event.channel, len(picture.jpeg), "bytes")
+
+
+serial = "Q12345678"  # Synthetic example
+server = SelfHostedServer(
+    {serial: os.environ["CAMERA_VERIFICATION_CODE"]},
+    host="192.0.2.1",
+    das_address="192.0.2.1",
+    profiles={
+        serial: DevicePolicy(DeviceCategory.CAMERA, {DeviceCapability.RECEIVE_ALARM_PICTURES})
+    },
+    image_passwords={serial: os.environ["CAMERA_IMAGE_PASSWORD"]},
+    alarm_pictures=AlarmPictureListener(
+        hostname="pictures.example.org",  # Dedicated HTTPS origin visible to the camera
+        host="127.0.0.1", port=8443,  # Backend of a local TLS reverse proxy
+        timezone=ZoneInfo("Europe/Paris"),  # Set to the camera's local timezone
+        on_picture=handle_picture,
+    ),
+)
+```
+
+- **Before starting**, route the dedicated hostname to your trusted LAN
+  endpoint. The camera must be able to reach `https://pictures.example.org/`
+  on port 443 and trust its certificate. For the example, terminate TLS on
+  the same machine and forward only `POST /` to `http://127.0.0.1:8443`.
+  Preserve the original Host, Content-Type, Content-Length and multipart
+  body over HTTP/1.1. Do not log bodies, cache, redirect or retry uploads.
+  Alternatively, bind to a specific LAN IP with `port=443` and pass an
+  `ssl_context` built with `ssl.PROTOCOL_TLS_SERVER` and `load_cert_chain()`.
+  Plain HTTP is restricted to a loopback backend. Restrict access to enrolled
+  cameras; never expose the listener to the internet.
+- `await server.start()` binds the extra listener; `await server.stop()`
+  closes it. The SDK does not change DNS, install certificates or configure
+  a proxy. For dynamic enrollment, pass `profile=...` and `image_password=...`
+  to `add_device()` on a server with a listener. Supply the image encryption
+  password explicitly even if it equals the login code. No fallback is tried.
+- The server replies to a recognized `4103` with a same-sequence `4104`.
+  One request can be pending per connection. A one-use key must arrive as
+  the first form field; the **12-second** budget includes upload and
+  validation. Image IDs use the listener's timezone (default UTC) and have
+  one-second resolution. Overlapping requests and repeats of the same ID
+  do not get a second ticket.
+- An empty HTTP 200 means the encrypted upload passed metadata, password
+  label, decryption and baseline JPEG framing checks (2 MiB maximum before
+  removing alignment). This is not pixel decoding or cryptographic proof
+  of origin. A rejected upload does not deliver an image.
+- Only a matching `4101` on the same connection within **30 seconds** of
+  validation delivers an `AlarmPicture`. Its `event` contains the camera
+  timestamp and alarm reference, `file_id` is the matching picture ID, and
+  `jpeg` is the original image without alignment bytes. The server discards
+  unconfirmed pictures on timeout or disconnect and never writes them to
+  disk. Treat all three fields as private. A standalone event can still
+  reach `on_event` without an image.
 
 #### Requesting a fresh still
 

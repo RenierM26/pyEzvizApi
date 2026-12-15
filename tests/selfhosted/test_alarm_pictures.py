@@ -1,0 +1,595 @@
+"""Original motion pictures over authenticated loopback DAS and a local POST."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import timedelta, timezone
+import hashlib
+import json
+import re
+import ssl
+import threading
+import zlib
+
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad
+import pytest
+
+from pyezvizapi.push.longlink import codec as client
+from pyezvizapi.selfhosted import (
+    AlarmPicture,
+    AlarmPictureListener,
+    CameraEvent,
+    DeviceCapability,
+    DeviceCategory,
+    DevicePolicy,
+    DeviceProfile,
+    SelfHostedServer,
+    _pictures,
+    codec,
+)
+from tests.streaming._talk_tls import contexts as contexts  # noqa: PLC0414 - pytest fixture
+
+from ._camera import _send
+from ._peer import CODE, SERIAL, FakePlug, _mqtt_string, _read
+from .test_camera_events import EARLY, HINT, REPORT, REQUEST
+
+HOST = "relay.fixture.invalid"
+PASSWORD = " test image é "
+GRANT = DevicePolicy(DeviceCategory.CAMERA, {DeviceCapability.RECEIVE_ALARM_PICTURES})
+REF = f"20231115001320-{SERIAL}-1-10002"
+FILE_ID = REF + "-2-1"
+META = {
+    "devSerial": SERIAL,
+    "channel": 1,
+    "channelType": 1,
+    "status": 1,
+    "alarmType": "motiondetect",
+    "alarmId": REF,
+    "timestamp": "2023-11-15T00:13:19",
+}
+ITEM = {"fileid": FILE_ID, "type": "JPEG", "crypt": 1, "tinyvideo": 0}
+ALARM = META | {"capturePictures": [ITEM]}
+
+
+def _jpeg(size: int) -> bytes:
+    """An 8x8 gray block, with a misleading end marker inside a comment."""
+
+    def segment(marker: int, data: bytes) -> bytes:
+        return bytes([255, marker]) + (len(data) + 2).to_bytes(2, "big") + data
+
+    table = b"\x01" + bytes(16)
+    frame = (
+        segment(219, b"\0" + bytes([1]) * 64)
+        + segment(192, bytes([8, 0, 8, 0, 8, 1, 1, 17, 0]))
+        + segment(196, b"\0" + table + b"\x10" + table)
+        + segment(218, bytes([1, 1, 0, 0, 63, 0]))
+        + b"\x3f\xff\xd9"
+    )
+    comment = b"private\xff\xd9".ljust(size - len(frame) - 6, b".")
+    return b"\xff\xd8" + segment(254, comment) + frame
+
+
+JPEG = _jpeg(26525)
+ALIGNED = JPEG + b"\x89ab"
+
+
+def _encrypt(raw: bytes, password: str) -> bytes:
+    def digest(data: bytes) -> bytes:
+        return hashlib.md5(data, usedforsecurity=False).hexdigest().encode()
+
+    key = password.encode()
+    cipher = AES.new(key[:16].ljust(16, b"\0"), AES.MODE_CBC, b"01234567" + bytes(8))
+    return b"hikencodepicture" + digest(digest(key)) + cipher.encrypt(pad(raw, 16))
+
+
+def _form(
+    ticket: str,
+    *,
+    raw: bytes = ALIGNED,
+    password: str = PASSWORD,
+    meta: bytes = json.dumps(META).encode(),
+    changes: dict[str, bytes] | None = None,
+    blob: bytes | None = None,
+) -> bytes:
+    obj = _encrypt(raw, password) if blob is None else blob
+    parts = {
+        "key": ticket.encode(),
+        "x:crypt": b"3",
+        "x:type": b"JPEG",
+        "x:tinyvideo": b"0",
+        "x:bucket": b"local-alarms",
+        "x:cloudtype": b"31",
+        "x:lifecycle": b"7",
+        "x:fileid": FILE_ID.encode(),
+        "x:businessbox": base64.b64encode(meta),
+        "x:length": str(len(raw)).encode(),
+        "x:checksum": obj[16:48],
+        "file": obj,
+    }
+    parts.update(changes or {})
+    form = bytearray()
+    for name, value in parts.items():
+        form += b'--test\r\nContent-Disposition: form-data; name="' + name.encode() + b'"'
+        if name == "file":
+            form += b'; filename="pic"\r\nContent-Type: application/octet-stream'
+        form += b"\r\n\r\n" + value + b"\r\n"
+    return bytes(form + b"--test--\r\n")
+
+
+@asynccontextmanager
+async def _camera(
+    receive: Callable[[AlarmPicture], None],
+    *,
+    tls: ssl.SSLContext | None = None,
+    on_event: Callable[[CameraEvent], None] | None = None,
+    clock: Callable[[], float] = lambda: 1_700_000_000.0,
+) -> AsyncIterator[tuple[SelfHostedServer, FakePlug, int]]:
+    config = AlarmPictureListener(
+        hostname=HOST,
+        port=0,
+        ssl_context=tls,
+        on_picture=receive,
+        timezone=timezone(timedelta(hours=2)),
+    )
+    server = SelfHostedServer(
+        {SERIAL: CODE},
+        host="127.0.0.1",
+        das_address="127.0.0.1",
+        lbs_port=0,
+        das_port=0,
+        profiles={SERIAL: GRANT},
+        image_passwords={SERIAL: PASSWORD},
+        alarm_pictures=config,
+        on_event=on_event,
+        clock=clock,
+    )
+    async with asyncio.timeout(8):
+        await server.start()
+        upload, lbs, das = server._servers  # noqa: SLF001
+        server.das_port = das.sockets[0].getsockname()[1]
+        camera = FakePlug(lbs.sockets[0].getsockname()[1])
+        try:
+            camera.auth_i_0102 = True
+            await camera.authenticate()
+            assert await camera.connect() == codec.CONNACK_ACCEPTED
+            yield server, camera, upload.sockets[0].getsockname()[1]
+        finally:
+            await camera.close()
+            await server.stop()
+
+
+async def _request(camera: FakePlug, seq: int = 35, ref: str = REF) -> str:
+    assert camera.reader and camera.writer and camera.session_key
+    meta = json.dumps({"CmdVer": "v1.0.0", "Seq": seq, "MsgType": 1}).encode()
+    body = len(meta).to_bytes(2, "big") + meta + json.dumps(EARLY).encode()
+    data = _mqtt_string(REQUEST.encode()) + b"\0\x07" + client.encrypt(camera.session_key, body)
+    camera.writer.write(b"\x33" + client.header(3, len(data))[1:] + data)
+    assert await _read(camera.reader) == (0x40, b"\0\x07")
+    first, payload = await _read(camera.reader)
+    reply = codec.decode_publish(first, payload, camera.session_key)
+    assert reply.topic == f"/{SERIAL}/2000/4104" and reply.qos == 0
+    assert reply.metadata == {"Seq": seq, "CmdVer": "2.0", "isCrypto": 0, "Compress": ""}
+    result = json.loads(zlib.decompress(base64.b64decode(reply.body, validate=True)))
+    info = json.loads(result.pop("responseJson"))
+    assert result == {"resultCode": 10000}
+    (picture,) = info.pop("uploadPictureUrlInfos")
+    assert info == {
+        "bucket": "local-alarms",
+        "businessType": 1,
+        "channel": 1,
+        "cloudType": 31,
+        "devSerial": SERIAL,
+        "eventId": ref,
+        "eventType": "motiondetect",
+        "fileSizeLimit": 2 * 1024 * 1024,
+        "lifeCycle": 7,
+        "protocolType": 0,
+    }
+    fields = picture.pop("fields")
+    assert picture == {"fileId": ref + "-2-1", "type": "jpg", "url": f"https://{HOST}"}
+    assert fields.keys() == {"key"} and re.fullmatch("[0-9a-f]{32}", fields["key"])
+    return fields["key"]
+
+
+def _http(body: bytes) -> bytes:
+    return (
+        f"POST / HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: {len(body)}\r\n"
+        "Content-Type: multipart/form-data; boundary=test\r\n\r\n"
+    ).encode() + body
+
+
+async def _post(port: int, data: bytes, tls: ssl.SSLContext | None = None) -> int:
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", port, ssl=tls, server_hostname=HOST if tls else None
+    )
+    try:
+        writer.write(data)
+        await writer.drain()
+        response = await reader.read()
+        assert response.endswith(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        return int(response.split()[1])
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+def test_original_picture_over_https(contexts: tuple[ssl.SSLContext, ssl.SSLContext]) -> None:
+    client_tls, server_tls = contexts
+    events: list[CameraEvent] = []
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append, tls=server_tls, on_event=events.append) as (
+            server,
+            camera,
+            port,
+        ):
+            initial = server.state(SERIAL)
+            ticket = await _request(camera)
+            assert events == [HINT]
+            # Repeats and overlapping requests must not replace this ticket.
+            await _send(camera, REQUEST, 35, json.dumps(EARLY), 1)
+            await _send(camera, REQUEST, 36, json.dumps(EARLY), 1)
+            assert events == [HINT, HINT]
+            post = _http(_form(ticket))
+            assert await _post(port, post, client_tls) == 200
+            assert not photos
+            assert await _post(port, post, client_tls) == 403
+            await _send(camera, REPORT, 37, json.dumps(ALARM), 1)
+            await _send(camera, REPORT, 38, json.dumps(ALARM), 1)
+            assert len(events) == 3 and events[-1].alarm_ref == REF
+            assert photos == [AlarmPicture(events[-1], FILE_ID, JPEG)]
+            assert "private" not in repr(photos) and SERIAL not in repr(photos)
+            assert server.state(SERIAL) == initial
+            # Even a different sequence must not reissue the same second-resolution ID.
+            await _send(camera, REQUEST, 39, json.dumps(EARLY), 1)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("suffix", [0, 1, 2, 3])
+def test_exact_jpeg_with_optional_word_alignment(suffix: int) -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            jpeg = _jpeg(300 - suffix)
+            data = _form(ticket, raw=jpeg + b"x" * suffix)
+            if not suffix:
+                data = data.replace(
+                    b'--test\r\nContent-Disposition: form-data; name="x:length"\r\n\r\n300\r\n', b""
+                )
+            assert await _post(port, _http(data)) == 200
+            await _send(camera, REPORT, 50, json.dumps(ALARM), 1)
+            assert len(photos) == 1 and photos[0].jpeg == jpeg
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "alter",
+    [
+        {"alarmId": REF.replace("1320", "1321")},
+        {"timestamp": "2023-11-15T00:13:20"},
+        {"channel": 2},
+        {"devSerial": "OTHER"},
+        {"capturePictures": []},
+        {"capturePictures": [ITEM, ITEM]},
+        {"capturePictures": ["file"]},
+        *[
+            {"capturePictures": [ITEM | change]}
+            for change in (
+                {"fileid": REF},
+                {"type": "jpg"},
+                {"crypt": True},
+                {"tinyvideo": False},
+            )
+        ],
+    ],
+)
+def test_only_a_matching_report_releases_bytes(alter: dict[str, object]) -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            assert await _post(port, _http(_form(ticket))) == 200
+            await _send(camera, REPORT, 1, json.dumps(ALARM | alter), 1)
+            assert not photos
+            await _send(camera, REPORT, 2, json.dumps(ALARM), 1)
+            assert len(photos) == 1
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda t: _form(t, password=CODE),  # login must not be a fallback
+        lambda t: _form(t, raw=JPEG[:-2]),
+        lambda t: _form(t, raw=JPEG + b"xx"),
+        lambda t: _form(t, raw=JPEG + b"\xff\xd8x"),
+        lambda t: _form(t, raw=JPEG + JPEG),
+        lambda t: _form(t, raw=b"\xff\xd8broken\xff\xd9"),
+        lambda t: _form(t, blob=b"not an image"),
+        lambda t: _form(t, meta=b'{"status":1,' + json.dumps(META).encode()[1:]),
+        lambda t: _form(t, meta=b"[" * 1500 + b"]" * 1500),
+        lambda t: _form(t).replace(b'name="x:length"', b'name="x:type"'),
+        lambda t: _form(t).replace(b'filename="pic"', b'filename="bad"'),
+        lambda t: _form(t)[:-1],
+        *[
+            lambda t, change=change: _form(t, changes=change)
+            for change in (
+                {"x:checksum": b"0" * 32},
+                {"x:crypt": b"1"},
+                {"x:businessbox": b"!"},
+                {"x:bucket": b"other"},
+                {"x:type": b"video"},
+                {"x:fileid": REF.encode()},
+                {"x:tinyvideo": b"1"},
+                {"x:cloudtype": b"0"},
+                {"x:lifecycle": b"8"},
+                {"x:unknown": b"1"},
+            )
+        ],
+        *[
+            lambda t, change=change: _form(t, meta=json.dumps(META | change).encode())
+            for change in (
+                {"channel": True},
+                {"devSerial": "OTHER"},
+                {"alarmId": REF[:-1] + "3"},
+                {"status": True},
+                {"capturePictures": [ITEM]},
+                {"timestamp": "now"},
+            )
+        ],
+    ],
+)
+def test_rejected_upload_consumes_ticket(make: Callable[[str], bytes]) -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            assert await _post(port, _http(make(ticket))) == 409
+            assert await _post(port, _http(_form(ticket))) == 403
+            await _send(camera, REPORT, 1, json.dumps(ALARM), 1)
+            assert not photos
+
+    asyncio.run(scenario())
+
+
+def test_explicit_grant_listener_and_password_required() -> None:
+    listener = AlarmPictureListener(hostname=HOST, on_picture=lambda _: None)
+    with pytest.raises(ValueError, match="listener"):
+        SelfHostedServer(
+            {SERIAL: CODE},
+            das_address="127.0.0.1",
+            profiles={SERIAL: GRANT},
+            image_passwords={SERIAL: PASSWORD},
+        )
+    with pytest.raises(ValueError, match="configured device"):
+        SelfHostedServer({}, das_address="127.0.0.1", image_passwords={SERIAL: PASSWORD})
+    server = SelfHostedServer({}, das_address="127.0.0.1", alarm_pictures=listener)
+    for profile in (
+        DeviceProfile.CAMERA,
+        DeviceProfile.CS_T30,
+        DevicePolicy(DeviceCategory.CAMERA),
+    ):
+        with pytest.raises(ValueError, match="receive_alarm_pictures"):
+            server.add_device(SERIAL, CODE, profile=profile, image_password=PASSWORD)
+    for password in (None, ""):
+        with pytest.raises(ValueError, match="image password"):
+            server.add_device(SERIAL, CODE, profile=GRANT, image_password=password)
+    with pytest.raises(ValueError, match="serial"):
+        server.add_device("invalid/serial", CODE, profile=GRANT, image_password=PASSWORD)
+    assert not server.subserials
+
+
+@pytest.mark.parametrize(
+    "host", ["", "http://other", "host:443", "name@other", "foo/path", "a..b", "a\nb", "a" * 64]
+)
+def test_reject_non_host_upload_destinations(host: str) -> None:
+    with pytest.raises(ValueError, match="hostname"):
+        AlarmPictureListener(hostname=host, on_picture=lambda _: None)
+
+
+def test_plaintext_only_behind_loopback_proxy() -> None:
+    with pytest.raises(ValueError, match="TLS"):
+        AlarmPictureListener(hostname=HOST, host="192.0.2.1", on_picture=lambda _: None)
+    with pytest.raises(ValueError, match="address"):
+        AlarmPictureListener(
+            hostname=HOST,
+            host="0.0.0.0",
+            on_picture=lambda _: None,
+            ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER),
+        )
+    with pytest.raises(ValueError, match="TLS server"):
+        AlarmPictureListener(
+            hostname=HOST,
+            on_picture=lambda _: None,
+            ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+        )
+
+
+def test_only_ticketed_post_to_dedicated_origin() -> None:
+    async def scenario() -> None:
+        async with _camera(lambda _: pytest.fail("unexpected picture")) as (_, camera, port):
+            ticket = await _request(camera)
+            body = _form(ticket, raw=_jpeg(300))
+            request = _http(body)
+            for original, replacement in (
+                (b"POST / ", b"GET / "),
+                (b"POST / ", b"POST /other "),
+                (HOST.encode(), b"other.test"),
+                (b"Host:", b"Host: duplicate\r\nHost:"),
+                (b"Host:", b"Cookie: unwanted\r\nHost:"),
+                (b"Host:", b"Content-Encoding: gzip\r\nHost:"),
+                (b"Host:", b"Transfer-Encoding: chunked\r\nHost:"),
+                (b"Host:", b"Content-Length: 1\r\nHost:"),
+                (b"Content-Length:", b"X-Unknown:"),
+                (b"boundary=test", b"boundary=bad!"),
+                (b'name="key"', b'name="bad"'),
+            ):
+                assert await _post(port, request.replace(original, replacement, 1)) == 400
+            size = str(len(body)).encode()
+            assert await _post(port, request.replace(size, b"99999999", 1)) == 413
+            # The listener must not wait for a file before rejecting a bad key.
+            prefix = request.split(ticket.encode(), 1)[0]
+            assert await _post(port, prefix + b"!" * 32) == 403
+            assert await _post(port, request) == 200
+
+    asyncio.run(scenario())
+
+
+def test_policy_replacement_drops_password_and_ticket() -> None:
+    async def scenario() -> None:
+        async with _camera(lambda _: pytest.fail("unexpected picture")) as (server, camera, port):
+            with pytest.raises(ValueError, match="password"):
+                server.add_device(SERIAL, CODE, profile=GRANT)
+            assert server.state(SERIAL).connected
+            await _send(camera, REQUEST, 1, json.dumps(EARLY | {"channel": 2}), 1)
+            await _send(camera, REQUEST, 2, json.dumps(EARLY | {"picNum": 2}), 1)
+            ticket = await _request(camera)
+            server.add_device(SERIAL, CODE, profile=DevicePolicy(DeviceCategory.CAMERA))
+            assert await _post(port, _http(_form(ticket))) == 403
+            await camera.close()
+            await camera.authenticate()
+            assert await camera.connect() == codec.CONNACK_ACCEPTED
+            await _send(camera, REQUEST, 3, json.dumps(EARLY), 1)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("uploaded", [True, False])
+def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            request = _http(_form(ticket))
+            if uploaded:
+                assert await _post(port, request) == 200
+            old = camera.writer
+            assert old
+            try:
+                await camera.authenticate()
+                assert await camera.connect() == codec.CONNACK_ACCEPTED
+                assert await _post(port, request) == 403
+                await _send(camera, REPORT, 1, json.dumps(ALARM), 1)
+                assert not photos
+            finally:
+                old.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("uploaded", [True, False])
+def test_deadlines_drop_unused_tickets_and_unconfirmed_pictures(
+    monkeypatch: pytest.MonkeyPatch, uploaded: bool
+) -> None:
+    monkeypatch.setattr(_pictures, "REPORT_TIMEOUT" if uploaded else "UPLOAD_TIMEOUT", 0.0)
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            assert await _post(port, _http(_form(ticket))) == (200 if uploaded else 403)
+            await _send(camera, REPORT, 1, json.dumps(ALARM), 1)
+            assert not photos
+
+    asyncio.run(scenario())
+
+
+def test_off_loop_validation_cannot_outlive_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    entered, release = threading.Event(), threading.Event()
+    decrypt = _pictures.decrypt_image_block
+
+    def slow(blob: bytes, password: str) -> bytes:
+        entered.set()
+        assert release.wait(4)
+        return decrypt(blob, password)
+
+    monkeypatch.setattr(_pictures, "decrypt_image_block", slow)
+
+    async def scenario() -> None:
+        async with _camera(lambda _: pytest.fail("unexpected picture")) as (server, camera, port):
+            ticket = await _request(camera)
+            request = _http(_form(ticket))
+            task = asyncio.create_task(_post(port, request))
+            try:
+                assert await asyncio.to_thread(entered.wait, 2)
+                assert await _post(port, request) == 403
+                await _send(camera, REPORT, 1, json.dumps(ALARM), 1)
+                server.remove_device(SERIAL)
+            finally:
+                release.set()
+            assert await task == 409
+
+    asyncio.run(scenario())
+
+
+def test_callback_failure_is_private_and_das_survives(caplog: pytest.LogCaptureFixture) -> None:
+    def fail(picture: AlarmPicture) -> None:
+        raise RuntimeError("private error", picture.jpeg, PASSWORD, picture.file_id)
+
+    async def scenario() -> None:
+        async with _camera(fail) as (server, camera, port):
+            ticket = await _request(camera)
+            assert await _post(port, _http(_form(ticket))) == 200
+            await _send(camera, REPORT, 5, json.dumps(ALARM), 1)
+            assert server.state(SERIAL).connected
+            assert "on_picture callback failed" in caplog.text
+            for value in (ticket, REF, PASSWORD, "private"):
+                assert value not in caplog.text
+
+    asyncio.run(scenario())
+
+
+def test_next_motion_gets_new_ticket_and_ids() -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
+            first = await _request(camera)
+            assert await _post(port, _http(_form(first))) == 200
+            await _send(camera, REPORT, 40, json.dumps(ALARM), 1)
+            now += 1
+            ref = REF.replace("1320", "1321")
+            second = await _request(camera, 41, ref)
+            assert first != second
+            assert await _post(port, _http(_form(first))) == 403
+            metadata = json.dumps(META | {"alarmId": ref}).encode()
+            file_id = ref + "-2-1"
+            body = _form(second, meta=metadata, changes={"x:fileid": file_id.encode()})
+            assert await _post(port, _http(body)) == 200
+            await _send(camera, REPORT, 42, json.dumps(ALARM).replace(REF, ref), 1)
+            assert [p.file_id for p in photos] == [FILE_ID, file_id]
+
+    asyncio.run(scenario())
+
+
+def test_stop_closes_incomplete_post_and_listener() -> None:
+    async def scenario() -> None:
+        async with _camera(lambda _: pytest.fail("unexpected picture")) as (server, camera, port):
+            ticket = await _request(camera)
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                writer.write(_http(_form(ticket))[:-50])
+                await writer.drain()
+                await _send(camera, REQUEST, 35, json.dumps(EARLY), 1)
+                await server.stop()
+                assert not await reader.read()
+                with pytest.raises(OSError):
+                    await asyncio.open_connection("127.0.0.1", port)
+            finally:
+                writer.close()
+
+    asyncio.run(scenario())

@@ -1,4 +1,4 @@
-"""Passive, authenticated camera DAS events. Never process upload instructions."""
+"""Recognize camera DAS observations independently of picture permissions."""
 
 from __future__ import annotations
 
@@ -22,6 +22,14 @@ def _one(value: object) -> bool:
 
 
 def camera_event(publish: DevicePublish, serial: str) -> CameraEvent | None:
+    """Extract the public observation without retaining the wire metadata."""
+    parsed = parse_event(publish, serial)
+    return parsed[0] if parsed else None
+
+
+def parse_event(
+    publish: DevicePublish, serial: str
+) -> tuple[CameraEvent, dict[str, object]] | None:
     """Recognize only the observed motion forms on this camera's current connection."""
     if (
         publish.topic not in EVENT_TOPICS
@@ -34,26 +42,27 @@ def camera_event(publish: DevicePublish, serial: str) -> CameraEvent | None:
         data = parse_camera_json(publish.body.decode("utf-8"))
     except ValueError:
         return None
-    if (
-        not isinstance(data, dict)
-        or data.get("devSerial") != serial
-        or (channel := event_channel(data.get("channel"))) is None
-    ):
+    if not isinstance(data, dict):
         return None
     if publish.topic == UPLOAD_REQUEST:
         if (
-            data.keys()
+            data.get("devSerial") != serial
+            or (channel := event_channel(data.get("channel"))) is None
+            or data.keys()
             != {"devSerial", "channel", "businessType", "eventType", "picNum", "returnMode"}
             or data["eventType"] != "motiondetect"
             or not all(_one(data[key]) for key in ("businessType", "picNum", "returnMode"))
         ):
             return None
-        return CameraEvent(serial, channel, "motion", "upload_request")
+        return CameraEvent(serial, channel, "motion", "upload_request"), data
 
-    return _alarm_report(data, serial, channel)
+    event = alarm_report(data, serial)
+    return (event, data) if event else None
 
 
-def _alarm_report(data: dict[str, object], serial: str, channel: int) -> CameraEvent | None:
+def alarm_report(data: dict[str, object], serial: str) -> CameraEvent | None:
+    if data.get("devSerial") != serial or (channel := event_channel(data.get("channel"))) is None:
+        return None
     # A report stands alone. Neither a nearby request nor a picture is required.
     reference = motion_reference(data.get("alarmId"), serial, channel)
     stamp = event_time(data.get("timestamp"), separator="T")

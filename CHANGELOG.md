@@ -11,6 +11,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
   Distinguish provisional picture requests from alarm reports without
   enabling commands, replying to upload requests or changing device state.
+- Opt in to [original motion JPEGs](docs/selfhosted.md#receiving-original-alarm-pictures)
+  on the self-hosted server. A separate listener, per-camera permission and
+  image password enable a one-use upload and matching alarm callback.
 - Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
   for password login, refresh and Channel-99 registration. Select the login form
   from the app's three rollout flags and support explicitly requested trusted-device

@@ -9,6 +9,9 @@ See [the self-hosted server guide](../../docs/selfhosted.md).
 | `codec.py` | Pure frame builders/parsers: full and fast authentication, DAS redirect, MQTT packets, device XML |
 | `diagnostics.py` | [Offline camera route and payload inspection](../../docs/selfhosted.md#inspecting-camera-captures-offline), without values or device state |
 | `server.py` | `SelfHostedServer`: public methods, listeners, handshakes and message dispatch |
+| `_events.py` | Normalize passive camera observations independently of media permissions |
+| `_pictures.py` | One-use motion picture replies, multipart validation, decryption and alarm correlation |
+| `_picture_http.py` | [Optional picture listener](../../docs/selfhosted.md#receiving-original-alarm-pictures) configuration and bounded HTTP/1.1 requests |
 | `_policy.py` | [Device categories and explicit per-device command grants](../../docs/selfhosted.md#per-device-capabilities), separate from observed features |
 | `_commands.py` | Request/reply topics, wire versions, reply decoders and per-device switch routing |
 | `_session.py` | Per-device command queue, active connection, pending reply and deadline |

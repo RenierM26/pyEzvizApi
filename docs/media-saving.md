@@ -41,7 +41,7 @@ The camera returned an empty JPEG capability response but supported the actual
 capture. Neither observation establishes support on other devices.
 
 **Motion timing:** `capture_jpeg()` takes a fresh still. It does not retrieve
-the [original alarm picture](selfhosted.md#original-alarm-picture-air-husky-hardware-test).
+the [original alarm picture](selfhosted.md#receiving-original-alarm-pictures).
 Request the still on the earliest relevant event rather than waiting for
 image upload or push delivery. Coalesce overlapping requests per camera and
 channel instead of queuing stale captures. The times above measure function

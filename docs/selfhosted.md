@@ -294,6 +294,46 @@ The server handles no media and keeps
 routes. The [Channel-99 helper](channel99.md#reading-motion-notifications)
 produces the same event type independently.
 
+### Motion pictures and fresh local stills
+
+In one cloud-connected Air Husky exchange, the camera asked for one picture
+destination (`4103`). The matching `4104` response arrived 179 ms later with
+an event ID and signed HTTPS upload details. The separate `4101` alarm
+arrived 2,059 ms after the request. It contained metadata for a single JPEG,
+not the image. Its `recordUrl` matched the **picture ID**, not a playback
+URL. No separate video destination was present. This broker trace cannot
+establish that the upload succeeded or that a local URL would work.
+
+If a **new** still is useful, a trusted application can call
+[`capture_jpeg()`](media-saving.md#one-local-jpeg-without-a-stream) on a
+separately configured LAN client. This is an explicit camera operation,
+not a permission granted by the MQTT policy. The server never initiates
+it. The [application example](../examples/motion_still.py) accepts only
+`upload_request` for the configured serial and channel. It skips overlapping
+requests and drops a request if its worker starts more than 250 ms late
+by default. That budget is an example, not a device interval.
+
+From the source checkout, supply a dedicated LAN client (`camera`) and a
+short async consumer. Pass the callback instead of `handle_event` above:
+
+```python
+from examples.motion_still import MotionStill
+
+
+async def receive(jpeg: bytes, wait_ms: float, total_ms: float) -> None:
+    print(f"{len(jpeg)} bytes; worker wait {wait_ms:.1f} ms; total {total_ms:.1f} ms")
+
+
+stills = MotionStill(camera, receive, channel=1)
+# Pass on_event=stills.on_event when constructing SelfHostedServer.
+# After stopping event intake, await stills.close() on the same event loop.
+```
+
+The example discards images after delivery. Monitor `busy`, `expired`,
+`failed` and `delivered` on the handler. The total runs from callback to
+bytes, not from physical motion to exposure. The event callback and LAN
+capture were tested separately on hardware and together on loopback.
+
 ## Opt-in camera status LED
 
 To add a camera to a running server:

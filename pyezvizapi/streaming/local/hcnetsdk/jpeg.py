@@ -4,6 +4,7 @@ from pyezvizapi.exceptions import PyEzvizError
 
 CAPTURE_JPEG_COMMAND = 0x30009
 MAX_JPEG_BYTES = 2 * 1024 * 1024
+_SEQUENTIAL_SCAN = b"\x00\x3f\x00"  # Ss=0, Se=63, Ah=Al=0
 
 
 def jpeg_request(channel: int) -> bytes:
@@ -13,27 +14,49 @@ def jpeg_request(channel: int) -> bytes:
     return channel.to_bytes(4, "big") + b"\x00\xff\x00\x01"
 
 
+def _frame_components(frame: bytes) -> frozenset[int]:
+    """Read the component IDs from an 8-bit frame with explicit dimensions."""
+    if (
+        len(frame) < 9
+        or frame[0] != 8
+        or not any(frame[1:3])
+        or not any(frame[3:5])
+        or not 1 <= frame[5] <= 4
+        or len(frame) != 6 + 3 * frame[5]
+        or len(ids := frozenset(frame[6::3])) != frame[5]
+    ):
+        raise PyEzvizError("Invalid baseline JPEG frame")
+    return ids
+
+
 def _scan_start(data: bytes) -> int:
     """Skip length-delimited metadata (which may contain a thumbnail) and tables."""
     pos = 2
-    frame = False
+    components: frozenset[int] = frozenset()
     while pos + 4 <= len(data) and data[pos] == 0xFF:
-        if data[pos + 1] == 0xFF:  # Marker fill.
+        marker = data[pos + 1]
+        if marker == 0xFF:  # Marker fill.
             pos += 1
             continue
-        marker = data[pos + 1]
         length = int.from_bytes(data[pos + 2 : pos + 4], "big")
         end = pos + 2 + length
-        if length < 2 or end > len(data) or marker < 0xC0 or 0xD0 <= marker <= 0xD9:
+        if length < 2 or end > len(data):
             break
-        if marker == 0xC0:  # SOF0, as observed on the Husky.
-            if frame or length < 11 or length != 8 + 3 * data[pos + 9]:
-                break
-            frame = True
-        if marker == 0xDA:  # SOS
-            if not frame or length < 8 or length != 6 + 2 * data[pos + 4]:
+        if marker == 0xC0 and not components:  # SOF0
+            components = _frame_components(data[pos + 4 : end])
+        elif marker == 0xDA and components:  # One sequential scan covering the frame.
+            scan = data[pos + 4 : end]
+            if (
+                len(scan) != 4 + 2 * len(components)
+                or scan[0] != len(components)
+                or frozenset(scan[1:-3:2]) != components
+                or scan[-3:] != _SEQUENTIAL_SCAN
+            ):
                 break
             return end
+        elif marker not in (0xC4, 0xDB, 0xDD, 0xFE) and not 0xE0 <= marker <= 0xEF:
+            # Only Huffman/quantization tables, restart intervals, comments and APPn.
+            break
         pos = end
     raise PyEzvizError("Invalid or unsupported JPEG frame header")
 

@@ -18,6 +18,13 @@ unlock with opening, and closing again. Those letters compare **whole
 objects**. The actual key and changed members are unknown. Nearby callbacks
 without an attributable serial cannot be assigned to this lock by timing.
 
+In a [150-second test on `57598a5`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7737163328)
+the SDK delivered one unattributed family-4 callback with 14 tail fields
+and no `devStatus` callback. The app recorded an indoor opening. The older
+decoder left family 4 opaque, so the summary cannot tell us whether the
+last field was populated or which device sent the message. Neither the
+timing nor the field count establishes attribution.
+
 **Android reference, not a capture.** In mainland `com.videogo` 7.9.9.261119,
 `PushDeviceControl.handleDeviceStatusMessage` reads v3 `lock_status`
 members independently: `door` → `dlDoor`, `lock` → `dlLock` and `signal` →
@@ -32,6 +39,21 @@ The general door-lock history screen labels `openType=4` as face and
 `openType=5` as indoor opening. The VideoLock-specific adapter does not
 explicitly label those two. They are not established Channel-99 event
 codes. Likewise, the app's `app_package_watch` feature is not a push code.
+
+### System messages
+
+In `AnalyzePushMessageManager`, mainland `analysSystemMsgV2` extends
+`analyzSystemMsg`: slot 1 is the alarm type and slot 13 the subtype.
+Slot 14 can carry a serial and an analysis type. Android tests substrings
+then reads the second and fourth pipe-separated segments; the
+[SDK](channel99.md#family-4-system-messages) requires the exact keys in
+those positions. International `com.ezviz` 7.6.9.1104 instead builds a
+lowercase key map from slot 14, reading `dev` and a possible type override
+(`type`). The SDK rejects duplicate device keys rather than picking a winner.
+
+Mainland `AlarmType.OPEN_DOOR_MSG` is `10069`. This is a candidate for
+comparison, **not** a code observed in the Y3000FVX callback. The Android
+receiver dispatches device status separately from these system messages.
 
 ## H9c
 

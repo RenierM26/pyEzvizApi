@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Decode [Channel-99 system messages](docs/channel99.md#family-4-system-messages)
+  with an embedded device serial. Keep ambiguous messages unattributed and
+  expose regional codes without inferring door or lock state.
 - Decode Channel-99 device updates and call fields by account region,
   expose alarm ID aliases only on mainland accounts and support
   [call status updates](docs/intercom.md#call-updates)

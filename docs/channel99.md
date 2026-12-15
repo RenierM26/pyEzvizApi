@@ -402,6 +402,7 @@ from `pyezvizapi.constants` and pass `profile=MAINLAND_CHANNEL99_PROFILE`.
 | --- | --- | --- |
 | 1: alarm | Existing alarm keys, `customerType` (8) and `subType` (19) | Same, plus `alarmId` (10), `analysisType` (13), `analysisResult` (14) and `alarmFileId` (15) |
 | 3: device update | Code (1), time (2), serial (3), channel (4, see below), numeric `subType` (6) | Same first four fields, numeric `subType` (5) and `calling_type` (7) |
+| 4: system message | Type (1), subtype (13), named `dev` and `type` in metadata (14) | Same type and subtype slots; positional `dev` and `smartType` in metadata (14) |
 | 14: call | `calling_type` (4), `calling_id` (5), `calling_status` (6), `analysis_type` (10), `custom_info` (15) | Same call fields, but `custom_info` is at 14 |
 
 **Alarms.** Mainland aliases are added alongside the existing `file_id`,
@@ -423,7 +424,7 @@ family 14. Call IDs and statuses are not alarm IDs and codes. Neither a
 call nor a device update automatically creates a ring event.
 
 JSON objects and JSON-encoded objects stay objects. Unsupported CSV families,
-unrecognized device layouts and Beans View family 3 messages retain only
+unrecognized device layouts and Beans View families 3 and 4 retain only
 `channel_type` and `raw_fields`.
 
 Offline synthetic encrypted `/9000/1` frames exercise framing, decryption,
@@ -434,6 +435,31 @@ identity, credential persistence, subscriptions and acknowledgement policy are
 unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
+
+### Family 4 system messages
+
+A system message is not a family-1 alarm or a JSON `devStatus` report. The SDK
+keeps `channel_type="4"` and the private `raw_fields` list. Slot 14 is
+`raw_fields[13]` because the list excludes the family. An empty final slot
+still counts toward the Python list length.
+
+With a numeric type and one valid embedded `dev` (1–32 ASCII letters or
+digits), the decoder adds `device_serial`, `system_event_code` (the original
+slot-1 alarm type) and, when numeric, `subType`. It splits slot 14 on `|`:
+
+- **Mainland:** Require `dev=` in the second segment. Read numeric
+  `smartType=` only from the fourth segment as `smart_type`.
+- **International:** Look up keys case-insensitively in any order. A numeric
+  `type=` is kept separately as `metadata_type`, not substituted for the
+  original code. Do not infer a mainland smart type.
+
+Missing, duplicate, misplaced or invalid device keys leave the CSV message
+opaque. A valid system message can replace the latest cached message for
+that device. An outer `deviceSerial` cannot supply a missing serial; if it
+contradicts the embedded one, the callback still runs but the MQTT client
+does not cache that message. Use the [summary](#summarizing-a-test-callback)
+to check attribution. No code here establishes a door opening, unlock
+method, bolt position or package detection.
 
 ### Summarizing a test callback
 
@@ -485,6 +511,12 @@ summary = summarize_notification(payload, target_serial=target_serial, include_s
   message family or `x-type` may be shown (otherwise `other`), along with
   `opaque_tail_length` for raw fields (32 means 32 or more). No event codes
   or property details are included. Never infer a device from timing.
+- **Family 4:** For a match, `include_structure=True` adds
+  `system_event_code`, `subType`, `smart_type` and `metadata_type`.
+  Missing or out-of-range codes appear as `None`. For an unattributed
+  message with a valid numeric type and a slot 14, `has_system_metadata`,
+  `has_dev_key` and `has_smart_type_key` indicate presence only. They do
+  not mean the fields are valid or in the right position.
 - **Matching `devStatus`:** Check `version`, `has_domain`, `has_local_index`,
   `lock_status_key` and `lock_feature` (the exact pair
   `DoorLockCtrl/DoorLockStatus`). These are hints, not a property identity.
@@ -659,6 +691,14 @@ keys, including domain-qualified keys, become `other`. Inspect the
 event locally to identify a new key. The logger omits topics, serials, raw
 values, message timestamps and request IDs. Do not enable general MQTT
 debug logging when collecting a redacted trace.
+
+If a status report appears missing, start after
+`listener.get_push_diagnostics()["state"]` becomes `"connected"`. Check the
+state and `attempts` count again at the end to spot reconnects. Compare the
+number of `notification family=devStatus` records with the number of
+`devStatus` callbacks **before** device filtering. This trace runs after
+decoding, before callback dispatch. A system message does not imply a
+corresponding property update. Share counts, not the logs.
 
 Binary messages under domain `9000`, commands `0x6000` through `0x6fff`,
 have a separate path. A 56-byte header declares two segment lengths; the

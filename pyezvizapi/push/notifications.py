@@ -1,8 +1,8 @@
 """Pure EZVIZ notification decoding, independent of MQTT lifecycle and credentials.
 
 Android AnalyzePushMessageManager dispatches JSON ext, CSV alarms (1),
-device messages (3) and calls (14) separately. Historical alarm names remain compatibility
-aliases, not evidence that every notification uses the same positional schema.
+device messages (3), system messages (4) and calls (14) separately. Historical
+alarm names remain compatibility aliases, not a shared positional schema.
 """
 
 from __future__ import annotations
@@ -134,6 +134,53 @@ def _device_message(parts: list[str], *, mainland: bool) -> dict[str, Any]:
     return result
 
 
+def _unsigned_code(value: object) -> int | None:
+    """Accept nonnegative Android integer codes, including digit strings and zero."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
+        value = int(value)
+    return value if type(value) is int and 0 <= value < 2**31 else None
+
+
+def _metadata_value(fields: list[str], name: str, *, position: int | None = None) -> str | None:
+    """Read a unique key, requiring exact case and position on mainland."""
+    result = None
+    expected = name.lower()
+    for index, part in enumerate(fields):
+        key, sep, value = part.partition("=")
+        if key.lower() != expected:
+            continue
+        if not sep or result is not None:
+            return None
+        if position is not None and (index != position or key != name):
+            return None
+        result = value
+    return result
+
+
+def _system_message(parts: list[str], *, mainland: bool) -> dict[str, Any]:
+    """Attribute family 4 only with an explicit, unambiguous slot-14 dev field."""
+    result: dict[str, Any] = {"channel_type": parts[0], "raw_fields": parts[1:]}
+    if len(parts) <= 14 or not parts[14]:
+        return result
+    code = _unsigned_code(parts[1])
+    fields = parts[14].split("|")
+    # Mainland checks for a substring and then reads a positional value.
+    # Require the actual key too: another field can contain the text "dev".
+    serial = _metadata_value(fields, "dev", position=1 if mainland else None)
+    if code is None or not serial or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
+        return result
+    result.update(device_serial=serial, system_event_code=code)
+    if (subtype := _unsigned_code(parts[13])) is not None:
+        result["subType"] = subtype
+    if mainland:
+        if (smart := _unsigned_code(_metadata_value(fields, "smartType", position=3))) is not None:
+            result["smart_type"] = smart
+    elif (kind := _unsigned_code(_metadata_value(fields, "type"))) is not None:
+        # International Android uses this as a display override. Keep both codes.
+        result["metadata_type"] = kind
+    return result
+
+
 def _decode_ext(value: str, profile: Channel99Profile) -> dict[str, Any]:
     if value.lstrip().startswith("{"):
         # The app also dispatches JSON control/event ext objects; never split
@@ -162,6 +209,8 @@ def _decode_ext(value: str, profile: Channel99Profile) -> dict[str, Any]:
         return result
     if parts[0] == "3" and (mainland or profile is ANDROID_PROFILE):
         return _device_message(parts, mainland=mainland)
+    if parts[0] == "4" and (mainland or profile is ANDROID_PROFILE):
+        return _system_message(parts, mainland=mainland)
     if parts[0] == "14":
         result = _fields(parts, _CALL_FIELDS, _CALL_INT_FIELDS)
         if mainland:
@@ -228,6 +277,18 @@ def _unattributed_structure(ext: Mapping[str, Any]) -> _Summary:
     tail = ext.get("raw_fields")
     if isinstance(tail, list):
         result["opaque_tail_length"] = min(len(tail), 32)
+        if (
+            result.get("channel_type") == 4
+            and len(tail) >= 14
+            and _unsigned_code(tail[0]) is not None
+            and isinstance(tail[13], str)
+        ):
+            # raw_fields omits the family. Never emit the values or arbitrary keys.
+            metadata = tail[13]
+            keys = {part.partition("=")[0].lower() for part in metadata.split("|") if "=" in part}
+            result["has_system_metadata"] = bool(metadata)
+            result["has_dev_key"] = "dev" in keys
+            result["has_smart_type_key"] = "smarttype" in keys
     if "x-type" in ext:
         kind = ext["x-type"]
         result["x-type"] = kind if kind in _KNOWN_KINDS else "other"
@@ -277,8 +338,8 @@ def summarize_notification(
     if ext.get("device_serial", ext.get("deviceSerial")) != target_serial:
         return {"target": "other_device"}
 
-    result = {"target": "match"}
     if "x-type" in ext:
+        result = {"target": "match"}
         kind = ext["x-type"]
         result["x-type"] = (
             kind if kind == "devStatus" or (include_structure and kind in _KNOWN_KINDS) else "other"
@@ -286,8 +347,13 @@ def summarize_notification(
         if include_structure and kind == "devStatus":
             result.update(_status_structure(ext))
         return result
+    return _csv_summary(ext, include_structure=include_structure)
+
+
+def _csv_summary(ext: Mapping[str, Any], *, include_structure: bool) -> _Summary:
+    """Project only bounded codes for a previously matched device."""
     family = _diagnostic_code(ext.get("channel_type"))
-    result["channel_type"] = family
+    result: _Summary = {"target": "match", "channel_type": family}
     if family == 1:
         result["alert_type_code"] = _diagnostic_code(ext.get("alert_type_code"))
         result["subType"] = _diagnostic_code(ext.get("subType"))
@@ -296,6 +362,9 @@ def summarize_notification(
     elif family == 3:
         result["device_event_code"] = _diagnostic_code(ext.get("device_event_code"))
         result["calling_type"] = _diagnostic_code(ext.get("calling_type"))
+    elif family == 4 and include_structure:
+        for key in ("system_event_code", "subType", "smart_type", "metadata_type"):
+            result[key] = _diagnostic_code(ext.get(key))
     elif family == 14:
         for key in ("calling_type", "calling_status", "analysis_type"):
             result[key] = _diagnostic_code(ext.get(key))
@@ -405,13 +474,6 @@ class LockStatusEvent:
     signal: int | None = field(default=None, repr=False)
 
 
-def _lock_code(value: object) -> int | None:
-    """Accept nonnegative Android integer codes, including digit strings and zero."""
-    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
-        value = int(value)
-    return value if type(value) is int and 0 <= value < 2**31 else None
-
-
 def normalize_lock_status_event(payload: Mapping[str, Any]) -> LockStatusEvent | None:
     """Extract the v3 lock_status members read by Android PushDeviceControl.
 
@@ -427,7 +489,7 @@ def normalize_lock_status_event(payload: Mapping[str, Any]) -> LockStatusEvent |
         or not isinstance(event.value, Mapping)
     ):
         return None
-    door, lock, signal = (_lock_code(event.value.get(key)) for key in _LOCK_MEMBERS)
+    door, lock, signal = (_unsigned_code(event.value.get(key)) for key in _LOCK_MEMBERS)
     if door is None and lock is None and signal is None:
         return None
     return LockStatusEvent(event.serial, event.channel, door, lock, signal)

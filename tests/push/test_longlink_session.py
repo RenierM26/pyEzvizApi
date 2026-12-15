@@ -879,3 +879,58 @@ def test_unattributed_callback_before_lock_report_stays_unattributed(mainland: b
     assert report == {"ext": ext}
     assert normalize_lock_status_event(report) == LockStatusEvent("LOCK", 0, door=0, signal=7)
     broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("mainland", [True, False])
+def test_system_message_identity_and_following_status(mainland: bool) -> None:
+    token = {"username": "test"}
+    if mainland:
+        token.update(brand="ezviz-cn", api_url="api.ys7.com")
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    prefix = ",".join(["4", "10069", "private-time", *([""] * 10), "7", ""])
+    metadata = "type=2701|dev=LOCK|pic=0|smartType=9"
+    report = {
+        "x-type": "devStatus",
+        "deviceSerial": "LOCK",
+        "version": "v3",
+        "key": "lock_status",
+        "localIndex": "0",
+        "value": {"door": 0},
+    }
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        unattributed: list[dict[str, object]] = [
+            {"ext": prefix + metadata, "deviceSerial": "OTHER"},
+            {"ext": prefix + metadata + "|dev=OTHER"},
+            {"ext": prefix, "deviceSerial": "LOCK"},
+        ]
+        for seq, msg in enumerate(unattributed, 1):
+            conn._receive(broker, _notification_message(seq, msg), KEY)
+            assert not sdk.messages_by_device
+            assert summarize_notification(received[-1], target_serial="LOCK") == {
+                "target": "unattributed"
+            }
+        conn._receive(
+            broker,
+            _notification_message(
+                4,
+                {
+                    "ext": prefix + metadata,
+                    "deviceSerial": "LOCK",
+                    "brand": "ezviz" if mainland else "ezviz-cn",
+                },
+            ),
+            KEY,
+        )
+        assert sdk.messages_by_device == {"LOCK": received[3]}
+        summary = summarize_notification(received[3], target_serial="LOCK", include_structure=True)
+        assert summary["system_event_code"] == 10069
+        assert summary["smart_type"] == (9 if mainland else None)
+        assert summary["metadata_type"] == (None if mainland else 2701)
+        conn._receive(broker, _notification_message(5, {"ext": json.dumps(report)}), KEY)
+        assert len(received) == 5
+        assert normalize_lock_status_event(received[-1]) == LockStatusEvent("LOCK", 0, door=0)
+        assert sdk.messages_by_device == {"LOCK": {"ext": report}}
+    broker.publish.assert_not_called()

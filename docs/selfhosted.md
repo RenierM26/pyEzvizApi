@@ -307,13 +307,14 @@ could not confirm delivery of the image.
 
 #### Original alarm picture: Air Husky hardware test
 
-In a separate test, an Air Husky sent its **original alarm picture** to a
-local HTTPS receiver. A test controller supplied the upload instructions.
-That test used a separate prototype, not the SDK implementation below.
-The SDK's `on_event` callback still observes events, not image bytes.
+An Air Husky sent its **original alarm picture** to a local HTTPS receiver
+in two separate tests: first with a prototype controller, then with the
+SDK. The SDK's `on_event` callback observes events, not image bytes.
 
 Times below start at receipt of the camera's channel-1 `2000/4103` request,
 not at physical motion or exposure.
+
+**Prototype controller:**
 
 | Elapsed | Observation |
 | ---: | --- |
@@ -336,6 +337,24 @@ the buffer rejected this valid image. Parsing the JPEG through its end
 marker and excluding only the alignment bytes yielded identical decoded
 pixels (768 × 432). Do not strip a fixed number of bytes or search for the
 first end marker: JPEG metadata can contain a thumbnail.
+
+**SDK receiver:** In a second test with [the SDK at `b295b9e`](https://github.com/RenierM26/pyEzvizApi/commit/b295b9e5186476272c8d5ba25b771da1e31f495d),
+a source-restricted TLS proxy and one-use gate forwarded the checked form
+through a local bridge to the SDK's loopback listener. The SDK issued the
+ticket, validated the upload and determined the HTTP response.
+
+| Elapsed | Observation |
+| ---: | --- |
+| 1 ms | The SDK queued the `4104` upload instructions. |
+| 1,207 ms | The bridge received the complete upload. |
+| 1,220 ms | The SDK accepted the upload (HTTP 200). |
+| 1,295 ms | The camera's `4101` alarm arrived. |
+| 1,296 ms | Both IDs matched and `on_picture` received the confirmed JPEG. |
+
+The frame was 768 × 432 and all 31,120 bytes belonged to the JPEG; there
+was **no alignment suffix** this time. This verified one proxy-backed SDK
+exchange and JPEG framing, not direct camera-to-Python TLS, independent
+pixel decoding or sustained delivery across reconnects.
 
 #### Receiving original alarm pictures
 
@@ -398,7 +417,10 @@ server = SelfHostedServer(
   the first form field; the **12-second** budget includes upload and
   validation. Image IDs use the listener's timezone (default UTC) and have
   one-second resolution. Overlapping requests and repeats of the same ID
-  do not get a second ticket.
+  do not get a second ticket. Once the key is claimed, a rejected or
+  truncated upload spends the key but frees the slot immediately. A new
+  motion with a different ID need not wait out the upload deadline.
+  An invalid key cannot cancel another upload.
 - An empty HTTP 200 means the encrypted upload passed metadata, password
   label, decryption and standalone baseline JPEG checks. The receiver checks
   frame dimensions, referenced quantization and Huffman tables, and a single
@@ -424,6 +446,27 @@ metadata fields and a `pic` file part. The LC1C also has a conditional
 `x:crypt=4` path. The listener accepts only the verified `x:crypt=3` upload
 with `crypt=1` in the matching alarm. These values belong to different
 messages. Similar form fields do not establish LC1C compatibility.
+
+#### Run the original-picture example
+
+From a source checkout with the SDK installed, configure the local TLS
+proxy above and supply `CAMERA_SERIAL`, `CAMERA_VERIFICATION_CODE` and
+`CAMERA_IMAGE_PASSWORD` through a private environment, not command-line
+arguments. Use the server's own private IPv4 address, the dedicated upload
+hostname and the **camera's** timezone, for example:
+
+```sh
+python examples/alarm_pictures.py --host 192.168.10.20 --hostname pictures.example.org --timezone Africa/Johannesburg
+```
+
+[The example](../examples/alarm_pictures.py) binds LBS/DAS on ports
+8666/8820 and the proxy backend on `127.0.0.1:8443`. It does not configure
+network routes, initiate a camera connection, or save photos. Only a
+confirmed picture reaches `consume()`, which prints dimensions and byte
+count. Replace it with a bounded consumer if needed. One picture can be
+in the worker and one waiting; further arrivals are dropped rather than
+blocking DAS. Ctrl+C closes the listeners, discards queued work and lets
+the current worker finish. This is not a durable queue.
 
 #### Requesting a fresh still
 

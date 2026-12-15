@@ -301,8 +301,42 @@ destination (`4103`). The matching `4104` response arrived 179 ms later with
 an event ID and signed HTTPS upload details. The separate `4101` alarm
 arrived 2,059 ms after the request. It contained metadata for a single JPEG,
 not the image. Its `recordUrl` matched the **picture ID**, not a playback
-URL. No separate video destination was present. This broker trace cannot
-establish that the upload succeeded or that a local URL would work.
+URL. No separate video destination was present. The broker trace alone
+could not confirm delivery of the image.
+
+#### Original alarm picture: Air Husky hardware test
+
+In a separate test, an Air Husky sent its **original alarm picture** to a
+local HTTPS receiver. A test controller supplied the upload instructions.
+Neither component is part of `SelfHostedServer`: its callback observes
+events, not image bytes.
+
+Times below start at receipt of the camera's channel-1 `2000/4103` request,
+not at physical motion or exposure.
+
+| Elapsed | Observation |
+| ---: | --- |
+| 0 ms | The camera requested a picture destination. |
+| 9 ms | The controller replied with `2000/4104` and a one-use HTTPS destination. |
+| 954 ms | The validator received the complete multipart upload. |
+| 997 ms | The camera's `2000/4101` alarm report matched the upload. |
+
+The receiver validated the picture and returned HTTP 200 with an empty
+body **before** the alarm report arrived. The controller matched the
+`4104` event ID (`eventId`) to `4101.alarmId` and the picture ID (`fileId`)
+to `4101.capturePictures[0].fileid`. The channel and timestamp also matched
+the upload metadata. This one exchange does not show that every camera
+requires a successful upload before reporting an alarm.
+
+The encrypted file was 26,592 bytes. After decryption, the form's `x:length`
+matched the full 26,528 bytes: a 26,525-byte baseline JPEG plus three bytes
+of four-byte alignment. Requiring the JPEG end marker at the very end of
+the buffer rejected this valid image. Parsing the JPEG through its end
+marker and excluding only the alignment bytes yielded identical decoded
+pixels (768 × 432). Do not strip a fixed number of bytes or search for the
+first end marker: JPEG metadata can contain a thumbnail.
+
+#### Requesting a fresh still
 
 If a **new** still is useful, a trusted application can call
 [`capture_jpeg()`](media-saving.md#one-local-jpeg-without-a-stream) on a

@@ -40,8 +40,9 @@ distinct, independently decoded 768 × 432 stills in 217–343 ms including logi
 The camera returned an empty JPEG capability response but supported the actual
 capture. Neither observation establishes support on other devices.
 
-**Motion timing:** a still requested after an alert is not the original alarm
-picture. Request it on the earliest relevant event rather than waiting for
+**Motion timing:** `capture_jpeg()` takes a fresh still. It does not retrieve
+the [original alarm picture](selfhosted.md#original-alarm-picture-air-husky-hardware-test).
+Request the still on the earliest relevant event rather than waiting for
 image upload or push delivery. Coalesce overlapping requests per camera and
 channel instead of queuing stale captures. The times above measure function
 calls, not exposure time or latency from motion.

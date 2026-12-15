@@ -7,12 +7,22 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
+  and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
+  Distinguish provisional picture requests from alarm reports without
+  enabling commands, replying to upload requests or changing device state.
+- Opt in to [original motion JPEGs](docs/selfhosted.md#receiving-original-alarm-pictures)
+  on the self-hosted server. A separate listener, per-camera permission and
+  image password enable a one-use upload and matching alarm callback.
 - Add an opt-in [mainland China account profile](docs/channel99.md#mainland-china-accounts)
   for password login, refresh and Channel-99 registration. Select the login form
   from the app's three rollout flags and support explicitly requested trusted-device
   codes in the Python API. A [live Y3000FVX test](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362)
   confirmed explicit v3 login and Channel-99 callbacks. Doorbell and package
   events remain unverified.
+- Capture a [single JPEG over the LAN](docs/media-saving.md#one-local-jpeg-without-a-stream)
+  with `HcNetSdkPurePythonClient.capture_jpeg()`. No preview, cloud call, vendor
+  library or optional media package is needed. Verified on Air Husky.
 - Add a [self-hosted LBS/DAS server](docs/selfhosted.md) that lets `ezDevSDK`
   devices such as the CS-T30 smart plug run without the EZVIZ cloud, using only
   the label serial and verification code.

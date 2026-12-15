@@ -840,7 +840,7 @@ class SelfHostedServer:
             )
             await writer.drain()
         except OSError:
-            pass
+            _LOGGER.debug("Picture connection closed during upload or response")
         finally:
             self._writers.discard(writer)
             close_writer(writer)

@@ -7,7 +7,6 @@ import base64
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta, timezone
-import hashlib
 import json
 import re
 import ssl
@@ -78,12 +77,15 @@ ALIGNED = JPEG + b"\x89ab"
 
 
 def _encrypt(raw: bytes, password: str) -> bytes:
-    def digest(data: bytes) -> bytes:
-        return hashlib.md5(data, usedforsecurity=False).hexdigest().encode()
-
+    # Known wire labels for the two synthetic inputs only. Keep the fixture
+    # independent of the SDK's image password implementation.
+    labels = {
+        PASSWORD: b"82cc69e93dc98e681a4f052e36c50f11",
+        CODE: b"aa37ad52a5a65df39791a95818fb3298",
+    }
     key = password.encode()
     cipher = AES.new(key[:16].ljust(16, b"\0"), AES.MODE_CBC, b"01234567" + bytes(8))
-    return b"hikencodepicture" + digest(digest(key)) + cipher.encrypt(pad(raw, 16))
+    return b"hikencodepicture" + labels[password] + cipher.encrypt(pad(raw, 16))
 
 
 def _form(

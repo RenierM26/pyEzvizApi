@@ -17,6 +17,7 @@ from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
 import pytest
 
+from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.push.longlink import codec as client
 from pyezvizapi.selfhosted import (
     AlarmPicture,
@@ -30,6 +31,7 @@ from pyezvizapi.selfhosted import (
     _pictures,
     codec,
 )
+from pyezvizapi.streaming.local.hcnetsdk.jpeg import jpeg_payload
 from tests.streaming._talk_tls import contexts as contexts  # noqa: PLC0414 - pytest fixture
 
 from ._camera import _send
@@ -68,8 +70,14 @@ def _jpeg(size: int) -> bytes:
         + segment(218, bytes([1, 1, 0, 0, 63, 0]))
         + b"\x3f\xff\xd9"
     )
-    comment = b"private\xff\xd9".ljust(size - len(frame) - 6, b".")
-    return b"\xff\xd8" + segment(254, comment) + frame
+    # Each comment has a two-byte length, even in the large upload cases.
+    remaining = size - len(frame) - 2
+    comments = bytearray()
+    while remaining > 65537:
+        comments += segment(254, b"." * 32764)
+        remaining -= 32768
+    comments += segment(254, b"private\xff\xd9".ljust(remaining - 4, b"."))
+    return b"\xff\xd8" + comments + frame
 
 
 JPEG = _jpeg(26525)
@@ -92,34 +100,38 @@ def _form(
     ticket: str,
     *,
     raw: bytes = ALIGNED,
+    boundary: bytes = b"test",
     password: str = PASSWORD,
     meta: bytes = json.dumps(META).encode(),
     changes: dict[str, bytes] | None = None,
     blob: bytes | None = None,
 ) -> bytes:
     obj = _encrypt(raw, password) if blob is None else blob
+    # Ordinary picture formatter order shared by the two readable builds.
     parts = {
         "key": ticket.encode(),
         "x:crypt": b"3",
-        "x:type": b"JPEG",
-        "x:tinyvideo": b"0",
-        "x:bucket": b"local-alarms",
-        "x:cloudtype": b"31",
-        "x:lifecycle": b"7",
-        "x:fileid": FILE_ID.encode(),
-        "x:businessbox": base64.b64encode(meta),
-        "x:length": str(len(raw)).encode(),
         "x:checksum": obj[16:48],
+        "x:type": b"JPEG",
+        "x:length": str(len(raw)).encode(),
+        "x:fileid": FILE_ID.encode(),
+        "x:tinyvideo": b"0",
+        "x:lifecycle": b"7",
+        "x:cloudtype": b"31",
+        "x:bucket": b"local-alarms",
+        "x:businessbox": base64.b64encode(meta),
         "file": obj,
     }
     parts.update(changes or {})
     form = bytearray()
     for name, value in parts.items():
-        form += b'--test\r\nContent-Disposition: form-data; name="' + name.encode() + b'"'
+        form += (
+            b"--" + boundary + b'\r\nContent-Disposition: form-data; name="' + name.encode() + b'"'
+        )
         if name == "file":
             form += b'; filename="pic"\r\nContent-Type: application/octet-stream'
         form += b"\r\n\r\n" + value + b"\r\n"
-    return bytes(form + b"--test--\r\n")
+    return bytes(form + b"--" + boundary + b"--\r\n")
 
 
 @asynccontextmanager
@@ -187,7 +199,7 @@ async def _request(camera: FakePlug, seq: int = 35, ref: str = REF) -> str:
         "devSerial": SERIAL,
         "eventId": ref,
         "eventType": "motiondetect",
-        "fileSizeLimit": 2 * 1024 * 1024,
+        "fileSizeLimit": 10 * 1024 * 1024,
         "lifeCycle": 7,
         "protocolType": 0,
     }
@@ -201,6 +213,17 @@ def _http(body: bytes) -> bytes:
     return (
         f"POST / HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: {len(body)}\r\n"
         "Content-Type: multipart/form-data; boundary=test\r\n\r\n"
+    ).encode() + body
+
+
+def _camera_http(ticket: str, raw: bytes = ALIGNED) -> bytes:
+    """Recreate the cameras' long multipart boundary and HTTP/1.1 header layout."""
+    boundary = b"------WebKitFormBoundary12345678901458876604029"
+    body = _form(ticket, raw=raw, boundary=boundary)
+    return (
+        f"POST / HTTP/1.1\r\nContent-Length: {len(body)}\r\n"
+        f"Content-Type: multipart/form-data; boundary={boundary.decode()}\r\n"
+        f"Host: {HOST}\r\nConnection: Keep-Alive\r\n\r\n"
     ).encode() + body
 
 
@@ -237,7 +260,7 @@ def test_original_picture_over_https(contexts: tuple[ssl.SSLContext, ssl.SSLCont
             await _send(camera, REQUEST, 35, json.dumps(EARLY), 1)
             await _send(camera, REQUEST, 36, json.dumps(EARLY), 1)
             assert events == [HINT, HINT]
-            post = _http(_form(ticket))
+            post = _camera_http(ticket)
             assert await _post(port, post, client_tls) == 200
             assert not photos
             assert await _post(port, post, client_tls) == 403
@@ -245,6 +268,8 @@ def test_original_picture_over_https(contexts: tuple[ssl.SSLContext, ssl.SSLCont
             await _send(camera, REPORT, 38, json.dumps(ALARM), 1)
             assert len(events) == 3 and events[-1].alarm_ref == REF
             assert photos == [AlarmPicture(events[-1], FILE_ID, JPEG)]
+            assert (photos[0].width, photos[0].height) == (8, 8)
+            assert photos[0].alignment_bytes == 3 and photos[0].declared_length == 26528
             assert "private" not in repr(photos) and SERIAL not in repr(photos)
             assert server.state(SERIAL) == initial
             # Even a different sequence must not reissue the same second-resolution ID.
@@ -269,6 +294,8 @@ def test_exact_jpeg_with_optional_word_alignment(suffix: int) -> None:
             assert await _post(port, _http(data)) == 200
             await _send(camera, REPORT, 50, json.dumps(ALARM), 1)
             assert len(photos) == 1 and photos[0].jpeg == jpeg
+            assert photos[0].alignment_bytes == suffix
+            assert photos[0].declared_length == (300 if suffix else None)
 
     asyncio.run(scenario())
 
@@ -317,6 +344,18 @@ def test_only_a_matching_report_releases_bytes(alter: dict[str, object]) -> None
         lambda t: _form(t, raw=JPEG + b"xx"),
         lambda t: _form(t, raw=JPEG + b"\xff\xd8x"),
         lambda t: _form(t, raw=JPEG + JPEG),
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xdb", b"\xff\xfe")),  # no DQT
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xc4", b"\xff\xfe")),  # no DHT
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xdb\x00C\x00", b"\xff\xdb\x00C\x04")),
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xc4\x00&\x00\x01", b"\xff\xc4\x00&\x00\x02")),
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xc4\x00&\x00", b"\xff\xc4\x00&\x01")),
+        lambda t: _form(t, raw=JPEG.replace(b"\x11\x00\xff\xc4", b"\x01\x00\xff\xc4")),
+        lambda t: _form(t, raw=JPEG.replace(b"\x08\x00\x08\x00\x08", b"\x08\x02\x00\x03\x00")),
+        lambda t: _form(t, raw=JPEG[:-2] + b"\xff\xd0x\xff\xd9"),
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xda", b"\xff\xdd\x00\x03x\xff\xda")),
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xda", b"\xff\xc4\x00\x02\xff\xda")),
+        lambda t: _form(t, raw=JPEG.replace(b"\xff\xda", b"\xff\xc4\x00\x03\x00\xff\xda")),
+        lambda t: _form(t).replace(b'filename="pic"', b'filename="record"'),
         lambda t: _form(t, raw=b"\xff\xd8broken\xff\xd9"),
         lambda t: _form(t, blob=b"not an image"),
         lambda t: _form(t, meta=b'{"status":1,' + json.dumps(META).encode()[1:]),
@@ -329,6 +368,7 @@ def test_only_a_matching_report_releases_bytes(alter: dict[str, object]) -> None
             for change in (
                 {"x:checksum": b"0" * 32},
                 {"x:crypt": b"1"},
+                {"x:crypt": b"4"},  # A different uploader mode, not this image envelope.
                 {"x:businessbox": b"!"},
                 {"x:bucket": b"other"},
                 {"x:type": b"video"},
@@ -366,6 +406,81 @@ def test_rejected_upload_consumes_ticket(make: Callable[[str], bytes]) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("hint", "expected"),
+    [
+        (b"", None),
+        (b"26525", 26525),
+        (b"0", 0),
+        (b"999999", 999999),
+        (b"invalid", None),
+        (b"9" * 5000, None),
+    ],
+)
+def test_length_is_advisory(hint: bytes, expected: int | None) -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            data = _form(ticket, changes={"x:length": hint})
+            assert await _post(port, _http(data)) == 200
+            await _send(camera, REPORT, 40, json.dumps(ALARM), 1)
+            (picture,) = photos
+            assert picture.jpeg == JPEG and picture.alignment_bytes == 3
+            assert picture.declared_length == expected
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("size", "fill", "status"),
+    [
+        (2 * 1024**2 - 3, 3, 200),
+        (2 * 1024**2 + 1, 3, 409),
+        (2 * 1024**2 + 1, 0, 200),
+        (10 * 1024**2, 0, 200),
+        (10 * 1024**2 + 1, 0, 409),
+    ],
+)
+def test_upload_budget_independent_of_lan(size: int, fill: int, status: int) -> None:
+    jpeg = _jpeg(size)
+    assert len(jpeg) == size
+    if size > 2 * 1024**2:
+        with pytest.raises(PyEzvizError, match="oversized"):
+            jpeg_payload(jpeg)
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            body = _form(ticket, raw=jpeg + b"x" * fill)
+            assert await _post(port, _http(body)) == status
+            await _send(camera, REPORT, 40, json.dumps(ALARM), 1)
+            assert [picture.jpeg for picture in photos] == ([jpeg] if status == 200 else [])
+
+    asyncio.run(scenario())
+
+
+def test_dimensions_and_restart_interval_from_frame() -> None:
+    # Two 8x8 gray blocks separated by RST0; a restart every MCU.
+    jpeg = JPEG.replace(b"\x08\x00\x08\x00\x08", b"\x08\x00\x08\x00\x10")
+    jpeg = jpeg.replace(b"\xff\xda", b"\xff\xdd\x00\x04\x00\x01\xff\xda")
+    jpeg = jpeg[:-2] + b"\xff\xd0\x3f\xff\xd9"
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        async with _camera(photos.append) as (_, camera, port):
+            ticket = await _request(camera)
+            assert await _post(port, _camera_http(ticket, jpeg)) == 200
+            await _send(camera, REPORT, 40, json.dumps(ALARM), 1)
+            (picture,) = photos
+            assert (picture.width, picture.height) == (16, 8)
+            assert picture.jpeg == jpeg and not picture.alignment_bytes
+
+    asyncio.run(scenario())
+
+
 def test_explicit_grant_listener_and_password_required() -> None:
     listener = AlarmPictureListener(hostname=HOST, on_picture=lambda _: None)
     with pytest.raises(ValueError, match="listener"):
@@ -399,6 +514,13 @@ def test_explicit_grant_listener_and_password_required() -> None:
 def test_reject_non_host_upload_destinations(host: str) -> None:
     with pytest.raises(ValueError, match="hostname"):
         AlarmPictureListener(hostname=host, on_picture=lambda _: None)
+
+
+def test_camera_authority_budget_is_smaller_than_dns_limit() -> None:
+    host = "a" * 63 + "." + "b" * 63
+    assert AlarmPictureListener(hostname=host, on_picture=lambda _: None).hostname == host
+    with pytest.raises(ValueError, match="hostname"):
+        AlarmPictureListener(hostname="a" * 63 + "." + "b" * 61 + ".cc", on_picture=lambda _: None)
 
 
 def test_plaintext_only_behind_loopback_proxy() -> None:
@@ -440,7 +562,9 @@ def test_only_ticketed_post_to_dedicated_origin() -> None:
             ):
                 assert await _post(port, request.replace(original, replacement, 1)) == 400
             size = str(len(body)).encode()
-            assert await _post(port, request.replace(size, b"99999999", 1)) == 413
+            for length in (11 * 1024**2 + 1, 99999999):
+                header = request.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
+                assert await _post(port, header.replace(size, str(length).encode(), 1)) == 413
             # The listener must not wait for a file before rejecting a bad key.
             prefix = request.split(ticket.encode(), 1)[0]
             assert await _post(port, prefix + b"!" * 32) == 403

@@ -379,7 +379,8 @@ server = SelfHostedServer(
 
 - **Before starting**, route the dedicated hostname to your trusted LAN
   endpoint. The camera must be able to reach `https://pictures.example.org/`
-  on port 443 and trust its certificate. For the example, terminate TLS on
+  on port 443 and trust its certificate. Use a bare DNS hostname of at most
+  127 ASCII characters, without a scheme, port or path. For the example, terminate TLS on
   the same machine and forward only `POST /` to `http://127.0.0.1:8443`.
   Preserve the original Host, Content-Type, Content-Length and multipart
   body over HTTP/1.1. Do not log bodies, cache, redirect or retry uploads.
@@ -399,16 +400,30 @@ server = SelfHostedServer(
   one-second resolution. Overlapping requests and repeats of the same ID
   do not get a second ticket.
 - An empty HTTP 200 means the encrypted upload passed metadata, password
-  label, decryption and baseline JPEG framing checks (2 MiB maximum before
-  removing alignment). This is not pixel decoding or cryptographic proof
-  of origin. A rejected upload does not deliver an image.
+  label, decryption and standalone baseline JPEG checks. The receiver checks
+  frame dimensions, referenced quantization and Huffman tables, and a single
+  sequential scan. It does not decode pixels or prove cryptographic origin.
+  The server advertises and enforces **10 MiB** for a JPEG and limits the
+  entire multipart body to **11 MiB**. Only the tested four-byte alignment
+  exception is narrower: up to three extra bytes and **2 MiB** total
+  decrypted data. The fresh LAN snapshot limit remains 2 MiB.
 - Only a matching `4101` on the same connection within **30 seconds** of
   validation delivers an `AlarmPicture`. Its `event` contains the camera
   timestamp and alarm reference, `file_id` is the matching picture ID, and
-  `jpeg` is the original image without alignment bytes. The server discards
-  unconfirmed pictures on timeout or disconnect and never writes them to
-  disk. Treat all three fields as private. A standalone event can still
-  reach `on_event` without an image.
+  `jpeg` is the original image without alignment bytes. Use `len(picture.jpeg)`,
+  `width` and `height` for its actual size. The callback also reports
+  `alignment_bytes` and `declared_length` (the optional decimal `x:length`
+  hint, or `None` when absent, empty or malformed). A mismatch never trims or
+  rejects a valid picture. The server discards unconfirmed pictures on timeout
+  or disconnect and never writes them to disk. Treat the whole result as
+  private. A standalone event can still reach `on_event` without an image.
+
+**Firmware comparison, not a second hardware test:** the Air Husky and LC1C
+builds examined both format a multipart `POST /` with the same ten picture
+metadata fields and a `pic` file part. The LC1C also has a conditional
+`x:crypt=4` path. The listener accepts only the verified `x:crypt=3` upload
+with `crypt=1` in the matching alarm. These values belong to different
+messages. Similar form fields do not establish LC1C compatibility.
 
 #### Requesting a fresh still
 

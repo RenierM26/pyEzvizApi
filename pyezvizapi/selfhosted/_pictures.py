@@ -13,14 +13,18 @@ import zlib
 from pyezvizapi._shared.image_crypto import decrypt_image_block
 from pyezvizapi.devices.camera_events import CameraEvent
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming.local.hcnetsdk.jpeg import MAX_JPEG_BYTES, jpeg_payload
+from pyezvizapi.streaming.local.hcnetsdk.jpeg import baseline_jpeg
 
 from . import _events, codec
 from ._settings import parse_camera_json
 
 UPLOAD_TIMEOUT = 12.0
 REPORT_TIMEOUT = 30.0
-MAX_FORM_BYTES = MAX_JPEG_BYTES + 65536
+# Upload policy is independent of the smaller LAN capture command buffer.
+MAX_JPEG_BYTES = 10 * 1024 * 1024
+MAX_FORM_BYTES = 11 * 1024 * 1024
+# Keep the narrower, tested exception for non-JPEG bytes after the end marker.
+_MAX_ALIGNED_BYTES = 2 * 1024 * 1024
 _BUCKET = "local-alarms"
 _CLOUD_TYPE = 31
 _LIFECYCLE = 7
@@ -37,6 +41,12 @@ class AlarmPicture:
     event: CameraEvent
     file_id: str = field(repr=False)
     jpeg: bytes = field(repr=False)
+    # Keep identity and three-argument construction independent of wire diagnostics.
+    # The receiver always supplies both dimensions from the JPEG frame header.
+    width: int | None = field(default=None, kw_only=True, compare=False)
+    height: int | None = field(default=None, kw_only=True, compare=False)
+    alignment_bytes: int = field(default=0, kw_only=True, compare=False)
+    declared_length: int | None = field(default=None, kw_only=True, compare=False)
 
 
 def _pack(data: object) -> bytes:
@@ -82,7 +92,8 @@ def _decode(
     label = fields.pop("checksum", b"")
     metadata = fields.pop("businessbox", b"")
     # x:length is optional and may count alignment bytes. Never slice to it.
-    fields.pop("length", None)
+    hint = fields.pop("length", b"")
+    declared = int(hint) if re.fullmatch(rb"[0-9]{1,10}", hint) else None
     if fields != {
         "crypt": b"3",
         "type": b"JPEG",
@@ -102,11 +113,22 @@ def _decode(
     if not 64 <= len(blob) <= MAX_JPEG_BYTES + 64 or not secrets.compare_digest(label, blob[16:48]):
         raise ValueError("Invalid encrypted picture")
     raw = decrypt_image_block(blob, password)
-    jpeg = jpeg_payload(raw)
+    jpeg, width, height = baseline_jpeg(raw, max_bytes=MAX_JPEG_BYTES, standalone=True)
     tail = raw[len(jpeg) :]
-    if any(marker in tail for marker in (b"\xff\xd8", b"\xff\xd9")):
-        raise ValueError("Unexpected JPEG marker in alignment")
-    return AlarmPicture(event, file_id, jpeg)
+    if tail and (
+        len(raw) > _MAX_ALIGNED_BYTES
+        or any(marker in tail for marker in (b"\xff\xd8", b"\xff\xd9"))
+    ):
+        raise ValueError("Unexpected JPEG alignment")
+    return AlarmPicture(
+        event,
+        file_id,
+        jpeg,
+        width=width,
+        height=height,
+        alignment_bytes=len(tail),
+        declared_length=declared,
+    )
 
 
 def _matches(data: dict[str, object], file_id: str) -> bool:

@@ -35,7 +35,8 @@ class AlarmPictureListener:
     timezone: tzinfo = UTC
 
     def __post_init__(self) -> None:
-        if len(self.hostname) > 253 or not all(
+        # The observed picture workers store the authority in a 128-byte field.
+        if len(self.hostname) > 127 or not all(
             re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
             for label in self.hostname.split(".")
         ):

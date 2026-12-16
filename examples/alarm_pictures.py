@@ -102,7 +102,8 @@ def main() -> None:
     except OSError:
         parser.exit(1, "Cannot start listeners; check the local address and ports.\n")
     except KeyboardInterrupt:
-        pass
+        # Ctrl+C is a normal exit; serve() stops the listeners in its finally block.
+        return
 
 
 if __name__ == "__main__":

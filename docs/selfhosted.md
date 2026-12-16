@@ -284,6 +284,12 @@ was 60 seconds before and after the test. Do not assume it sets a
 minimum gap between local events. There were two deliberate walk-bys;
 the three requests do not establish three distinct incidents.
 
+The Husky has a separate [camera-side repeat check](channel99-evidence.md#camera-reporting-interval).
+The SDK stores the reported `AlarmSpan` but does not use it to throttle
+`on_event` or to space picture offers. A new motion indication can still
+reach `on_event` while an earlier picture is pending or when a second
+picture would reuse the same ID.
+
 For a local motion sensor, start or restart a timer for that device and
 channel on each accepted indication. Clear the sensor when the timer
 expires. This is an application policy, not a motion-ended signal from
@@ -307,13 +313,15 @@ could not confirm delivery of the image.
 
 #### Original alarm picture: Air Husky hardware test
 
-In a separate test, an Air Husky sent its **original alarm picture** to a
-local HTTPS receiver. A test controller supplied the upload instructions.
-That test used a separate prototype, not the SDK implementation below.
-The SDK's `on_event` callback still observes events, not image bytes.
+An Air Husky sent its **original alarm pictures** to a local HTTPS receiver,
+first with a prototype controller and then with the SDK. The SDK delivers
+confirmed pictures through `on_picture`. Its `on_event` callback receives
+events, not image bytes.
 
-Times below start at receipt of the camera's channel-1 `2000/4103` request,
-not at physical motion or exposure.
+Elapsed times in the tables start when the server handles each channel-1
+`2000/4103` request, not at physical motion or exposure.
+
+**Prototype controller:**
 
 | Elapsed | Observation |
 | ---: | --- |
@@ -337,12 +345,86 @@ marker and excluding only the alignment bytes yielded identical decoded
 pixels (768 × 432). Do not strip a fixed number of bytes or search for the
 first end marker: JPEG metadata can contain a thumbnail.
 
+**SDK receiver:** A TLS proxy restricted to the camera's address forwarded
+each upload through a one-use ticket gate and a local bridge to the SDK's
+loopback listener. The SDK issued the tickets and validated the uploads.
+The gate independently confirmed each HTTP 200. Each `on_picture` callback
+followed a `4101` with matching event and picture IDs.
+
+The [first SDK test](https://github.com/RenierM26/pyEzvizApi/commit/b295b9e5186476272c8d5ba25b771da1e31f495d)
+confirmed one picture. In the [repeat test](https://github.com/RenierM26/pyEzvizApi/commit/95463bf7994b363c615ab3bd45858fb3eacdac0f),
+the camera stayed on **one authenticated connection** for three pictures.
+The server observed four `4103` requests. The test controller issued three
+tickets, at least 60 seconds apart. One request between the first two
+offers got no ticket. The three-ticket limit and minimum interval were
+test controls, not SDK defaults.
+
+**Sub-minute test:** We kept the three-ticket limit but removed the
+controller's minimum interval. On one authenticated connection, the Husky
+reported `AlarmSpan=30`. Its three `motiondetect` requests arrived at the
+server **37.077 s** and **36.284 s** apart. The corresponding `on_picture`
+callbacks arrived **37.194 s** and **36.273 s** apart. Local pictures
+therefore arrived less than a minute apart even though the cloud
+notification interval was 60 seconds both before and after the test.
+
+A deliberate pass at the 15-second cue produced no request at the server.
+We could not tell whether the camera detected that movement. This run is
+consistent with the [camera-side repeat check](channel99-evidence.md#camera-reporting-interval)
+but does not establish its exact cutoff.
+
+| Test | `4104` queued | Upload received | SDK 200 decision | `4101` received | `on_picture` | JPEG bytes | Alignment bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First SDK test | 1 ms | 1,207 ms | 1,220 ms | 1,295 ms | 1,296 ms | 31,120 | 0 |
+| Repeat 1 | 1 ms | 1,017 ms | 1,032 ms | 1,065 ms | 1,066 ms | 27,760 | 0 |
+| Repeat 2 | 1 ms | 942 ms | 944 ms | 1,000 ms | 1,000 ms | 27,681 | 3 |
+| Repeat 3 | 0 ms | 1,060 ms | 1,062 ms | 1,119 ms | 1,119 ms | 26,558 | 2 |
+| Sub-minute 1 | 0 ms | 1,107 ms | 1,120 ms | 1,149 ms | 1,149 ms | 25,364 | 0 |
+| Sub-minute 2 | 1 ms | 1,198 ms | 1,201 ms | 1,267 ms | 1,267 ms | 25,811 | 1 |
+| Sub-minute 3 | 0 ms | 1,188 ms | 1,192 ms | 1,255 ms | 1,255 ms | 25,607 | 1 |
+
+All seven frames in this table were 768 × 432. Times are rounded to milliseconds.
+In both three-picture tests, `x:length` counted alignment bytes, so use
+`len(picture.jpeg)` for the size of the image delivered to the application.
+The SDK tests checked JPEG framing, not decoded pixels or direct
+camera-to-Python TLS.
+
+**Recovery after an interrupted upload:** In a separate test with
+[SDK revision `544aa24`](https://github.com/RenierM26/pyEzvizApi/commit/544aa248104cff20236f63469ed996050103a4ab),
+the same Husky reconnected and delivered a new picture on the next motion.
+The interrupted upload produced no callback, even after reconnection.
+
+| Offer | DAS connection | SDK HTTP | Gate HTTP | `4103` to matching `4101` | `on_picture` |
+| --- | ---: | ---: | ---: | ---: | --- |
+| First motion | 1 | 200 | 200 | 1,081 ms | 26,285 bytes |
+| Interrupted handoff | 1 | 400 | 409 | — | No callback |
+| New motion | 2 | 200 | 200 | 1,031 ms | 26,405 bytes |
+
+The controller issued three tickets for four requests. One extra request
+between the first two offers arrived while the gate was closed.
+
+The gate received the **entire second HTTPS POST**. Only the local handoff
+to the SDK was cut short, after the SDK claimed the ticket. The SDK returned
+400 for the incomplete body. The gate wrote 409 to the camera; we do not
+know whether the camera read it.
+
+After confirming the rejection, the controller closed the DAS connection
+once. The Husky reauthenticated automatically **232 ms** later. The only
+reboot was at test startup. That 232 ms measures reconnection, not photo
+delivery. Each successful upload produced one 768 × 432 JPEG. The table
+times end at the matching report, not the callback.
+
+This single observation does not predict recovery time after Wi-Fi or
+internet loss. The [loopback tests](../tests/selfhosted/test_alarm_pictures.py)
+exercise both a session refresh and a full login, including an old POST
+finishing while a new picture awaits its report. The hardware test did
+not distinguish the two login paths.
+
 #### Receiving original alarm pictures
 
 To receive the camera's own picture **instead of taking another exposure**,
 enable the following experimental path for each participating camera. It
-supports the single channel-1 motion JPEG exchange above, not video or a
-general object store. No preset, empty policy or `on_event` callback enables it.
+supports one channel-1 motion JPEG per request, not video or a general
+object store. No preset, empty policy or `on_event` callback enables it.
 
 ```python
 import os
@@ -398,7 +480,10 @@ server = SelfHostedServer(
   the first form field; the **12-second** budget includes upload and
   validation. Image IDs use the listener's timezone (default UTC) and have
   one-second resolution. Overlapping requests and repeats of the same ID
-  do not get a second ticket.
+  do not get a second ticket. Once the key is claimed, a rejected or
+  truncated upload spends the key but frees the slot immediately. A new
+  motion with a different ID need not wait out the upload deadline.
+  An invalid key cannot cancel another upload.
 - An empty HTTP 200 means the encrypted upload passed metadata, password
   label, decryption and standalone baseline JPEG checks. The receiver checks
   frame dimensions, referenced quantization and Huffman tables, and a single
@@ -415,8 +500,10 @@ server = SelfHostedServer(
   `alignment_bytes` and `declared_length` (the optional decimal `x:length`
   hint, or `None` when absent, empty or malformed). A mismatch never trims or
   rejects a valid picture. The server discards unconfirmed pictures on timeout
-  or disconnect and never writes them to disk. Treat the whole result as
-  private. A standalone event can still reach `on_event` without an image.
+  or disconnect and never writes them to disk. After a reconnect, wait for
+  a new `4103`: an old ticket or report cannot complete a picture on the new
+  connection. Treat the whole result as private. A standalone event can
+  still reach `on_event` without an image.
 
 **Firmware comparison, not a second hardware test:** the Air Husky and LC1C
 builds examined both format a multipart `POST /` with the same ten picture
@@ -424,6 +511,27 @@ metadata fields and a `pic` file part. The LC1C also has a conditional
 `x:crypt=4` path. The listener accepts only the verified `x:crypt=3` upload
 with `crypt=1` in the matching alarm. These values belong to different
 messages. Similar form fields do not establish LC1C compatibility.
+
+#### Run the original-picture example
+
+From a source checkout with the SDK installed, configure the local TLS
+proxy above and supply `CAMERA_SERIAL`, `CAMERA_VERIFICATION_CODE` and
+`CAMERA_IMAGE_PASSWORD` through a private environment, not command-line
+arguments. Use the server's own private IPv4 address, the dedicated upload
+hostname and the **camera's** timezone, for example:
+
+```sh
+python examples/alarm_pictures.py --host 192.168.10.20 --hostname pictures.example.org --timezone Africa/Johannesburg
+```
+
+[The example](../examples/alarm_pictures.py) binds LBS/DAS on ports
+8666/8820 and the proxy backend on `127.0.0.1:8443`. It does not configure
+network routes, initiate a camera connection, or save photos. Only a
+confirmed picture reaches `consume()`, which prints dimensions and byte
+count. Replace it with a bounded consumer if needed. One picture can be
+in the worker and one waiting; further arrivals are dropped rather than
+blocking DAS. Ctrl+C closes the listeners, discards queued work and lets
+the current worker finish. This is not a durable queue.
 
 #### Requesting a fresh still
 

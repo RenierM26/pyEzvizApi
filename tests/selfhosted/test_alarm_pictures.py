@@ -6,7 +6,8 @@ import asyncio
 import base64
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from itertools import product
 import json
 import re
 import ssl
@@ -37,6 +38,8 @@ from tests.streaming._talk_tls import contexts as contexts  # noqa: PLC0414 - py
 from ._camera import _send
 from ._peer import CODE, SERIAL, FakePlug, _mqtt_string, _read
 from .test_camera_events import EARLY, HINT, REPORT, REQUEST
+from .test_camera_reads import SPAN
+from .test_selfhosted_server import _until
 
 HOST = "relay.fixture.invalid"
 PASSWORD = " test image é "
@@ -56,7 +59,7 @@ ITEM = {"fileid": FILE_ID, "type": "JPEG", "crypt": 1, "tinyvideo": 0}
 ALARM = META | {"capturePictures": [ITEM]}
 
 
-def _jpeg(size: int) -> bytes:
+def _jpeg(size: int, *, comment: bytes = b"private") -> bytes:
     """An 8x8 gray block, with a misleading end marker inside a comment."""
 
     def segment(marker: int, data: bytes) -> bytes:
@@ -76,12 +79,13 @@ def _jpeg(size: int) -> bytes:
     while remaining > 65537:
         comments += segment(254, b"." * 32764)
         remaining -= 32768
-    comments += segment(254, b"private\xff\xd9".ljust(remaining - 4, b"."))
+    comments += segment(254, (comment + b"\xff\xd9").ljust(remaining - 4, b"."))
     return b"\xff\xd8" + comments + frame
 
 
 JPEG = _jpeg(26525)
-ALIGNED = JPEG + b"\x89ab"
+ALIGNMENT = b"\x89ab"
+ALIGNED = JPEG + ALIGNMENT
 
 
 def _encrypt(raw: bytes, password: str) -> bytes:
@@ -180,9 +184,11 @@ async def _request(camera: FakePlug, seq: int = 35, ref: str = REF) -> str:
     assert camera.reader and camera.writer and camera.session_key
     meta = json.dumps({"CmdVer": "v1.0.0", "Seq": seq, "MsgType": 1}).encode()
     body = len(meta).to_bytes(2, "big") + meta + json.dumps(EARLY).encode()
-    data = _mqtt_string(REQUEST.encode()) + b"\0\x07" + client.encrypt(camera.session_key, body)
+    # PUBACK echoes the packet ID; the separate 4104 must echo the command sequence.
+    message_id = (seq + 500).to_bytes(2, "big")
+    data = _mqtt_string(REQUEST.encode()) + message_id + client.encrypt(camera.session_key, body)
     camera.writer.write(b"\x33" + client.header(3, len(data))[1:] + data)
-    assert await _read(camera.reader) == (0x40, b"\0\x07")
+    assert await _read(camera.reader) == (0x40, message_id)
     first, payload = await _read(camera.reader)
     reply = codec.decode_publish(first, payload, camera.session_key)
     assert reply.topic == f"/{SERIAL}/2000/4104" and reply.qos == 0
@@ -227,6 +233,12 @@ def _camera_http(ticket: str, raw: bytes = ALIGNED) -> bytes:
     ).encode() + body
 
 
+async def _upload_status(reader: asyncio.StreamReader) -> int:
+    response = await reader.read()
+    assert response.endswith(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    return int(response.split()[1])
+
+
 async def _post(port: int, data: bytes, tls: ssl.SSLContext | None = None) -> int:
     reader, writer = await asyncio.open_connection(
         "127.0.0.1", port, ssl=tls, server_hostname=HOST if tls else None
@@ -234,9 +246,7 @@ async def _post(port: int, data: bytes, tls: ssl.SSLContext | None = None) -> in
     try:
         writer.write(data)
         await writer.drain()
-        response = await reader.read()
-        assert response.endswith(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-        return int(response.split()[1])
+        return await _upload_status(reader)
     finally:
         writer.close()
         await writer.wait_closed()
@@ -592,12 +602,60 @@ def test_policy_replacement_drops_password_and_ticket() -> None:
     asyncio.run(scenario())
 
 
+async def _next_motion(camera: FakePlug, port: int, old_ticket: str) -> str:
+    """A stale POST and a late report must not disturb a new pending picture."""
+    ref = REF.replace("1320", "1321")
+    ticket = await _request(camera, 36, ref)
+    assert ticket != old_ticket
+    assert await _post(port, _http(_form(old_ticket))) == 403
+    assert await _post(port, _motion_post(ticket, ref)) == 200
+    await _send(camera, REPORT, 37, json.dumps(ALARM), 1)
+    await _send(camera, REPORT, 38, json.dumps(ALARM).replace(REF, ref), 1)
+    return ref + "-2-1"
+
+
+def _motion_post(ticket: str, ref: str, raw: bytes = ALIGNED) -> bytes:
+    metadata = json.dumps(META | {"alarmId": ref}).encode()
+    fields = {"x:fileid": (ref + "-2-1").encode()}
+    return _http(_form(ticket, raw=raw, meta=metadata, changes=fields))
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+def test_failed_claim_releases_slot_before_deadline(truncated: bool) -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
+            ticket = await _request(camera)
+            if truncated:
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                try:
+                    writer.write(_http(_form(ticket))[:-25])
+                    writer.write_eof()
+                    assert (await reader.read()).startswith(b"HTTP/1.1 400 ")
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            else:
+                assert await _post(port, _http(_form(ticket, password=CODE))) == 409
+            # A spent ticket must stay spent. Its second-resolution ID is reserved too.
+            assert await _post(port, _http(_form(ticket))) == 403
+            await _send(camera, REQUEST, 34, json.dumps(EARLY), 1)
+            now += 1
+            file_id = await _next_motion(camera, port, ticket)
+            assert [p.file_id for p in photos] == [file_id]
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("uploaded", [True, False])
 def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -> None:
     photos: list[AlarmPicture] = []
 
     async def scenario() -> None:
-        async with _camera(photos.append) as (_, camera, port):
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
             ticket = await _request(camera)
             request = _http(_form(ticket))
             if uploaded:
@@ -612,6 +670,135 @@ def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -
                 assert not photos
             finally:
                 old.close()
+            now += 1
+            file_id = await _next_motion(camera, port, ticket)
+            assert [p.file_id for p in photos] == [file_id]
+
+    asyncio.run(scenario())
+
+
+@asynccontextmanager
+async def _interrupt_upload(
+    port: int, packet: bytes, upload: _pictures.PictureUpload, fault: str
+) -> AsyncIterator[None]:
+    """Leave an old POST outstanding across reconnect only for the late cases."""
+    if fault in ("unclaimed", "before-report"):
+        if fault == "before-report":
+            assert await _post(port, packet) == 200
+        assert upload.active
+        yield
+        return
+
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        # Keep the declared length intact. Wait for the claim, not just a socket write.
+        split = len(packet) // 2
+        writer.write(packet[:split])
+        await writer.drain()
+        await _until(lambda: not upload._ticket)  # noqa: SLF001
+        assert upload.active
+        if fault == "early-eof":
+            writer.write_eof()
+            assert await _upload_status(reader) == 400
+        yield
+        # The new picture is now waiting for its report on a different DAS link.
+        if fault == "late-eof":
+            writer.write_eof()
+            assert await _upload_status(reader) == 400
+        elif fault == "late-complete":
+            writer.write(packet[split:])
+            await writer.drain()
+            assert await _upload_status(reader) == 409
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+async def _reconnect_camera(server: SelfHostedServer, camera: FakePlug, login: str) -> None:
+    """Wait for retirement rather than replacing a still-connected peer."""
+    old_key = camera.session_key
+    assert camera.reader is not None
+    assert not await camera.reader.read()
+    await camera.close()
+    await _until(lambda: not server.state(SERIAL).connected)
+    if login == "full":
+        camera.device_id = camera.master = None
+    await camera.authenticate()
+    assert camera.lbs_log == ["full", login]
+    assert camera.session_key != old_key
+    assert await camera.connect() == codec.CONNACK_ACCEPTED
+    assert server.state(SERIAL).connected
+
+
+@pytest.mark.parametrize(
+    ("login", "fault"),
+    [
+        ("same", "early-eof"),
+        *product(
+            ("refresh", "full"),
+            ("unclaimed", "early-eof", "late-eof", "late-complete", "before-report"),
+        ),
+    ],
+)
+def test_alarm_picture_recovery(login: str, fault: str) -> None:
+    """A retired POST or alarm must neither release nor displace the next photo."""
+    photos: list[AlarmPicture] = []
+    old_ref = REF.replace("1320", "1321")
+    new_ref = REF.replace("1320", "1322")
+    # Equal lengths and dimensions; only the JPEG comments distinguish the bytes.
+    old_jpeg = _jpeg(len(JPEG), comment=b"aborted")
+    new_jpeg = _jpeg(len(JPEG), comment=b"renewed")
+    assert len({JPEG, old_jpeg, new_jpeg}) == 3
+
+    async def report(camera: FakePlug, seq: int, ref: str) -> None:
+        await _send(camera, REPORT, seq, json.dumps(ALARM).replace(REF, ref), 1)
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (server, camera, port):
+            first = await _request(camera, 21)
+            assert await _post(port, _motion_post(first, REF)) == 200
+            assert not photos
+            await report(camera, 22, REF)
+            assert [p.jpeg for p in photos] == [JPEG]
+
+            now += 1
+            old = await _request(camera, 31, old_ref)
+            packet = _motion_post(old, old_ref, old_jpeg + ALIGNMENT)
+            link = server._sessions[SERIAL].connection  # noqa: SLF001
+            assert link and link.upload
+            upload = link.upload
+            async with _interrupt_upload(port, packet, upload, fault):
+                if login != "same":
+                    link.writer.close()
+                    await _reconnect_camera(server, camera, login)
+                assert not upload.active
+                assert upload._picture is None  # noqa: SLF001
+                # A new sequence in the same second must not get another 4104.
+                await _send(camera, REQUEST, 32, json.dumps(EARLY), 1)
+                now += 1
+                new = await _request(camera, 33, new_ref)
+                assert len({first, old, new}) == 3
+                assert await _post(port, packet) == 403
+                await report(camera, 34, old_ref)
+                fresh = _motion_post(new, new_ref, new_jpeg + ALIGNMENT)
+                assert await _post(port, fresh) == 200
+
+            await report(camera, 35, old_ref)
+            await report(camera, 36, REF)
+            assert len(photos) == 1
+            await report(camera, 37, new_ref)
+            assert len(photos) == 2
+            await report(camera, 38, new_ref)
+            await report(camera, 39, old_ref)
+            assert await _post(port, fresh) == 403
+            assert await _post(port, packet) == 403
+
+        assert [(p.event.alarm_ref, p.file_id, p.jpeg, p.alignment_bytes) for p in photos] == [
+            (REF, FILE_ID, JPEG, 3),
+            (new_ref, new_ref + "-2-1", new_jpeg, 3),
+        ]
+        assert not server._writers and not server._servers  # noqa: SLF001
 
     asyncio.run(scenario())
 
@@ -620,15 +807,45 @@ def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -
 def test_deadlines_drop_unused_tickets_and_unconfirmed_pictures(
     monkeypatch: pytest.MonkeyPatch, uploaded: bool
 ) -> None:
-    monkeypatch.setattr(_pictures, "REPORT_TIMEOUT" if uploaded else "UPLOAD_TIMEOUT", 0.0)
     photos: list[AlarmPicture] = []
 
     async def scenario() -> None:
-        async with _camera(photos.append) as (_, camera, port):
-            ticket = await _request(camera)
-            assert await _post(port, _http(_form(ticket))) == (200 if uploaded else 403)
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
+            with monkeypatch.context() as patch:
+                patch.setattr(_pictures, "REPORT_TIMEOUT" if uploaded else "UPLOAD_TIMEOUT", 0.0)
+                ticket = await _request(camera)
+                assert await _post(port, _http(_form(ticket))) == (200 if uploaded else 403)
             await _send(camera, REPORT, 1, json.dumps(ALARM), 1)
             assert not photos
+            now += 1
+            file_id = await _next_motion(camera, port, ticket)
+            assert [p.file_id for p in photos] == [file_id]
+
+    asyncio.run(scenario())
+
+
+def test_cancellation_during_claimed_body_read_releases_slot() -> None:
+    async def scenario() -> None:
+        async with _camera(lambda _: pytest.fail("unexpected picture")) as (server, camera, _):
+            ticket = await _request(camera)
+            claimed = server._claim_picture(ticket.encode())  # noqa: SLF001
+            assert claimed is not None
+            upload, password = claimed
+            reading = asyncio.Event()
+
+            class WaitingReader(asyncio.StreamReader):
+                async def readexactly(self, n: int) -> bytes:
+                    reading.set()
+                    return await super().readexactly(n)
+
+            task = asyncio.create_task(upload.accept(WaitingReader(), 100, b"test", password))
+            await reading.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert not upload.active
+            assert not upload.claim(ticket.encode())
 
     asyncio.run(scenario())
 
@@ -678,26 +895,71 @@ def test_callback_failure_is_private_and_das_survives(caplog: pytest.LogCaptureF
     asyncio.run(scenario())
 
 
-def test_next_motion_gets_new_ticket_and_ids() -> None:
+@pytest.mark.parametrize("span", [30, 60, 120])
+def test_reported_alarm_span_does_not_throttle_motion_or_pictures(span: int) -> None:
+    """A camera's own repeat check is not a server-side cooldown."""
+    events: list[CameraEvent] = []
     photos: list[AlarmPicture] = []
 
     async def scenario() -> None:
         now = 1_700_000_000.0
-        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
-            first = await _request(camera)
-            assert await _post(port, _http(_form(first))) == 200
-            await _send(camera, REPORT, 40, json.dumps(ALARM), 1)
+        async with _camera(photos.append, clock=lambda: now, on_event=events.append) as (
+            server,
+            camera,
+            port,
+        ):
+            report = json.loads(SPAN)
+            report["Value"][0]["span"] = str(span)
+            await _send(camera, "/1002/10", 34, json.dumps(report), 1)
+            assert server.state(SERIAL).reported_settings[2000, "AlarmSpan"] == span
+            ticket = await _request(camera)
+            assert await _post(port, _http(_form(ticket))) == 200
+            await _send(camera, REPORT, 36, json.dumps(ALARM), 1)
+            assert [p.file_id for p in photos] == [FILE_ID]
+
+            # Same second: a new indication, but no reuse of the picture ID.
+            await _send(camera, REQUEST, 37, json.dumps(EARLY), 1)
+            assert events[-1] == HINT
             now += 1
             ref = REF.replace("1320", "1321")
-            second = await _request(camera, 41, ref)
-            assert first != second
-            assert await _post(port, _http(_form(first))) == 403
-            metadata = json.dumps(META | {"alarmId": ref}).encode()
-            file_id = ref + "-2-1"
-            body = _form(second, meta=metadata, changes={"x:fileid": file_id.encode()})
-            assert await _post(port, _http(body)) == 200
-            await _send(camera, REPORT, 42, json.dumps(ALARM).replace(REF, ref), 1)
-            assert [p.file_id for p in photos] == [FILE_ID, file_id]
+            second = await _request(camera, 38, ref)
+            assert second != ticket
+            assert await _post(port, _motion_post(second, ref)) == 200
+            await _send(camera, REPORT, 39, json.dumps(ALARM).replace(REF, ref), 1)
+            assert [p.file_id for p in photos] == [FILE_ID, ref + "-2-1"]
+            assert [e.provisional for e in events] == [True, False, True, True, False]
+
+    asyncio.run(scenario())
+
+
+def test_successive_motions_release_each_picture_once() -> None:
+    photos: list[AlarmPicture] = []
+    tickets: set[str] = set()
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
+            # Cross both a minute boundary and the recent-observation window.
+            for i in range(41):
+                stamp = datetime.fromtimestamp(now, timezone(timedelta(hours=2)))
+                ref = f"{stamp:%Y%m%d%H%M%S}-{SERIAL}-1-10002"
+                seq = 100 + 3 * i
+                ticket = await _request(camera, seq, ref)
+                assert ticket not in tickets
+                tickets.add(ticket)
+                raw = JPEG if i % 2 else ALIGNED
+                assert await _post(port, _motion_post(ticket, ref, raw)) == 200
+                now += 1
+                # An overlapping request cannot displace the pending image.
+                await _send(camera, REQUEST, seq + 1, json.dumps(EARLY), 1)
+                report = json.dumps(ALARM).replace(REF, ref)
+                await _send(camera, REPORT, seq + 2, report, 1)
+                await _send(camera, REPORT, seq + 2, report, 1)
+                await _send(camera, REQUEST, seq, json.dumps(EARLY), 1)
+                assert len(photos) == i + 1
+                assert photos[-1].file_id == ref + "-2-1"
+                assert photos[-1].jpeg == JPEG
+                assert photos[-1].alignment_bytes == len(raw) - len(JPEG)
 
     asyncio.run(scenario())
 

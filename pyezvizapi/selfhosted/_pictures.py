@@ -222,14 +222,19 @@ class PictureUpload:
                 picture = await asyncio.to_thread(
                     _decode, body, boundary, self.serial, self.event_id, password
                 )
+            if not self.active:
+                return False
+            self._timer.cancel()
+            self._timer = asyncio.get_running_loop().call_later(REPORT_TIMEOUT, self.close)
+            self._picture = picture
+            return True
         except (TimeoutError, ValueError, PyEzvizError):
             return False
-        if not self.active:
-            return False
-        self._picture = picture
-        self._timer.cancel()
-        self._timer = asyncio.get_running_loop().call_later(REPORT_TIMEOUT, self.close)
-        return True
+        finally:
+            # The ticket is spent, even on EOF or cancellation. Only a validated
+            # picture should block the next motion while awaiting its report.
+            if self._picture is None:
+                self.close()
 
     def confirm(self, event: CameraEvent, data: dict[str, object]) -> AlarmPicture | None:
         """Compare the entire normalized alarm, including camera wall time, and the picture."""

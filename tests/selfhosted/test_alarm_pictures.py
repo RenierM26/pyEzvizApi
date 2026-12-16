@@ -138,6 +138,37 @@ def _form(
     return bytes(form + b"--" + boundary + b"--\r\n")
 
 
+def _picture_server(
+    receive: Callable[[AlarmPicture], None],
+    *,
+    lbs_port: int = 0,
+    das_port: int = 0,
+    upload_port: int = 0,
+    tls: ssl.SSLContext | None = None,
+    on_event: Callable[[CameraEvent], None] | None = None,
+    clock: Callable[[], float] = lambda: 1_700_000_000.0,
+) -> SelfHostedServer:
+    config = AlarmPictureListener(
+        hostname=HOST,
+        port=upload_port,
+        ssl_context=tls,
+        on_picture=receive,
+        timezone=timezone(timedelta(hours=2)),
+    )
+    return SelfHostedServer(
+        {SERIAL: CODE},
+        host="127.0.0.1",
+        das_address="127.0.0.1",
+        lbs_port=lbs_port,
+        das_port=das_port,
+        profiles={SERIAL: GRANT},
+        image_passwords={SERIAL: PASSWORD},
+        alarm_pictures=config,
+        on_event=on_event,
+        clock=clock,
+    )
+
+
 @asynccontextmanager
 async def _camera(
     receive: Callable[[AlarmPicture], None],
@@ -146,25 +177,7 @@ async def _camera(
     on_event: Callable[[CameraEvent], None] | None = None,
     clock: Callable[[], float] = lambda: 1_700_000_000.0,
 ) -> AsyncIterator[tuple[SelfHostedServer, FakePlug, int]]:
-    config = AlarmPictureListener(
-        hostname=HOST,
-        port=0,
-        ssl_context=tls,
-        on_picture=receive,
-        timezone=timezone(timedelta(hours=2)),
-    )
-    server = SelfHostedServer(
-        {SERIAL: CODE},
-        host="127.0.0.1",
-        das_address="127.0.0.1",
-        lbs_port=0,
-        das_port=0,
-        profiles={SERIAL: GRANT},
-        image_passwords={SERIAL: PASSWORD},
-        alarm_pictures=config,
-        on_event=on_event,
-        clock=clock,
-    )
+    server = _picture_server(receive, tls=tls, on_event=on_event, clock=clock)
     async with asyncio.timeout(8):
         await server.start()
         upload, lbs, das = server._servers  # noqa: SLF001
@@ -620,6 +633,10 @@ def _motion_post(ticket: str, ref: str, raw: bytes = ALIGNED) -> bytes:
     return _http(_form(ticket, raw=raw, meta=metadata, changes=fields))
 
 
+async def _motion_report(camera: FakePlug, seq: int, ref: str) -> None:
+    await _send(camera, REPORT, seq, json.dumps(ALARM).replace(REF, ref), 1)
+
+
 @pytest.mark.parametrize("truncated", [False, True])
 def test_failed_claim_releases_slot_before_deadline(truncated: bool) -> None:
     photos: list[AlarmPicture] = []
@@ -681,7 +698,7 @@ def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -
 async def _interrupt_upload(
     port: int, packet: bytes, upload: _pictures.PictureUpload, fault: str
 ) -> AsyncIterator[None]:
-    """Leave an old POST outstanding across reconnect only for the late cases."""
+    """Pause at a known upload stage while the test retires the link or server."""
     if fault in ("unclaimed", "before-report"):
         if fault == "before-report":
             assert await _post(port, packet) == 200
@@ -701,8 +718,10 @@ async def _interrupt_upload(
             writer.write_eof()
             assert await _upload_status(reader) == 400
         yield
-        # The new picture is now waiting for its report on a different DAS link.
-        if fault == "late-eof":
+        if fault == "claimed":
+            # Stopping the whole receiver must also close the half-written POST.
+            assert not await reader.read()
+        elif fault == "late-eof":
             writer.write_eof()
             assert await _upload_status(reader) == 400
         elif fault == "late-complete":
@@ -750,16 +769,13 @@ def test_alarm_picture_recovery(login: str, fault: str) -> None:
     new_jpeg = _jpeg(len(JPEG), comment=b"renewed")
     assert len({JPEG, old_jpeg, new_jpeg}) == 3
 
-    async def report(camera: FakePlug, seq: int, ref: str) -> None:
-        await _send(camera, REPORT, seq, json.dumps(ALARM).replace(REF, ref), 1)
-
     async def scenario() -> None:
         now = 1_700_000_000.0
         async with _camera(photos.append, clock=lambda: now) as (server, camera, port):
             first = await _request(camera, 21)
             assert await _post(port, _motion_post(first, REF)) == 200
             assert not photos
-            await report(camera, 22, REF)
+            await _motion_report(camera, 22, REF)
             assert [p.jpeg for p in photos] == [JPEG]
 
             now += 1
@@ -780,17 +796,17 @@ def test_alarm_picture_recovery(login: str, fault: str) -> None:
                 new = await _request(camera, 33, new_ref)
                 assert len({first, old, new}) == 3
                 assert await _post(port, packet) == 403
-                await report(camera, 34, old_ref)
+                await _motion_report(camera, 34, old_ref)
                 fresh = _motion_post(new, new_ref, new_jpeg + ALIGNMENT)
                 assert await _post(port, fresh) == 200
 
-            await report(camera, 35, old_ref)
-            await report(camera, 36, REF)
+            await _motion_report(camera, 35, old_ref)
+            await _motion_report(camera, 36, REF)
             assert len(photos) == 1
-            await report(camera, 37, new_ref)
+            await _motion_report(camera, 37, new_ref)
             assert len(photos) == 2
-            await report(camera, 38, new_ref)
-            await report(camera, 39, old_ref)
+            await _motion_report(camera, 38, new_ref)
+            await _motion_report(camera, 39, old_ref)
             assert await _post(port, fresh) == 403
             assert await _post(port, packet) == 403
 
@@ -801,6 +817,125 @@ def test_alarm_picture_recovery(login: str, fault: str) -> None:
         assert not server._writers and not server._servers  # noqa: SLF001
 
     asyncio.run(scenario())
+
+
+async def _stop_with_pending_upload(
+    server: SelfHostedServer, camera: FakePlug, port: int, state: str, ref: str
+) -> tuple[str, bytes]:
+    """Return the old ticket and POST for replay checks against the replacement."""
+    ticket = await _request(camera, 3, ref)
+    jpeg = _jpeg(len(JPEG), comment=b"pending")
+    packet = _motion_post(ticket, ref, jpeg + ALIGNMENT)
+    link = server._sessions[SERIAL].connection  # noqa: SLF001
+    assert link and link.upload
+    upload = link.upload
+    async with _interrupt_upload(port, packet, upload, state):
+        if state == "before-report":
+            picture = upload._picture  # noqa: SLF001
+            assert picture and picture.jpeg == jpeg
+        await server.stop()
+    assert not upload.active and upload._picture is None  # noqa: SLF001
+    return ticket, packet
+
+
+@asynccontextmanager
+async def _cold_receiver(
+    server: SelfHostedServer, camera: FakePlug, entry: str
+) -> AsyncIterator[None]:
+    """Keep the peer's cached login. Only the receiver lost its state."""
+    session = server._sessions[SERIAL]  # noqa: SLF001
+    assert session.master is session.device_id is session.connection is None
+    assert not session.pending_keys and session.last_picture_id is None
+    key, master = camera.session_key, camera.master
+    assert key and master and camera.device_id
+    await server.start()
+    try:
+        if entry == "das":
+            assert await camera.connect() == codec.CONNACK_REAUTHENTICATE
+            await camera.close()
+        assert not server.state(SERIAL).connected
+        await camera.authenticate()
+        assert camera.lbs_log == [
+            "full",
+            "refresh",
+            f"rejected:{codec.REFRESH_REJECT_UNKNOWN_KEY}",
+            "full",
+        ]
+        assert camera.session_key != key and camera.master != master
+        assert await camera.connect() == codec.CONNACK_ACCEPTED
+        assert server.state(SERIAL).connected
+        assert session.connection and session.connection.upload is None
+        yield
+    finally:
+        await camera.close()
+        await server.stop()
+    await _until(lambda: not server._writers)  # noqa: SLF001
+    assert not server._servers and not server.state(SERIAL).connected  # noqa: SLF001
+
+
+@pytest.mark.parametrize("entry", ["das", "lbs"])
+@pytest.mark.parametrize("state", ["idle", "unclaimed", "claimed", "before-report"])
+def test_alarm_picture_cold_restart(entry: str, state: str) -> None:
+    """Replace the receiver on the same ports, not just its DAS connection."""
+    photos: list[AlarmPicture] = []
+    pending_ref = REF.replace("1320", "1321")
+    next_ref = REF.replace("1320", "1322")
+    next_jpeg = _jpeg(len(JPEG), comment=b"renewed")
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (old, camera, port):
+            first = await _request(camera, 1)
+            stale = _motion_post(first, REF)
+            assert await _post(port, stale) == 200
+            assert not photos
+            await _motion_report(camera, 2, REF)
+            assert [p.jpeg for p in photos] == [JPEG]
+            tickets = {first}
+            now += 1
+            if state == "idle":
+                await old.stop()
+            else:
+                ticket, stale = await _stop_with_pending_upload(
+                    old, camera, port, state, pending_ref
+                )
+                assert ticket not in tickets
+                tickets.add(ticket)
+            assert camera.reader and not await camera.reader.read()
+            await _until(lambda: not old._writers)  # noqa: SLF001
+            assert not old._servers and not old.state(SERIAL).connected  # noqa: SLF001
+
+        fresh = _picture_server(
+            photos.append,
+            lbs_port=camera.lbs_port,
+            das_port=old.das_port,
+            upload_port=port,
+            clock=lambda: now,
+        )
+        async with _cold_receiver(fresh, camera, entry):
+            await _motion_report(camera, 4, pending_ref)
+            assert len(photos) == 1
+            # Use a distinct event second, not a same-second ID collision.
+            now += 1
+            new = await _request(camera, 5, next_ref)
+            assert new not in tickets
+            assert await _post(port, stale) == 403
+            packet = _motion_post(new, next_ref, next_jpeg + ALIGNMENT)
+            assert await _post(port, packet) == 200
+            await _motion_report(camera, 6, pending_ref)
+            await _motion_report(camera, 7, REF)
+            assert len(photos) == 1
+            await _motion_report(camera, 8, next_ref)
+            assert len(photos) == 2
+            await _motion_report(camera, 9, next_ref)
+            assert await _post(port, stale) == 403
+            assert await _post(port, packet) == 403
+        assert [(p.event.alarm_ref, p.file_id, p.jpeg, p.alignment_bytes) for p in photos] == [
+            (REF, FILE_ID, JPEG, 3),
+            (next_ref, next_ref + "-2-1", next_jpeg, 3),
+        ]
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=8))
 
 
 @pytest.mark.parametrize("uploaded", [True, False])

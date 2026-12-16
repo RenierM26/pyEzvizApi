@@ -669,6 +669,76 @@ All three expose `serial`, `channel` and `enabled`. Match both serial and
 channel before updating state. Defence is not a motion event or Do Not
 Disturb. A known switch ID establishes neither device capability nor delivery.
 
+### Counting delivery stages
+
+For missing callbacks, try `listener.get_push_diagnostics(include_delivery=True)`
+first. The usual health dictionary is unchanged unless you request its
+`delivery` entry. Each listener keeps fixed, in-memory integer totals from
+construction across reconnects and stop/start cycles. Reading returns a
+copy and does not reset the totals. No debug logging, message recording or
+additional subscription is needed. The counters contain no topics, identifiers,
+timestamps, message content or exception text.
+
+In a synchronous observer outside the callback, use the **same listener** for both reads.
+Wait until the subscription is ready and startup traffic has settled. Take
+snapshots during quiet gaps: a publish can be between stages at a snapshot,
+and health and counts are not a single atomic read.
+
+```python
+import time
+
+
+def delivery_snapshot(listener):
+    health = listener.get_push_diagnostics(include_delivery=True)
+    session = health["session"] or {}
+    if health["state"] != "connected" or not session.get("ready"):
+        raise RuntimeError("Listener not ready; use a new window")
+    return health["attempts"], health["delivery"]
+
+
+attempt, before = delivery_snapshot(listener)
+time.sleep(30)  # One window; never sleep in the callback or on an event loop.
+next_attempt, after = delivery_snapshot(listener)
+if attempt != next_attempt:
+    print("Reconnected; use a new window")
+else:
+    print({key: after[key] - before[key] for key in before})
+```
+
+Compare three separate windows of similar duration: idle, a known working
+event (for example one unanswered doorbell press), and the action for which
+only the phone notified. Allow delayed traffic to settle between windows.
+Count entry to your own callback **before** any queue or device filter.
+Share just the differences, whether the connection stayed ready and whether
+the app notified. The counts cover **all devices** on this listener and can
+include duplicates. Timing alone does not identify the sender.
+
+- `received` counts PUBLISH deliveries to Paho's message callback before
+  the SDK checks the session, size or envelope. Zero means no such delivery
+  here, not that the device or cloud sent nothing. It is not a count of
+  TCP packets, MQTT control packets or messages delivered to the phone.
+- `inactive` counts closed or superseded sessions, `oversized` counts
+  payloads over 65,536 bytes and `invalid_envelope` counts failures validating
+  the topic, ciphertext or envelope metadata.
+- `envelopes` is the sum of four routes: `control` (1000/1), `direct` (9000/1),
+  `binary` (9000, commands 0x6000–0x6fff) and `unhandled` (all other valid
+  routes). Only direct messages enter the notification decoder. `invalid_control`
+  and `invalid_binary` count malformed bodies **within** the respective routes.
+  Route counts do not prove an acknowledgment was received.
+- Within `direct`, `invalid_body` counts invalid JSON or non-object roots;
+  `decode_errors` counts later SDK decode failures such as malformed nested
+  JSON in `ext`. `decoded` counts successful notifications before caching
+  and dispatch, even if the family is unknown or no device matches.
+- `no_callback` counts decoded notifications without a configured callback.
+  `callback_attempts` counts SDK invocations, including those that raised
+  (`callback_errors`). An invocation does not prove the observer processed
+  the event. Compare it with your own entry count.
+
+If `unhandled` or `binary` rises repeatedly during an action, the
+[structure trace](#tracing-routes-without-logging-payloads) can distinguish
+the routes locally. Do not share logs. These diagnostics do not change
+rejection, retry or acknowledgment behavior.
+
 ### Tracing routes without logging payloads
 
 A callback alone cannot distinguish an unhandled route from no delivery.

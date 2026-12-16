@@ -49,7 +49,7 @@ from pyezvizapi.exceptions import (
     HTTPError,
     PyEzvizError,
 )
-from pyezvizapi.push._structure import trace_notification
+from pyezvizapi.push._structure import DeliveryCounters, trace_notification
 from pyezvizapi.push.longlink.profile import synchronize_http_headers
 from pyezvizapi.push.longlink.session import Channel99Session
 from pyezvizapi.push.longlink.worker import PushWorker
@@ -227,6 +227,7 @@ class MQTTClient:
         self._on_message_callback = on_message_callback
         self._on_token_updated = on_token_updated
         self._push_worker: PushWorker | None = None
+        self._delivery = DeliveryCounters()
         self._max_messages: int = max_messages
 
         # Keep last payload per device, bounded by ``max_messages``
@@ -255,10 +256,14 @@ class MQTTClient:
         if self._push_worker is not None:
             self._push_worker.raise_if_failed()
 
-    def get_push_diagnostics(self) -> dict[str, Any]:
-        """Return credential-free channel-99 worker health."""
+    def get_push_diagnostics(self, *, include_delivery: bool = False) -> dict[str, Any]:
+        """Return credential-free worker health and optionally message counts.
+
+        The delivery snapshot covers this listener's lifetime, including retries.
+        Counters are in memory only, not per device. Reading does not reset them.
+        """
         if self._push_worker is None:
-            return {
+            result: dict[str, Any] = {
                 "state": "idle",
                 "worker_alive": False,
                 "retry_delay_seconds": None,
@@ -268,7 +273,11 @@ class MQTTClient:
                 "fatal_error_type": None,
                 "session": None,
             }
-        return self._push_worker.diagnostics()
+        else:
+            result = self._push_worker.diagnostics()
+        if include_delivery:
+            result["delivery"] = self._delivery.snapshot()
+        return result
 
     def stop(self) -> None:
         """Cancel push without calling the obsolete HTTP stop endpoint.
@@ -371,7 +380,7 @@ class MQTTClient:
         def recover_auth(cancelled: Callable[[], bool]) -> tuple[str, int] | None:
             return self._recover_channel99_auth(token, attempt, save_token, cancelled)
 
-        return Channel99Session(
+        connection = Channel99Session(
             endpoint,
             serial,
             credentials_input,
@@ -383,6 +392,9 @@ class MQTTClient:
             is_current=current,
             recover_auth=recover_auth if self._profile is ANDROID_PROFILE else None,
         )
+        # Reconnects replace the session, not the listener's delivery totals.
+        connection.delivery = self._delivery
+        return connection
 
     def _recover_channel99_auth(
         self,
@@ -578,9 +590,11 @@ class MQTTClient:
         try:
             decoded = self.decode_mqtt_message(payload)
         except PyEzvizError as err:
+            self._delivery.increment("decode_errors")
             _LOGGER.warning("MQTT decode error: msg=%s", str(err))
             return
 
+        self._delivery.increment("decoded")
         trace_notification(decoded)
         ext: dict[str, Any] = decoded.get("ext", {}) if isinstance(decoded.get("ext"), dict) else {}
         device_serial = ext.get("device_serial") or ext.get("deviceSerial")
@@ -595,10 +609,14 @@ class MQTTClient:
             self._cache_message(device_serial, decoded)
 
         if self._on_message_callback:
+            self._delivery.increment("callback_attempts")
             try:
                 self._on_message_callback(decoded)
             except Exception:
+                self._delivery.increment("callback_errors")
                 _LOGGER.exception("The on_message_callback raised")
+        else:
+            self._delivery.increment("no_callback")
 
     def _cache_message(self, device_serial: str, payload: dict[str, Any]) -> None:
         """Cache latest message per device with an LRU-like policy.

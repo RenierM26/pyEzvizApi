@@ -13,7 +13,7 @@ import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
 from pyezvizapi.exceptions import EzvizPushFatalError, EzvizTokenPersistenceError
-from pyezvizapi.push._structure import trace_envelope, trace_mobile
+from pyezvizapi.push._structure import DeliveryCounters, trace_envelope, trace_mobile
 from pyezvizapi.push.longlink import codec as wire
 from pyezvizapi.push.longlink.auth import LongLinkSessionRejected, PushCredentials, authenticate
 from pyezvizapi.push.longlink.transport import LbsConnection
@@ -53,6 +53,7 @@ class Channel99Session:
         self.state = state
         self.save = save
         self.on_message = on_message
+        self.delivery = DeliveryCounters()
         self.prepare = prepare
         self.recover_auth = recover_auth
         self.is_current = is_current or (lambda: True)
@@ -276,8 +277,7 @@ class Channel99Session:
                 self.ready.set()
 
         def received(c: mqtt.Client, userdata: Any, msg: mqtt.MQTTMessage) -> None:
-            if not self._closed.is_set() and self.is_current():
-                self._receive(c, msg, credentials.session_key)
+            self._receive(c, msg, credentials.session_key)
 
         def disconnected(
             c: mqtt.Client, userdata: Any, flags: Any, reason: Any, properties: Any
@@ -292,36 +292,64 @@ class Channel99Session:
         return client
 
     def _receive(self, client: mqtt.Client, message: mqtt.MQTTMessage, key: bytes) -> None:
+        # Count Paho deliveries before any SDK filtering or envelope validation.
+        self.delivery.increment("received")
+        if self._closed.is_set() or not self.is_current():
+            self.delivery.increment("inactive")
+            return
         if len(message.payload) > 65536:
+            self.delivery.increment("oversized")
             return
         # Paho accepts mutable payloads too; snapshot only after the size guard.
         payload = bytes(message.payload)
-        event = wire.decode_event_envelope(message.topic, payload, key, self.serial)
+        try:
+            event = wire.decode_event_envelope(message.topic, payload, key, self.serial)
+        except (ValueError, RecursionError):
+            self.delivery.increment("invalid_envelope")
+            raise
         domain, command = event["domain"], event["command"]
         trace_envelope(domain, command, len(event["body"]))
         if domain == 1000 and command == 1:
-            interval = wire.control_keepalive(event["body"])
+            self.delivery.increment("control")
+            try:
+                interval = wire.control_keepalive(event["body"])
+            except (ValueError, RecursionError):
+                self.delivery.increment("invalid_control")
+                raise
             if interval is not None:
                 # Paho has no public API for a server-negotiated keepalive.
                 set_keepalive(client, interval)
         elif domain == 9000 and command == 1:
-            body = event["body"].rstrip(b"\0")
-            # Once the envelope is valid, discard a malformed notification
-            # without restarting the transport or publishing an application reply.
-            try:
-                if not isinstance(json.loads(body), dict):
-                    return
-            except (ValueError, RecursionError):
-                return
-            # The channel-99 broker closes the connection when a direct JSON
-            # notification is answered on /9000/2. The native mobile handler's
-            # queued XML response is not evidence that this login may publish it.
-            # Leave MQTT-level acknowledgements to Paho; deliver without a reply.
-            self.on_message(body)
+            self.delivery.increment("direct")
+            self._receive_direct(event["body"])
         elif domain == 9000 and 0x6000 <= command <= 0x6FFF:
             # These native mobile messages have not yet been observed live.
-            trace_mobile(wire.decode_mobile_body(event["body"]))
+            self.delivery.increment("binary")
+            try:
+                mobile = wire.decode_mobile_body(event["body"])
+            except ValueError:
+                self.delivery.increment("invalid_binary")
+                raise
+            trace_mobile(mobile)
             topic, payload = wire.encode_application_ack(
                 key, domain, command + 1, event["sequence"]
             )
             client.publish(topic, payload, qos=0)
+        else:
+            self.delivery.increment("unhandled")
+
+    def _receive_direct(self, body: bytes) -> None:
+        """Discard malformed direct bodies without restarting the transport."""
+        body = body.rstrip(b"\0")
+        try:
+            valid = isinstance(json.loads(body), dict)
+        except (ValueError, RecursionError):
+            valid = False
+        if not valid:
+            self.delivery.increment("invalid_body")
+            return
+        # The channel-99 broker closes the connection when a direct JSON
+        # notification is answered on /9000/2. The native mobile handler's
+        # queued XML response is not evidence that this login may publish it.
+        # Leave MQTT-level acknowledgements to Paho; deliver without a reply.
+        self.on_message(body)

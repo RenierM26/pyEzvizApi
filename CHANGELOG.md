@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Compare [Channel-99 delivery counts](docs/channel99.md#counting-delivery-stages)
+  with `get_push_diagnostics(include_delivery=True)`. Trace receipt, rejection,
+  routing, decoding and callback attempts without enabling debug logs or
+  exposing identifiers. The default health response is unchanged.
 - Decode [Channel-99 system messages](docs/channel99.md#family-4-system-messages)
   with an embedded device serial. Keep ambiguous messages unattributed and
   expose regional codes without inferring door or lock state.

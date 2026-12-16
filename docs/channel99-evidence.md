@@ -25,6 +25,16 @@ decoder left family 4 opaque, so the summary cannot tell us whether the
 last field was populated or which device sent the message. Neither the
 timing nor the field count establishes attribution.
 
+In a [later 150-second test on `25d5e0a`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7768152775)
+the saved session stayed connected and ready on attempt 1. The background
+app notified for both an indoor opening and a facial unlock followed by
+opening. The SDK saw one matching baseline v3 `devStatus` with a string
+value, not a `lock_status` report, then no callback for either
+action. No family-4 message reached the observer. This neither validates
+the family-4 mapping nor distinguishes non-delivery from earlier processing.
+Compare [delivery counts](channel99.md#counting-delivery-stages) before
+drawing conclusions about the route.
+
 **Android reference, not a capture.** In mainland `com.videogo` 7.9.9.261119,
 `PushDeviceControl.handleDeviceStatusMessage` reads v3 `lock_status`
 members independently: `door` → `dlDoor`, `lock` → `dlLock` and `signal` →

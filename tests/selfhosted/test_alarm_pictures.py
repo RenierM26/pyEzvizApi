@@ -6,7 +6,7 @@ import asyncio
 import base64
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import re
 import ssl
@@ -180,9 +180,11 @@ async def _request(camera: FakePlug, seq: int = 35, ref: str = REF) -> str:
     assert camera.reader and camera.writer and camera.session_key
     meta = json.dumps({"CmdVer": "v1.0.0", "Seq": seq, "MsgType": 1}).encode()
     body = len(meta).to_bytes(2, "big") + meta + json.dumps(EARLY).encode()
-    data = _mqtt_string(REQUEST.encode()) + b"\0\x07" + client.encrypt(camera.session_key, body)
+    # PUBACK echoes the packet ID; the separate 4104 must echo the command sequence.
+    message_id = (seq + 500).to_bytes(2, "big")
+    data = _mqtt_string(REQUEST.encode()) + message_id + client.encrypt(camera.session_key, body)
     camera.writer.write(b"\x33" + client.header(3, len(data))[1:] + data)
-    assert await _read(camera.reader) == (0x40, b"\0\x07")
+    assert await _read(camera.reader) == (0x40, message_id)
     first, payload = await _read(camera.reader)
     reply = codec.decode_publish(first, payload, camera.session_key)
     assert reply.topic == f"/{SERIAL}/2000/4104" and reply.qos == 0
@@ -592,12 +594,60 @@ def test_policy_replacement_drops_password_and_ticket() -> None:
     asyncio.run(scenario())
 
 
+async def _next_motion(camera: FakePlug, port: int, old_ticket: str) -> str:
+    """A stale POST and a late report must not disturb a new pending picture."""
+    ref = REF.replace("1320", "1321")
+    ticket = await _request(camera, 36, ref)
+    assert ticket != old_ticket
+    assert await _post(port, _http(_form(old_ticket))) == 403
+    assert await _post(port, _motion_post(ticket, ref)) == 200
+    await _send(camera, REPORT, 37, json.dumps(ALARM), 1)
+    await _send(camera, REPORT, 38, json.dumps(ALARM).replace(REF, ref), 1)
+    return ref + "-2-1"
+
+
+def _motion_post(ticket: str, ref: str, raw: bytes = ALIGNED) -> bytes:
+    metadata = json.dumps(META | {"alarmId": ref}).encode()
+    fields = {"x:fileid": (ref + "-2-1").encode()}
+    return _http(_form(ticket, raw=raw, meta=metadata, changes=fields))
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+def test_failed_claim_releases_slot_before_deadline(truncated: bool) -> None:
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
+            ticket = await _request(camera)
+            if truncated:
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                try:
+                    writer.write(_http(_form(ticket))[:-25])
+                    writer.write_eof()
+                    assert (await reader.read()).startswith(b"HTTP/1.1 400 ")
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            else:
+                assert await _post(port, _http(_form(ticket, password=CODE))) == 409
+            # A spent ticket must stay spent. Its second-resolution ID is reserved too.
+            assert await _post(port, _http(_form(ticket))) == 403
+            await _send(camera, REQUEST, 34, json.dumps(EARLY), 1)
+            now += 1
+            file_id = await _next_motion(camera, port, ticket)
+            assert [p.file_id for p in photos] == [file_id]
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("uploaded", [True, False])
 def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -> None:
     photos: list[AlarmPicture] = []
 
     async def scenario() -> None:
-        async with _camera(photos.append) as (_, camera, port):
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
             ticket = await _request(camera)
             request = _http(_form(ticket))
             if uploaded:
@@ -612,6 +662,9 @@ def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -
                 assert not photos
             finally:
                 old.close()
+            now += 1
+            file_id = await _next_motion(camera, port, ticket)
+            assert [p.file_id for p in photos] == [file_id]
 
     asyncio.run(scenario())
 
@@ -620,15 +673,45 @@ def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -
 def test_deadlines_drop_unused_tickets_and_unconfirmed_pictures(
     monkeypatch: pytest.MonkeyPatch, uploaded: bool
 ) -> None:
-    monkeypatch.setattr(_pictures, "REPORT_TIMEOUT" if uploaded else "UPLOAD_TIMEOUT", 0.0)
     photos: list[AlarmPicture] = []
 
     async def scenario() -> None:
-        async with _camera(photos.append) as (_, camera, port):
-            ticket = await _request(camera)
-            assert await _post(port, _http(_form(ticket))) == (200 if uploaded else 403)
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
+            with monkeypatch.context() as patch:
+                patch.setattr(_pictures, "REPORT_TIMEOUT" if uploaded else "UPLOAD_TIMEOUT", 0.0)
+                ticket = await _request(camera)
+                assert await _post(port, _http(_form(ticket))) == (200 if uploaded else 403)
             await _send(camera, REPORT, 1, json.dumps(ALARM), 1)
             assert not photos
+            now += 1
+            file_id = await _next_motion(camera, port, ticket)
+            assert [p.file_id for p in photos] == [file_id]
+
+    asyncio.run(scenario())
+
+
+def test_cancellation_during_claimed_body_read_releases_slot() -> None:
+    async def scenario() -> None:
+        async with _camera(lambda _: pytest.fail("unexpected picture")) as (server, camera, _):
+            ticket = await _request(camera)
+            claimed = server._claim_picture(ticket.encode())  # noqa: SLF001
+            assert claimed is not None
+            upload, password = claimed
+            reading = asyncio.Event()
+
+            class WaitingReader(asyncio.StreamReader):
+                async def readexactly(self, n: int) -> bytes:
+                    reading.set()
+                    return await super().readexactly(n)
+
+            task = asyncio.create_task(upload.accept(WaitingReader(), 100, b"test", password))
+            await reading.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert not upload.active
+            assert not upload.claim(ticket.encode())
 
     asyncio.run(scenario())
 
@@ -678,26 +761,34 @@ def test_callback_failure_is_private_and_das_survives(caplog: pytest.LogCaptureF
     asyncio.run(scenario())
 
 
-def test_next_motion_gets_new_ticket_and_ids() -> None:
+def test_successive_motions_release_each_picture_once() -> None:
     photos: list[AlarmPicture] = []
+    tickets: set[str] = set()
 
     async def scenario() -> None:
         now = 1_700_000_000.0
         async with _camera(photos.append, clock=lambda: now) as (_, camera, port):
-            first = await _request(camera)
-            assert await _post(port, _http(_form(first))) == 200
-            await _send(camera, REPORT, 40, json.dumps(ALARM), 1)
-            now += 1
-            ref = REF.replace("1320", "1321")
-            second = await _request(camera, 41, ref)
-            assert first != second
-            assert await _post(port, _http(_form(first))) == 403
-            metadata = json.dumps(META | {"alarmId": ref}).encode()
-            file_id = ref + "-2-1"
-            body = _form(second, meta=metadata, changes={"x:fileid": file_id.encode()})
-            assert await _post(port, _http(body)) == 200
-            await _send(camera, REPORT, 42, json.dumps(ALARM).replace(REF, ref), 1)
-            assert [p.file_id for p in photos] == [FILE_ID, file_id]
+            # Cross both a minute boundary and the recent-observation window.
+            for i in range(41):
+                stamp = datetime.fromtimestamp(now, timezone(timedelta(hours=2)))
+                ref = f"{stamp:%Y%m%d%H%M%S}-{SERIAL}-1-10002"
+                seq = 100 + 3 * i
+                ticket = await _request(camera, seq, ref)
+                assert ticket not in tickets
+                tickets.add(ticket)
+                raw = JPEG if i % 2 else ALIGNED
+                assert await _post(port, _motion_post(ticket, ref, raw)) == 200
+                now += 1
+                # An overlapping request cannot displace the pending image.
+                await _send(camera, REQUEST, seq + 1, json.dumps(EARLY), 1)
+                report = json.dumps(ALARM).replace(REF, ref)
+                await _send(camera, REPORT, seq + 2, report, 1)
+                await _send(camera, REPORT, seq + 2, report, 1)
+                await _send(camera, REQUEST, seq, json.dumps(EARLY), 1)
+                assert len(photos) == i + 1
+                assert photos[-1].file_id == ref + "-2-1"
+                assert photos[-1].jpeg == JPEG
+                assert photos[-1].alignment_bytes == len(raw) - len(JPEG)
 
     asyncio.run(scenario())
 

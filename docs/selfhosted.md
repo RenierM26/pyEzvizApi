@@ -307,13 +307,15 @@ could not confirm delivery of the image.
 
 #### Original alarm picture: Air Husky hardware test
 
-In a separate test, an Air Husky sent its **original alarm picture** to a
-local HTTPS receiver. A test controller supplied the upload instructions.
-That test used a separate prototype, not the SDK implementation below.
-The SDK's `on_event` callback still observes events, not image bytes.
+An Air Husky sent its **original alarm pictures** to a local HTTPS receiver,
+first with a prototype controller and then with the SDK. The SDK delivers
+confirmed pictures through `on_picture`. Its `on_event` callback receives
+events, not image bytes.
 
-Times below start at receipt of the camera's channel-1 `2000/4103` request,
-not at physical motion or exposure.
+All times below start when the server received the corresponding channel-1
+`2000/4103` request, not at physical motion or exposure.
+
+**Prototype controller:**
 
 | Elapsed | Observation |
 | ---: | --- |
@@ -337,12 +339,41 @@ marker and excluding only the alignment bytes yielded identical decoded
 pixels (768 × 432). Do not strip a fixed number of bytes or search for the
 first end marker: JPEG metadata can contain a thumbnail.
 
+**SDK receiver:** A TLS proxy restricted to the camera's address forwarded
+each upload through a one-use ticket gate and a local bridge to the SDK's
+loopback listener. The SDK issued the tickets, validated the uploads and
+determined the HTTP responses. Each HTTP 200 was confirmed separately at
+the gate. Each `on_picture` callback followed a `4101` with matching event
+and picture IDs.
+
+The [first SDK test](https://github.com/RenierM26/pyEzvizApi/commit/b295b9e5186476272c8d5ba25b771da1e31f495d)
+confirmed one picture. In the [repeat test](https://github.com/RenierM26/pyEzvizApi/commit/95463bf7994b363c615ab3bd45858fb3eacdac0f),
+the camera stayed on **one authenticated connection** for three pictures.
+The server observed four `4103` requests. The test controller issued three
+tickets, at least 60 seconds apart. One request between the first two
+offers got no ticket. The three-ticket limit and minimum interval were
+test controls, not SDK defaults.
+
+| Test | `4104` queued | Upload received | SDK 200 decision | `4101` received | `on_picture` | JPEG bytes | Alignment bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First SDK test | 1 ms | 1,207 ms | 1,220 ms | 1,295 ms | 1,296 ms | 31,120 | 0 |
+| Repeat 1 | 1 ms | 1,017 ms | 1,032 ms | 1,065 ms | 1,066 ms | 27,760 | 0 |
+| Repeat 2 | 1 ms | 942 ms | 944 ms | 1,000 ms | 1,000 ms | 27,681 | 3 |
+| Repeat 3 | 0 ms | 1,060 ms | 1,062 ms | 1,119 ms | 1,119 ms | 26,558 | 2 |
+
+Times are rounded to milliseconds. All four SDK frames were 768 × 432.
+In the repeat test, `x:length` counted the alignment bytes, so use
+`len(picture.jpeg)` for the size of the image delivered to the application.
+The SDK tests checked JPEG framing, not decoded pixels or direct
+camera-to-Python TLS. Recovery after interrupted uploads and reconnects
+was tested with a simulated camera, not on this hardware.
+
 #### Receiving original alarm pictures
 
 To receive the camera's own picture **instead of taking another exposure**,
 enable the following experimental path for each participating camera. It
-supports the single channel-1 motion JPEG exchange above, not video or a
-general object store. No preset, empty policy or `on_event` callback enables it.
+supports one channel-1 motion JPEG per request, not video or a general
+object store. No preset, empty policy or `on_event` callback enables it.
 
 ```python
 import os
@@ -398,7 +429,10 @@ server = SelfHostedServer(
   the first form field; the **12-second** budget includes upload and
   validation. Image IDs use the listener's timezone (default UTC) and have
   one-second resolution. Overlapping requests and repeats of the same ID
-  do not get a second ticket.
+  do not get a second ticket. Once the key is claimed, a rejected or
+  truncated upload spends the key but frees the slot immediately. A new
+  motion with a different ID need not wait out the upload deadline.
+  An invalid key cannot cancel another upload.
 - An empty HTTP 200 means the encrypted upload passed metadata, password
   label, decryption and standalone baseline JPEG checks. The receiver checks
   frame dimensions, referenced quantization and Huffman tables, and a single
@@ -424,6 +458,27 @@ metadata fields and a `pic` file part. The LC1C also has a conditional
 `x:crypt=4` path. The listener accepts only the verified `x:crypt=3` upload
 with `crypt=1` in the matching alarm. These values belong to different
 messages. Similar form fields do not establish LC1C compatibility.
+
+#### Run the original-picture example
+
+From a source checkout with the SDK installed, configure the local TLS
+proxy above and supply `CAMERA_SERIAL`, `CAMERA_VERIFICATION_CODE` and
+`CAMERA_IMAGE_PASSWORD` through a private environment, not command-line
+arguments. Use the server's own private IPv4 address, the dedicated upload
+hostname and the **camera's** timezone, for example:
+
+```sh
+python examples/alarm_pictures.py --host 192.168.10.20 --hostname pictures.example.org --timezone Africa/Johannesburg
+```
+
+[The example](../examples/alarm_pictures.py) binds LBS/DAS on ports
+8666/8820 and the proxy backend on `127.0.0.1:8443`. It does not configure
+network routes, initiate a camera connection, or save photos. Only a
+confirmed picture reaches `consume()`, which prints dimensions and byte
+count. Replace it with a bounded consumer if needed. One picture can be
+in the worker and one waiting; further arrivals are dropped rather than
+blocking DAS. Ctrl+C closes the listeners, discards queued work and lets
+the current worker finish. This is not a durable queue.
 
 #### Requesting a fresh still
 

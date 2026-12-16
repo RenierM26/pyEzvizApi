@@ -7,6 +7,7 @@ import base64
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from itertools import product
 import json
 import re
 import ssl
@@ -38,6 +39,7 @@ from ._camera import _send
 from ._peer import CODE, SERIAL, FakePlug, _mqtt_string, _read
 from .test_camera_events import EARLY, HINT, REPORT, REQUEST
 from .test_camera_reads import SPAN
+from .test_selfhosted_server import _until
 
 HOST = "relay.fixture.invalid"
 PASSWORD = " test image é "
@@ -57,7 +59,7 @@ ITEM = {"fileid": FILE_ID, "type": "JPEG", "crypt": 1, "tinyvideo": 0}
 ALARM = META | {"capturePictures": [ITEM]}
 
 
-def _jpeg(size: int) -> bytes:
+def _jpeg(size: int, *, comment: bytes = b"private") -> bytes:
     """An 8x8 gray block, with a misleading end marker inside a comment."""
 
     def segment(marker: int, data: bytes) -> bytes:
@@ -77,12 +79,13 @@ def _jpeg(size: int) -> bytes:
     while remaining > 65537:
         comments += segment(254, b"." * 32764)
         remaining -= 32768
-    comments += segment(254, b"private\xff\xd9".ljust(remaining - 4, b"."))
+    comments += segment(254, (comment + b"\xff\xd9").ljust(remaining - 4, b"."))
     return b"\xff\xd8" + comments + frame
 
 
 JPEG = _jpeg(26525)
-ALIGNED = JPEG + b"\x89ab"
+ALIGNMENT = b"\x89ab"
+ALIGNED = JPEG + ALIGNMENT
 
 
 def _encrypt(raw: bytes, password: str) -> bytes:
@@ -230,6 +233,12 @@ def _camera_http(ticket: str, raw: bytes = ALIGNED) -> bytes:
     ).encode() + body
 
 
+async def _upload_status(reader: asyncio.StreamReader) -> int:
+    response = await reader.read()
+    assert response.endswith(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    return int(response.split()[1])
+
+
 async def _post(port: int, data: bytes, tls: ssl.SSLContext | None = None) -> int:
     reader, writer = await asyncio.open_connection(
         "127.0.0.1", port, ssl=tls, server_hostname=HOST if tls else None
@@ -237,9 +246,7 @@ async def _post(port: int, data: bytes, tls: ssl.SSLContext | None = None) -> in
     try:
         writer.write(data)
         await writer.drain()
-        response = await reader.read()
-        assert response.endswith(b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-        return int(response.split()[1])
+        return await _upload_status(reader)
     finally:
         writer.close()
         await writer.wait_closed()
@@ -666,6 +673,132 @@ def test_replacement_connection_cannot_inherit_ticket_or_photo(uploaded: bool) -
             now += 1
             file_id = await _next_motion(camera, port, ticket)
             assert [p.file_id for p in photos] == [file_id]
+
+    asyncio.run(scenario())
+
+
+@asynccontextmanager
+async def _interrupt_upload(
+    port: int, packet: bytes, upload: _pictures.PictureUpload, fault: str
+) -> AsyncIterator[None]:
+    """Leave an old POST outstanding across reconnect only for the late cases."""
+    if fault in ("unclaimed", "before-report"):
+        if fault == "before-report":
+            assert await _post(port, packet) == 200
+        assert upload.active
+        yield
+        return
+
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        # Keep the declared length intact. Wait for the claim, not just a socket write.
+        split = len(packet) // 2
+        writer.write(packet[:split])
+        await writer.drain()
+        await _until(lambda: not upload._ticket)  # noqa: SLF001
+        assert upload.active
+        if fault == "early-eof":
+            writer.write_eof()
+            assert await _upload_status(reader) == 400
+        yield
+        # The new picture is now waiting for its report on a different DAS link.
+        if fault == "late-eof":
+            writer.write_eof()
+            assert await _upload_status(reader) == 400
+        elif fault == "late-complete":
+            writer.write(packet[split:])
+            await writer.drain()
+            assert await _upload_status(reader) == 409
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+async def _reconnect_camera(server: SelfHostedServer, camera: FakePlug, login: str) -> None:
+    """Wait for retirement rather than replacing a still-connected peer."""
+    old_key = camera.session_key
+    assert camera.reader is not None
+    assert not await camera.reader.read()
+    await camera.close()
+    await _until(lambda: not server.state(SERIAL).connected)
+    if login == "full":
+        camera.device_id = camera.master = None
+    await camera.authenticate()
+    assert camera.lbs_log == ["full", login]
+    assert camera.session_key != old_key
+    assert await camera.connect() == codec.CONNACK_ACCEPTED
+    assert server.state(SERIAL).connected
+
+
+@pytest.mark.parametrize(
+    ("login", "fault"),
+    [
+        ("same", "early-eof"),
+        *product(
+            ("refresh", "full"),
+            ("unclaimed", "early-eof", "late-eof", "late-complete", "before-report"),
+        ),
+    ],
+)
+def test_alarm_picture_recovery(login: str, fault: str) -> None:
+    """A retired POST or alarm must neither release nor displace the next photo."""
+    photos: list[AlarmPicture] = []
+    old_ref = REF.replace("1320", "1321")
+    new_ref = REF.replace("1320", "1322")
+    # Equal lengths and dimensions; only the JPEG comments distinguish the bytes.
+    old_jpeg = _jpeg(len(JPEG), comment=b"aborted")
+    new_jpeg = _jpeg(len(JPEG), comment=b"renewed")
+    assert len({JPEG, old_jpeg, new_jpeg}) == 3
+
+    async def report(camera: FakePlug, seq: int, ref: str) -> None:
+        await _send(camera, REPORT, seq, json.dumps(ALARM).replace(REF, ref), 1)
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now) as (server, camera, port):
+            first = await _request(camera, 21)
+            assert await _post(port, _motion_post(first, REF)) == 200
+            assert not photos
+            await report(camera, 22, REF)
+            assert [p.jpeg for p in photos] == [JPEG]
+
+            now += 1
+            old = await _request(camera, 31, old_ref)
+            packet = _motion_post(old, old_ref, old_jpeg + ALIGNMENT)
+            link = server._sessions[SERIAL].connection  # noqa: SLF001
+            assert link and link.upload
+            upload = link.upload
+            async with _interrupt_upload(port, packet, upload, fault):
+                if login != "same":
+                    link.writer.close()
+                    await _reconnect_camera(server, camera, login)
+                assert not upload.active
+                assert upload._picture is None  # noqa: SLF001
+                # A new sequence in the same second must not get another 4104.
+                await _send(camera, REQUEST, 32, json.dumps(EARLY), 1)
+                now += 1
+                new = await _request(camera, 33, new_ref)
+                assert len({first, old, new}) == 3
+                assert await _post(port, packet) == 403
+                await report(camera, 34, old_ref)
+                fresh = _motion_post(new, new_ref, new_jpeg + ALIGNMENT)
+                assert await _post(port, fresh) == 200
+
+            await report(camera, 35, old_ref)
+            await report(camera, 36, REF)
+            assert len(photos) == 1
+            await report(camera, 37, new_ref)
+            assert len(photos) == 2
+            await report(camera, 38, new_ref)
+            await report(camera, 39, old_ref)
+            assert await _post(port, fresh) == 403
+            assert await _post(port, packet) == 403
+
+        assert [(p.event.alarm_ref, p.file_id, p.jpeg, p.alignment_bytes) for p in photos] == [
+            (REF, FILE_ID, JPEG, 3),
+            (new_ref, new_ref + "-2-1", new_jpeg, 3),
+        ]
+        assert not server._writers and not server._servers  # noqa: SLF001
 
     asyncio.run(scenario())
 

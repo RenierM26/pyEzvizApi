@@ -419,6 +419,33 @@ exercise both a session refresh and a full login, including an old POST
 finishing while a new picture awaits its report. The hardware test did
 not distinguish the two login paths.
 
+**Recovery after a cold receiver restart:** In a separate trial with
+[SDK revision `6b952e3`](https://github.com/RenierM26/pyEzvizApi/commit/6b952e36ba50a830ee41a4e2105f40c843dd92da),
+the Husky recovered without a reboot. After the first picture was confirmed,
+the controller stopped the entire `SelfHostedServer` and created a new
+instance on the same ports, with the same device configuration but no
+session state. The supervisor and HTTPS proxy kept running.
+
+The new receiver rejected a cached DAS login and an LBS refresh. The
+Husky completed a full login and established an authenticated DAS session
+**2.282 seconds** after the new listeners opened. The next motion delivered
+one new picture. Both uploads returned HTTP 200 at the SDK and the HTTPS
+gate. Each produced exactly one 768 × 432 JPEG with matching alarm and
+picture IDs.
+
+| Motion | `4103` to matching `4101` | SDK offer to `on_picture` | JPEG bytes |
+| --- | ---: | ---: | ---: |
+| Before restart | 1,170 ms | 1,169 ms | 26,198 |
+| After restart | 1,033 ms | 1,033 ms | 26,071 |
+
+The two timing columns start at different points: receipt of the request
+and issuance of the upload offer, respectively. This was one clean restart
+between motions, not a process crash, host reboot or latency guarantee.
+The loopback tests also restart with an unused ticket, a partially
+received POST or a validated picture still waiting for its report. In
+each case the camera needs a new offer; a late report cannot recover the
+old picture.
+
 #### Receiving original alarm pictures
 
 To receive the camera's own picture **instead of taking another exposure**,

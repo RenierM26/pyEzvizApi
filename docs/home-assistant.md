@@ -13,6 +13,9 @@ upgrade or migrate any of them.
 
 For integrations adding optional local motion, see the [LAN alarm consumer API](ha-lan-alarm.md).
 
+For an entry-owned self-hosted receiver and local video input, see the
+[motion recording worker example](motion-clips.md#home-assistant-consumer).
+
 ## Custom cloud integration qualification
 
 The [acceptance suite](../examples/ha_ezviz/README.md) pins unmodified `ha-ezviz`

@@ -301,6 +301,10 @@ By default the server neither replies to upload requests nor handles media.
 routes, even with uploads enabled. The [Channel-99 helper](channel99.md#reading-motion-notifications)
 produces the same event type independently.
 
+For a host-side video buffer triggered by these requests, see
+[local motion clips](motion-clips.md). The optional recorder uses a separate
+local video track, not the camera's picture or cloud recording upload.
+
 ### Motion pictures and fresh local stills
 
 In one cloud-connected Air Husky exchange, the camera asked for one picture

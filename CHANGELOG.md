@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Record [local motion clips](docs/motion-clips.md) using a self-hosted
+  camera trigger and a separate LAN feed. Opt in to startup filtering,
+  configurable pre/post-roll and count-based retention. Add an optional
+  connection callback for authenticated link changes, including replacements.
 - Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
   and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
   Distinguish provisional picture requests from alarm reports without

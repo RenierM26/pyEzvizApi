@@ -115,6 +115,9 @@ class SelfHostedServer:
     ``on_event`` is a fast synchronous callback on that loop, separate from
     state changes. Select one source for automation: a provisional upload
     request and a subsequent alarm report can describe the same incident.
+    ``on_connection(serial, connected)`` runs on that loop for each accepted
+    DAS connection (including a replacement without an intervening disconnect)
+    and when the current link retires. Keep all callbacks nonblocking.
     ``profiles`` accepts presets or an explicit device policy per serial. For
     cameras with configured switch support, ``switch_routes`` maps additional
     switch IDs to their expected result domains. Original pictures require
@@ -137,6 +140,7 @@ class SelfHostedServer:
         clock: Callable[[], float] = time.time,
         alarm_pictures: AlarmPictureListener | None = None,
         image_passwords: Mapping[str, str] | None = None,
+        on_connection: Callable[[str, bool], None] | None = None,
     ) -> None:
         profiles = profiles or {}
         if profiles.keys() - devices.keys():
@@ -165,6 +169,7 @@ class SelfHostedServer:
         self.keepalive = keepalive
         self._on_update = on_update
         self._on_event = on_event
+        self._on_connection = on_connection
         self._clock = clock
         self._servers: list[asyncio.Server] = []
         self._writers: set[asyncio.StreamWriter] = set()
@@ -479,7 +484,15 @@ class SelfHostedServer:
 
     def _retire(self, session: Session) -> None:
         if session.retire():
-            self._notify(session.state.subserial)
+            self._connection_changed(session.state.subserial, False)
+
+    def _connection_changed(self, subserial: str, connected: bool) -> None:
+        if self._on_connection is not None:
+            try:
+                self._on_connection(subserial, connected)
+            except Exception:
+                _LOGGER.warning("on_connection callback failed")
+        self._notify(subserial)
 
     def _notify(self, subserial: str) -> None:
         if self._on_update is not None:
@@ -645,7 +658,7 @@ class SelfHostedServer:
                 state.reset_reports()
             state.connected = True
             state.last_seen = self._clock()
-            self._notify(state.subserial)
+            self._connection_changed(state.subserial, True)
             _LOGGER.info("DAS: %s connected from %s", state.subserial, peer)
             await self._das_loop(session, connection, reader)
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):

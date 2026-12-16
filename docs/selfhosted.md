@@ -307,12 +307,13 @@ could not confirm delivery of the image.
 
 #### Original alarm picture: Air Husky hardware test
 
-An Air Husky sent its **original alarm picture** to a local HTTPS receiver
-in two separate tests: first with a prototype controller, then with the
-SDK. The SDK's `on_event` callback observes events, not image bytes.
+An Air Husky sent its **original alarm pictures** to a local HTTPS receiver,
+first with a prototype controller and then with the SDK. The SDK delivers
+confirmed pictures through `on_picture`. Its `on_event` callback receives
+events, not image bytes.
 
-Times below start at receipt of the camera's channel-1 `2000/4103` request,
-not at physical motion or exposure.
+All times below start when the server received the corresponding channel-1
+`2000/4103` request, not at physical motion or exposure.
 
 **Prototype controller:**
 
@@ -338,30 +339,41 @@ marker and excluding only the alignment bytes yielded identical decoded
 pixels (768 × 432). Do not strip a fixed number of bytes or search for the
 first end marker: JPEG metadata can contain a thumbnail.
 
-**SDK receiver:** In a second test with [the SDK at `b295b9e`](https://github.com/RenierM26/pyEzvizApi/commit/b295b9e5186476272c8d5ba25b771da1e31f495d),
-a source-restricted TLS proxy and one-use gate forwarded the checked form
-through a local bridge to the SDK's loopback listener. The SDK issued the
-ticket, validated the upload and determined the HTTP response.
+**SDK receiver:** A TLS proxy restricted to the camera's address forwarded
+each upload through a one-use ticket gate and a local bridge to the SDK's
+loopback listener. The SDK issued the tickets, validated the uploads and
+determined the HTTP responses. Each HTTP 200 was confirmed separately at
+the gate. Each `on_picture` callback followed a `4101` with matching event
+and picture IDs.
 
-| Elapsed | Observation |
-| ---: | --- |
-| 1 ms | The SDK queued the `4104` upload instructions. |
-| 1,207 ms | The bridge received the complete upload. |
-| 1,220 ms | The SDK accepted the upload (HTTP 200). |
-| 1,295 ms | The camera's `4101` alarm arrived. |
-| 1,296 ms | Both IDs matched and `on_picture` received the confirmed JPEG. |
+The [first SDK test](https://github.com/RenierM26/pyEzvizApi/commit/b295b9e5186476272c8d5ba25b771da1e31f495d)
+confirmed one picture. In the [repeat test](https://github.com/RenierM26/pyEzvizApi/commit/95463bf7994b363c615ab3bd45858fb3eacdac0f),
+the camera stayed on **one authenticated connection** for three pictures.
+The server observed four `4103` requests. The test controller issued three
+tickets, at least 60 seconds apart. One request between the first two
+offers got no ticket. The three-ticket limit and minimum interval were
+test controls, not SDK defaults.
 
-The frame was 768 × 432 and all 31,120 bytes belonged to the JPEG; there
-was **no alignment suffix** this time. This verified one proxy-backed SDK
-exchange and JPEG framing, not direct camera-to-Python TLS, independent
-pixel decoding or sustained delivery across reconnects.
+| Test | `4104` queued | Upload received | SDK 200 decision | `4101` received | `on_picture` | JPEG bytes | Alignment bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First SDK test | 1 ms | 1,207 ms | 1,220 ms | 1,295 ms | 1,296 ms | 31,120 | 0 |
+| Repeat 1 | 1 ms | 1,017 ms | 1,032 ms | 1,065 ms | 1,066 ms | 27,760 | 0 |
+| Repeat 2 | 1 ms | 942 ms | 944 ms | 1,000 ms | 1,000 ms | 27,681 | 3 |
+| Repeat 3 | 0 ms | 1,060 ms | 1,062 ms | 1,119 ms | 1,119 ms | 26,558 | 2 |
+
+Times are rounded to milliseconds. All four SDK frames were 768 × 432.
+In the repeat test, `x:length` counted the alignment bytes, so use
+`len(picture.jpeg)` for the size of the image delivered to the application.
+The SDK tests checked JPEG framing, not decoded pixels or direct
+camera-to-Python TLS. Recovery after interrupted uploads and reconnects
+was tested with a simulated camera, not on this hardware.
 
 #### Receiving original alarm pictures
 
 To receive the camera's own picture **instead of taking another exposure**,
 enable the following experimental path for each participating camera. It
-supports the single channel-1 motion JPEG exchange above, not video or a
-general object store. No preset, empty policy or `on_event` callback enables it.
+supports one channel-1 motion JPEG per request, not video or a general
+object store. No preset, empty policy or `on_event` callback enables it.
 
 ```python
 import os

@@ -37,6 +37,7 @@ from tests.streaming._talk_tls import contexts as contexts  # noqa: PLC0414 - py
 from ._camera import _send
 from ._peer import CODE, SERIAL, FakePlug, _mqtt_string, _read
 from .test_camera_events import EARLY, HINT, REPORT, REQUEST
+from .test_camera_reads import SPAN
 
 HOST = "relay.fixture.invalid"
 PASSWORD = " test image é "
@@ -757,6 +758,43 @@ def test_callback_failure_is_private_and_das_survives(caplog: pytest.LogCaptureF
             assert "on_picture callback failed" in caplog.text
             for value in (ticket, REF, PASSWORD, "private"):
                 assert value not in caplog.text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("span", [30, 60, 120])
+def test_reported_alarm_span_does_not_throttle_motion_or_pictures(span: int) -> None:
+    """A camera's own repeat check is not a server-side cooldown."""
+    events: list[CameraEvent] = []
+    photos: list[AlarmPicture] = []
+
+    async def scenario() -> None:
+        now = 1_700_000_000.0
+        async with _camera(photos.append, clock=lambda: now, on_event=events.append) as (
+            server,
+            camera,
+            port,
+        ):
+            report = json.loads(SPAN)
+            report["Value"][0]["span"] = str(span)
+            await _send(camera, "/1002/10", 34, json.dumps(report), 1)
+            assert server.state(SERIAL).reported_settings[2000, "AlarmSpan"] == span
+            ticket = await _request(camera)
+            assert await _post(port, _http(_form(ticket))) == 200
+            await _send(camera, REPORT, 36, json.dumps(ALARM), 1)
+            assert [p.file_id for p in photos] == [FILE_ID]
+
+            # Same second: a new indication, but no reuse of the picture ID.
+            await _send(camera, REQUEST, 37, json.dumps(EARLY), 1)
+            assert events[-1] == HINT
+            now += 1
+            ref = REF.replace("1320", "1321")
+            second = await _request(camera, 38, ref)
+            assert second != ticket
+            assert await _post(port, _motion_post(second, ref)) == 200
+            await _send(camera, REPORT, 39, json.dumps(ALARM).replace(REF, ref), 1)
+            assert [p.file_id for p in photos] == [FILE_ID, ref + "-2-1"]
+            assert [e.provisional for e in events] == [True, False, True, True, False]
 
     asyncio.run(scenario())
 

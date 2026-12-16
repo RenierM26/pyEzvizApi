@@ -284,6 +284,12 @@ was 60 seconds before and after the test. Do not assume it sets a
 minimum gap between local events. There were two deliberate walk-bys;
 the three requests do not establish three distinct incidents.
 
+The Husky has a separate [camera-side repeat check](channel99-evidence.md#camera-reporting-interval).
+The SDK stores the reported `AlarmSpan` but does not use it to throttle
+`on_event` or to space picture offers. A new motion indication can still
+reach `on_event` while an earlier picture is pending or when a second
+picture would reuse the same ID.
+
 For a local motion sensor, start or restart a timer for that device and
 channel on each accepted indication. Clear the sensor when the timer
 expires. This is an application policy, not a motion-ended signal from
@@ -312,7 +318,7 @@ first with a prototype controller and then with the SDK. The SDK delivers
 confirmed pictures through `on_picture`. Its `on_event` callback receives
 events, not image bytes.
 
-All times below start when the server received the corresponding channel-1
+Elapsed times in the tables start when the server handles each channel-1
 `2000/4103` request, not at physical motion or exposure.
 
 **Prototype controller:**
@@ -354,15 +360,31 @@ tickets, at least 60 seconds apart. One request between the first two
 offers got no ticket. The three-ticket limit and minimum interval were
 test controls, not SDK defaults.
 
+**Sub-minute test:** We kept the three-ticket limit but removed the
+controller's minimum interval. On one authenticated connection, the Husky
+reported `AlarmSpan=30`. Its three `motiondetect` requests arrived at the
+server **37.077 s** and **36.284 s** apart. The corresponding `on_picture`
+callbacks arrived **37.194 s** and **36.273 s** apart. Local pictures
+therefore arrived less than a minute apart even though the cloud
+notification interval was 60 seconds both before and after the test.
+
+A deliberate pass at the 15-second cue produced no request at the server.
+We could not tell whether the camera detected that movement. This run is
+consistent with the [camera-side repeat check](channel99-evidence.md#camera-reporting-interval)
+but does not establish its exact cutoff.
+
 | Test | `4104` queued | Upload received | SDK 200 decision | `4101` received | `on_picture` | JPEG bytes | Alignment bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | First SDK test | 1 ms | 1,207 ms | 1,220 ms | 1,295 ms | 1,296 ms | 31,120 | 0 |
 | Repeat 1 | 1 ms | 1,017 ms | 1,032 ms | 1,065 ms | 1,066 ms | 27,760 | 0 |
 | Repeat 2 | 1 ms | 942 ms | 944 ms | 1,000 ms | 1,000 ms | 27,681 | 3 |
 | Repeat 3 | 0 ms | 1,060 ms | 1,062 ms | 1,119 ms | 1,119 ms | 26,558 | 2 |
+| Sub-minute 1 | 0 ms | 1,107 ms | 1,120 ms | 1,149 ms | 1,149 ms | 25,364 | 0 |
+| Sub-minute 2 | 1 ms | 1,198 ms | 1,201 ms | 1,267 ms | 1,267 ms | 25,811 | 1 |
+| Sub-minute 3 | 0 ms | 1,188 ms | 1,192 ms | 1,255 ms | 1,255 ms | 25,607 | 1 |
 
-Times are rounded to milliseconds. All four SDK frames were 768 × 432.
-In the repeat test, `x:length` counted the alignment bytes, so use
+Times are rounded to milliseconds. All seven SDK frames were 768 × 432.
+In both three-picture tests, `x:length` counted alignment bytes, so use
 `len(picture.jpeg)` for the size of the image delivered to the application.
 The SDK tests checked JPEG framing, not decoded pixels or direct
 camera-to-Python TLS. Recovery after interrupted uploads and reconnects

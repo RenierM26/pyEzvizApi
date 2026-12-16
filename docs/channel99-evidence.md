@@ -125,8 +125,13 @@ between messages received by a server.
 between consecutive `2000/4103` requests on the same connection were within
 one second of 30 seconds. Two cloud sessions also showed gaps of roughly
 29–33 seconds on that route. Those recordings did not retain event labels.
-The timing is consistent with the firmware check, but we did not vary
-`AlarmSpan` on the camera or verify this behavior on other models.
+
+In a separate [self-hosted picture test](selfhosted.md#original-alarm-picture-air-husky-hardware-test),
+the Husky reported `AlarmSpan=30`. Both gaps between the three confirmed
+channel-1 motion pictures were under a minute, with no minimum interval
+set by the test controller. This is consistent with the firmware check.
+We did not vary `AlarmSpan` on the camera, measure cloud alert delivery
+or verify this behavior on other models.
 
 ### Alarm tone is not the Sound switch
 

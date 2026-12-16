@@ -762,7 +762,8 @@ def test_callback_failure_is_private_and_das_survives(caplog: pytest.LogCaptureF
     asyncio.run(scenario())
 
 
-def test_reported_alarm_span_does_not_throttle_motion_or_pictures() -> None:
+@pytest.mark.parametrize("span", [30, 60, 120])
+def test_reported_alarm_span_does_not_throttle_motion_or_pictures(span: int) -> None:
     """A camera's own repeat check is not a server-side cooldown."""
     events: list[CameraEvent] = []
     photos: list[AlarmPicture] = []
@@ -774,8 +775,10 @@ def test_reported_alarm_span_does_not_throttle_motion_or_pictures() -> None:
             camera,
             port,
         ):
-            await _send(camera, "/1002/10", 34, SPAN, 1)
-            assert server.state(SERIAL).reported_settings[2000, "AlarmSpan"] == 60
+            report = json.loads(SPAN)
+            report["Value"][0]["span"] = str(span)
+            await _send(camera, "/1002/10", 34, json.dumps(report), 1)
+            assert server.state(SERIAL).reported_settings[2000, "AlarmSpan"] == span
             ticket = await _request(camera)
             assert await _post(port, _http(_form(ticket))) == 200
             await _send(camera, REPORT, 36, json.dumps(ALARM), 1)
@@ -787,6 +790,7 @@ def test_reported_alarm_span_does_not_throttle_motion_or_pictures() -> None:
             now += 1
             ref = REF.replace("1320", "1321")
             second = await _request(camera, 38, ref)
+            assert second != ticket
             assert await _post(port, _motion_post(second, ref)) == 200
             await _send(camera, REPORT, 39, json.dumps(ALARM).replace(REF, ref), 1)
             assert [p.file_id for p in photos] == [FILE_ID, ref + "-2-1"]

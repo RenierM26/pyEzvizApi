@@ -284,6 +284,12 @@ was 60 seconds before and after the test. Do not assume it sets a
 minimum gap between local events. There were two deliberate walk-bys;
 the three requests do not establish three distinct incidents.
 
+The Husky has a separate [camera-side repeat check](channel99-evidence.md#camera-reporting-interval).
+The SDK stores the reported `AlarmSpan` but does not use it to throttle
+`on_event` or to space picture offers. A new motion indication can still
+reach `on_event` while an earlier picture is pending or when a second
+picture would reuse the same ID.
+
 For a local motion sensor, start or restart a timer for that device and
 channel on each accepted indication. Clear the sensor when the timer
 expires. This is an application policy, not a motion-ended signal from

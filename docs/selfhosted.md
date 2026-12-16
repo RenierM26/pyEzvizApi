@@ -347,10 +347,9 @@ first end marker: JPEG metadata can contain a thumbnail.
 
 **SDK receiver:** A TLS proxy restricted to the camera's address forwarded
 each upload through a one-use ticket gate and a local bridge to the SDK's
-loopback listener. The SDK issued the tickets, validated the uploads and
-determined the HTTP responses. Each HTTP 200 was confirmed separately at
-the gate. Each `on_picture` callback followed a `4101` with matching event
-and picture IDs.
+loopback listener. The SDK issued the tickets and validated the uploads.
+The gate independently confirmed each HTTP 200. Each `on_picture` callback
+followed a `4101` with matching event and picture IDs.
 
 The [first SDK test](https://github.com/RenierM26/pyEzvizApi/commit/b295b9e5186476272c8d5ba25b771da1e31f495d)
 confirmed one picture. In the [repeat test](https://github.com/RenierM26/pyEzvizApi/commit/95463bf7994b363c615ab3bd45858fb3eacdac0f),
@@ -383,12 +382,42 @@ but does not establish its exact cutoff.
 | Sub-minute 2 | 1 ms | 1,198 ms | 1,201 ms | 1,267 ms | 1,267 ms | 25,811 | 1 |
 | Sub-minute 3 | 0 ms | 1,188 ms | 1,192 ms | 1,255 ms | 1,255 ms | 25,607 | 1 |
 
-Times are rounded to milliseconds. All seven SDK frames were 768 × 432.
+All seven frames in this table were 768 × 432. Times are rounded to milliseconds.
 In both three-picture tests, `x:length` counted alignment bytes, so use
 `len(picture.jpeg)` for the size of the image delivered to the application.
 The SDK tests checked JPEG framing, not decoded pixels or direct
-camera-to-Python TLS. Recovery after interrupted uploads and reconnects
-was tested with a simulated camera, not on this hardware.
+camera-to-Python TLS.
+
+**Recovery after an interrupted upload:** In a separate test with
+[SDK revision `544aa24`](https://github.com/RenierM26/pyEzvizApi/commit/544aa248104cff20236f63469ed996050103a4ab),
+the same Husky reconnected and delivered a new picture on the next motion.
+The interrupted upload produced no callback, even after reconnection.
+
+| Offer | DAS connection | SDK HTTP | Gate HTTP | `4103` to matching `4101` | `on_picture` |
+| --- | ---: | ---: | ---: | ---: | --- |
+| First motion | 1 | 200 | 200 | 1,081 ms | 26,285 bytes |
+| Interrupted handoff | 1 | 400 | 409 | — | No callback |
+| New motion | 2 | 200 | 200 | 1,031 ms | 26,405 bytes |
+
+The controller issued three tickets for four requests. One extra request
+between the first two offers arrived while the gate was closed.
+
+The gate received the **entire second HTTPS POST**. Only the local handoff
+to the SDK was cut short, after the SDK claimed the ticket. The SDK returned
+400 for the incomplete body. The gate wrote 409 to the camera; we do not
+know whether the camera read it.
+
+After confirming the rejection, the controller closed the DAS connection
+once. The Husky reauthenticated automatically **232 ms** later. The only
+reboot was at test startup. That 232 ms measures reconnection, not photo
+delivery. Each successful upload produced one 768 × 432 JPEG. The table
+times end at the matching report, not the callback.
+
+This single observation does not predict recovery time after Wi-Fi or
+internet loss. The [loopback tests](../tests/selfhosted/test_alarm_pictures.py)
+exercise both a session refresh and a full login, including an old POST
+finishing while a new picture awaits its report. The hardware test did
+not distinguish the two login paths.
 
 #### Receiving original alarm pictures
 
@@ -471,8 +500,10 @@ server = SelfHostedServer(
   `alignment_bytes` and `declared_length` (the optional decimal `x:length`
   hint, or `None` when absent, empty or malformed). A mismatch never trims or
   rejects a valid picture. The server discards unconfirmed pictures on timeout
-  or disconnect and never writes them to disk. Treat the whole result as
-  private. A standalone event can still reach `on_event` without an image.
+  or disconnect and never writes them to disk. After a reconnect, wait for
+  a new `4103`: an old ticket or report cannot complete a picture on the new
+  connection. Treat the whole result as private. A standalone event can
+  still reach `on_event` without an image.
 
 **Firmware comparison, not a second hardware test:** the Air Husky and LC1C
 builds examined both format a multipart `POST /` with the same ten picture

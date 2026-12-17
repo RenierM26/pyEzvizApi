@@ -11,6 +11,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   camera trigger and a separate LAN feed. Opt in to startup filtering,
   configurable pre/post-roll and count-based retention. Add an optional
   connection callback for authenticated link changes, including replacements.
+- Inspect and convert [confirmed native recordings](docs/native-recording.md)
+  on Linux. Verify an existing HEVC/AAC set in memory, or explicitly save a
+  private MP4 without overwriting another file. This does not add an upload server.
 - Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
   and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
   Distinguish provisional picture requests from alarm reports without

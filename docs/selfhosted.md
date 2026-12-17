@@ -305,6 +305,12 @@ For a host-side video buffer triggered by these requests, see
 [local motion clips](motion-clips.md). The optional recorder uses a separate
 local video track, not the camera's picture or cloud recording upload.
 
+If a separate trusted receiver has already confirmed and closed a set of
+native video parts, the [offline converter](native-recording.md) can verify
+that set and optionally save an MP4 with sound. This server does not
+produce that handoff. Neither a motion request nor a confirmed alarm JPEG
+qualifies as a native recording.
+
 ### Motion pictures and fresh local stills
 
 In one cloud-connected Air Husky exchange, the camera asked for one picture

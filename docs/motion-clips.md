@@ -7,6 +7,11 @@ The request is a trigger, not the video. The worker copies compressed video
 from a **separate, already authorized LAN feed**. It needs neither a picture
 upload grant nor a later alarm report, SD recording or cloud clip.
 
+**Already have confirmed HEVC/AAC recording parts?** Use the
+[offline native recorder](native-recording.md) instead. It keeps audio and
+video from that set without opening a LAN feed. It cannot obtain the parts
+from a motion callback or turn a picture request into a video upload.
+
 This is opt-in on current main. Install the `streaming` extra. Use one
 recorder, one private directory and one independently owned input per camera
 and channel. Verify that the chosen track belongs to that device and channel;

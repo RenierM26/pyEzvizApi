@@ -16,6 +16,7 @@ These guides track `main`. For an installed PyPI version, use the docs at its
 | Receive push notifications or migrate an old push token | [Channel-99 push](channel99.md) |
 | Control a device without the cloud (self-hosted LBS/DAS) | [Self-hosted server](selfhosted.md) |
 | Record local video on self-hosted motion | [Local motion clips](motion-clips.md) |
+| Inspect or save an existing set of camera recording parts | [Offline HEVC/AAC conversion](native-recording.md) |
 | Use the SDK with Home Assistant | [Home Assistant integration status](home-assistant.md) |
 | Stream video or save images and recordings | [Media paths](media.md) |
 | Upgrade from 1.x or replace removed imports | [2.0 upgrade notes](release-2.0.0.md) and [import compatibility](ha-compatibility.md) |

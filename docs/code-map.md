@@ -26,6 +26,7 @@ for new code and test hooks. See [HA compatibility](ha-compatibility.md) and
 | Local capture, decode windows and payload routing | `streaming/local/{capture,windows,payloads,diagnostics}.py` |
 | RTP, MPEG-PS, clocks and remux | `streaming/media/` |
 | Streaming source selection and bounded sessions | `streaming/{selection,discovery,capture,native_session,native_stream}.py` |
+| LAN motion clips and closed native recording sets | `streaming/motion.py`, `streaming/media/_motion_mp4.py` and `streaming/{native_recording,_native_parts,_native_av}.py` |
 | Small shared conversion/time/crypto/DNS helpers | `_shared/` |
 
 ## Where new code belongs

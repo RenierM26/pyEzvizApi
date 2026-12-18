@@ -840,7 +840,22 @@ def set_image_flip_iot(
     if payload is None:
         if enabled is None:
             raise _owner.PyEzvizError("Either 'enabled' or 'payload' must be provided")
-        payload = {"value": {"enabled": bool(enabled)}}
+        # This PUT replaces the complete feature, including imageFlipStyle.
+        current = self.get_device_feature_value(
+            serial,
+            "Video",
+            "VideoAdjustment",
+            "ImageFlip",
+            local_index=local_index,
+            max_retries=max_retries,
+        ).get("data")
+        if (
+            not isinstance(current, dict)
+            or not isinstance(current.get("enabled"), bool)
+            or not isinstance(current.get("imageFlipStyle", ""), str)
+        ):
+            raise _owner.PyEzvizError("Missing or invalid image flip configuration")
+        payload = {"value": {**current, "enabled": bool(enabled)}}
     body = self._normalize_json_payload(payload)
     return self._iot_request(
         "PUT",

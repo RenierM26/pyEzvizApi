@@ -108,6 +108,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   international region handoff once, and handle HTTP and business-code
   401/403 expiry consistently.
 
+- Preserve `imageFlipStyle` and other reported settings when changing
+  [IoT Image Flip](docs/image-controls.md#iot-image-flip) by `enabled`. This now
+  reads the selected feature first and refuses to write on invalid readback.
+  Explicit replacement payloads still skip the read.
+
 ## v2.9.1 - 2026-12-06
 
 ### Fixed

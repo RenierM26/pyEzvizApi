@@ -73,6 +73,42 @@ not prove that the setting changed. Stopping does not send OFF or restore a
 prior schedule. Ctrl-C or SIGTERM closes pending admission and drains work
 already being finalized.
 
+## Retain one input set for diagnosis
+
+The default removes temporary uploads, even if conversion fails. To keep
+**one** private copy of the original audio/video parts for offline inspection,
+use the separate `--retain-media` switch (SDK: `NativeMotionConfig(retain_media=True, ...)`):
+
+```sh
+python examples/native_motion.py --retain-media /path/to/private.toml
+```
+
+This does **not** enable recording on the camera or relax motion matching.
+It can be combined with `--check` (no writes) or, separately, with the explicit
+all-day command. Retention cannot be turned on via TOML in this example.
+
+- The first qualifying set is copied **before conversion** under
+  `diagnostic-media/` in the recording directory. It survives success,
+  a wrong key or a failed decode. It is limited to 20 parts and 16 MiB of
+  media, independent of MP4 pruning. Later sets cannot replace it. Starting
+  with retention enabled refuses an existing destination, including a symlink.
+- The set needs the configured trigger, a timely close, no outstanding writes,
+  at least two uploaded parts, exact confirmations for all of them and valid
+  file, hash and header checks. Unmatched, incomplete or tampered inputs are
+  not saved. A discontinuity is the one exception to normal set acceptance:
+  the copy has a **diagnostic.json** index marked `diagnostic-only`, not a
+  playable manifest. No MP4 is produced for it. Never relabel it as valid.
+- After stopping, use the [offline worker](native-recording.md) on a set with
+  **manifest.json** to inspect or retry verification with the correct key.
+  The index uses relative slot names and millisecond offsets; it contains no
+  key, device identifier, URL or ticket. The original bytes are **sensitive**:
+  do not assume the camera encrypted all content. No extra clear MP4 is saved.
+- Only the owner should access the directory (`0700`) and files (`0600`).
+  Keep them outside source control, sync, backups and support bundles. Inspect
+  privately after shutdown and remove the entire diagnostic directory when
+  finished. The recorder never prunes it. After a crash, treat files without
+  a completed index as incomplete.
+
 ## How the recorder decides to save
 
 - **Motion mode (default):** the same authenticated link must deliver a valid
@@ -102,7 +138,7 @@ already being finalized.
 - At **55 seconds** the recorder closes admission even if uploads have not
   gone quiet. A ready set can be saved as a bounded segment, not proof that
   the event ended. Unused destinations are not missing confirmations. The
-  recorder still discards sets with a pending upload or write, a missing
+  recorder never publishes MP4s with a pending upload or write, a missing
   confirmation, a gap, fewer than two parts or a missing required motion hint.
   Integrity and decoded-media checks still apply. This does not extend the
   60-second ticket lifetime or guarantee gapless recording across windows.
@@ -147,8 +183,14 @@ interval or `"limit"` when the hard cutoff came first. Either may cover only
 part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or
 `stopped` (admission halted; inspect storage privately before restarting).
+The callback strings are unchanged. Read
+[`server.native_failure_counts()`](native-upload.md#diagnosing-failed-recordings)
+for fixed categories. For example, if a ready set returns `rejected`, compare
+the `continuity` and `seal` counts with the media-stage counts before
+investigating the key. Read again after pending HTTPS handlers finish to
+include the request that caused an `incomplete` callback.
 A storage error after linking can leave a valid file even without a callback.
-Use the manual receiver if you need to keep encrypted inputs for diagnosis.
+For original inputs see [diagnostic retention](#retain-one-input-set-for-diagnosis).
 
 The directory is locked to one cooperating writer. Automatic mode removes
 its own staging files after success or failure. It creates a private marker

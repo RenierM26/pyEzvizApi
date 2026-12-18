@@ -78,6 +78,7 @@ def make_server(
     enable: bool,
     connected: Callable[[str, bool], None],
     error: Callable[[str], None],
+    retain_media: bool = False,
 ) -> NativeRecordingServer:
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -89,6 +90,7 @@ def make_server(
         directory=Path(data["directory"]),
         media_key=data["media_key"],
         keep=data.get("keep", 20),
+        retain_media=retain_media,
         trigger=data.get("trigger", "motion"),
         idle_seconds=data.get("idle_seconds", 10),
         match_seconds=data.get("match_seconds", 30),
@@ -111,7 +113,9 @@ def make_server(
     )
 
 
-async def serve(data: dict[str, Any], *, enable: bool, check: bool) -> None:
+async def serve(
+    data: dict[str, Any], *, enable: bool, check: bool, retain_media: bool = False
+) -> None:
     ready, stop = asyncio.Event(), asyncio.Event()
     failed = False
 
@@ -124,10 +128,17 @@ async def serve(data: dict[str, Any], *, enable: bool, check: bool) -> None:
             failed = True
             stop.set()
 
-    server = make_server(data, enable=enable, connected=connected, error=error)
+    server = make_server(
+        data, enable=enable, connected=connected, error=error, retain_media=retain_media
+    )
     if check:
         print("Private settings and TLS configuration parsed; no listeners or commands.")
         return
+    if retain_media:
+        print(
+            "Diagnostic retention enabled for one raw set. Remove it privately after use.",
+            flush=True,
+        )
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, stop.set)
     try:
@@ -154,6 +165,11 @@ async def serve(data: dict[str, Any], *, enable: bool, check: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("config", type=Path, help="Owner-only TOML file; keep it outside Git")
+    parser.add_argument(
+        "--retain-media",
+        action="store_true",
+        help="Keep the first eligible raw upload set for private diagnostics, even on conversion failure",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check", action="store_true", help="Parse settings and TLS without starting"
@@ -168,7 +184,12 @@ def main() -> int:
     logging.getLogger("pyezvizapi.selfhosted.server").disabled = True
     try:
         asyncio.run(
-            serve(read_config(args.config), enable=args.enable_all_day_once, check=args.check)
+            serve(
+                read_config(args.config),
+                enable=args.enable_all_day_once,
+                check=args.check,
+                retain_media=args.retain_media,
+            )
         )
     except KeyboardInterrupt:
         return 0

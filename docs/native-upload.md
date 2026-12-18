@@ -120,6 +120,37 @@ can still contain caller-supplied device identifiers: redact them before
 sharing. Never attach runtime credentials, tickets, manifests or footage to
 public issues.
 
+## Diagnosing failed recordings
+
+Call `server.native_failure_counts()` on the server loop for a **copy** of
+nonzero counts since construction. Compare snapshots before and after a
+capture. Unlike `native_upload_status()`, these counts survive a window
+closing, automatic rearming, disconnect and server stop. Each saturates at
+2,147,483,647. Keys are fixed; no request values, exceptions, paths or media
+are included. No new logging or remote reporting is enabled.
+
+| Counter | Operation that failed |
+| --- | --- |
+| `query`, `repeat_grant` | Destination request or reply; the latter identifies a recent request repeated under another sequence in automatic mode. |
+| `confirmation` | Authenticated part report. |
+| `http` | Window access, HTTP framing, header or request deadline before ticket processing. |
+| `ticket`, `reused_ticket` | Ticket field or lookup; the latter is a known busy, pending or confirmed ticket. |
+| `upload` | Body transfer, object validation or storage after the initial ticket lookup. |
+| `continuity`, `seal` | First slot or consecutive labels, versus other set validation (including integrity and expiry). |
+| `manifest`, `timeline` | Reopening the sealed parts, versus parsing the packet layout and clocks. |
+| `decrypt`, `remux`, `decode` | Media transform, FFmpeg stream copy, or decoded source/output and timing verification. |
+| `incomplete`, `stopped` | An incomplete automatic set, or automatic admission halted on an internal or storage error. |
+
+These are not counts of lost clips. A single failed upload can also make a
+set incomplete. Traffic dropped before peer admission and intentionally
+discarded sets without required motion evidence are not counted. Media stages
+apply to automatic conversion, not separate offline calls. An incorrect key
+may only become apparent at remux or decode; no counter proves a key is wrong.
+
+For a private, one-shot copy of automatic inputs, see
+[diagnostic retention](native-motion.md#retain-one-input-set-for-diagnosis).
+It is off by default. Manual retention still requires a contiguous set.
+
 ## Admission and retention contract
 
 - Accept only the enrolled camera's authenticated `3000/20751` requests and

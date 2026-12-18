@@ -11,7 +11,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   Match motion before or after the video request or explicitly choose request-only
   capture. Add private count-based retention, completion callbacks, automatic
   rearming and a runnable Linux example. Verified segments can close on idle
-  or at the fixed time limit; callbacks distinguish both. No implicit camera commands.
+  or at the fixed time limit; callbacks distinguish both. Inspect bounded
+  `native_failure_counts()` to distinguish upload, sealing and media failures
+  without exposing payloads or keys. Opt in with `--retain-media` or
+  `retain_media=True` to keep one private input set for offline diagnosis,
+  separate from verified MP4s. No implicit camera commands.
 - Add an opt-in [native upload receiver and C1C authentication adapter](docs/native-upload.md).
   Direct TLS, an explicit per-camera receive grant and a single authenticated,
   bounded window are required. Only exactly confirmed private sets may be retained;

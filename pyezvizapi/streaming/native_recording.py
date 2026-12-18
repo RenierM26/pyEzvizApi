@@ -7,6 +7,7 @@ from itertools import pairwise
 from pathlib import Path
 import subprocess
 import sys
+from typing import Literal
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming import _native_av as av
@@ -46,11 +47,19 @@ def _info(
     )
 
 
-def _load(source: Path) -> tuple[list[bytes], av.Timeline]:
+@dataclass(slots=True)
+class _MediaProgress:
+    """One worker's last operation. Read only after the worker has returned."""
+
+    stage: Literal["manifest", "timeline", "decrypt", "remux", "decode"] = "manifest"
+
+
+def _load(source: Path, progress: _MediaProgress) -> tuple[list[bytes], av.Timeline]:
     if not sys.platform.startswith("linux"):
         raise PyEzvizError("Native recording currently requires Linux")
     try:
         parts = read_parts(source)
+        progress.stage = "timeline"
         return parts, av.timeline(parts)
     except (OSError, ValueError, TypeError, RecursionError):
         raise PyEzvizError("Cannot read the confirmed native recording") from None
@@ -63,16 +72,22 @@ def inspect_native_recording(source: Path) -> NativeRecordingInfo:
     The local receiver must already have confirmed the reports; hashes in a
     manifest do not authenticate an arbitrary producer.
     """
-    parts, time = _load(source)
+    parts, time = _load(source, _MediaProgress())
     return _info(len(parts), time)
 
 
-def _verified_mp4(source: Path, media_key: str | bytes) -> tuple[NativeRecordingInfo, bytes]:
+def _verified_mp4(
+    source: Path, media_key: str | bytes, progress: _MediaProgress | None = None
+) -> tuple[NativeRecordingInfo, bytes]:
     """Shared in-memory conversion. Only the caller owns publication and retention."""
-    parts, time = _load(source)
+    progress = progress or _MediaProgress()
+    parts, time = _load(source, progress)
     try:
+        progress.stage = "decrypt"
         clear = av.clear_stream(b"".join(parts), time, media_key)
+        progress.stage = "remux"
         mp4 = av.remux(clear)
+        progress.stage = "decode"
         size = av.verify(clear, mp4, time)
     except ImportError:
         raise PyEzvizError("Install the streaming extra for native recording") from None

@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.selfhosted import (
     CameraEvent,
     DeviceCapability as Cap,
@@ -25,6 +26,7 @@ from pyezvizapi.selfhosted import (
     _native_motion as motion,
     _native_upload as native,
 )
+from pyezvizapi.streaming import native_recording as worker
 from tests.streaming._talk_tls import contexts as contexts  # noqa: PLC0414
 from tests.streaming.test_native_recording import (
     _KEY,
@@ -119,6 +121,7 @@ def test_one_session_command_motion_and_verified_clip(folder, contexts, movie, e
                 await _send(peer, REPORT, 83, json.dumps(ALARM), 1)
             clip = await done.get()
             assert events == ([HINT] if early else [EVENT])
+            assert server.native_failure_counts() == {}
             assert clip.end_reason == "idle"
             assert clip.source == events[0].source
             assert clip.info.verified_size == (160, 128)
@@ -247,6 +250,7 @@ def test_limit_does_not_rescue_ineligible_sets(folder, contexts, movie, case):
         settings = config(
             folder,
             trigger="motion" if case == "no_motion" else "native_request",
+            retain_media=case != "gap",
             on_clip=done.append,
             on_error=errors.append,
             idle_seconds=10,
@@ -274,9 +278,11 @@ def test_limit_does_not_rescue_ineligible_sets(folder, contexts, movie, case):
             await drained(server)
             assert not done and not any(p.is_dir() or p.suffix == ".mp4" for p in folder.iterdir())
             if case == "no_motion":
-                assert not errors
+                assert not errors and server.native_failure_counts() == {}
             else:
                 assert errors == (["rejected"] if case == "gap" else ["incomplete"])
+                stage = "continuity" if case == "gap" else "incomplete"
+                assert server.native_failure_counts() == {stage: 1}
 
     asyncio.run(asyncio.wait_for(run(), 10))
 
@@ -362,6 +368,65 @@ def test_partial_sets_never_publish(folder, contexts, movie, case, monkeypatch):
     asyncio.run(asyncio.wait_for(run(), 10))
 
 
+@pytest.mark.parametrize(
+    ("stage", "operation"),
+    [
+        ("seal", "_prepare"),
+        ("manifest", "read_parts"),
+        ("timeline", "timeline"),
+        ("decrypt", "clear_stream"),
+        ("remux", "remux"),
+        ("decode", "verify"),
+    ],
+)
+def test_fixed_failure_stage_is_visible_inside_callback(
+    folder, contexts, movie, monkeypatch, caplog, stage, operation
+):
+    client, tls = contexts
+    done: list[NativeMotionClip] = []
+    errors: list[tuple[str, dict[str, int]]] = []
+
+    def fail(*_args):
+        error = native.Refuse if stage == "seal" else PyEzvizError
+        raise error("private failure details")
+
+    target = (
+        native.UploadWindow if stage == "seal" else worker if stage == "manifest" else worker.av
+    )
+    monkeypatch.setattr(target, operation, fail)
+
+    async def run():
+        def on_error(reason):
+            errors.append((reason, server.native_failure_counts()))
+
+        settings = config(folder, trigger="native_request", on_clip=done.append, on_error=on_error)
+        async with running(tls, settings) as (server, peer):
+            await upload(server, peer, client, movie)
+            await drained(server)
+        assert errors == [("rejected", {stage: 1})]
+        assert not done and not any(p.is_dir() or p.suffix == ".mp4" for p in folder.iterdir())
+        assert "private failure details" not in caplog.text
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+
+
+def test_repeated_grant_is_not_a_ticket_or_media_failure(folder, contexts, media_support):
+    _, tls = contexts
+
+    async def run():
+        settings = config(folder, trigger="native_request")
+        async with running(tls, settings) as (server, peer):
+            now = int(time.time() * 1000)
+            await wire.offer(server, peer, now=now)
+            await send(peer, native.QUERY, request(requestTime=now), sequence=2)
+            await barrier(peer)
+            assert server.native_failure_counts() == {"repeat_grant": 1}
+            assert server.native_upload_status().refused_requests == 1
+            assert server.native_upload_status().active
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+
+
 def test_wrong_key_does_not_publish_or_prune(folder, contexts, movie, caplog):
     client, tls = contexts
     done: list[NativeMotionClip] = []
@@ -397,6 +462,156 @@ def test_wrong_key_does_not_publish_or_prune(folder, contexts, movie, caplog):
         )
 
     asyncio.run(asyncio.wait_for(run(), 12))
+
+
+@pytest.mark.parametrize("wrong", [True, False])
+def test_diagnostic_survives_conversion_and_can_be_replayed(folder, contexts, movie, wrong):
+    client, tls = contexts
+    destination = folder / "diagnostic-media"
+    errors: list[str] = []
+    done: list[NativeMotionClip] = []
+    settings = config(
+        folder,
+        retain_media=True,
+        keep=1,
+        trigger="native_request",
+        media_key="wrong synthetic input" if wrong else _KEY,
+        on_clip=done.append,
+        on_error=errors.append,
+    )
+
+    async def run():
+        async with running(tls, settings) as (server, peer):
+            await upload(server, peer, client, movie)
+            await drained(server)
+            assert errors == (["rejected"] if wrong else [])
+            assert len(done) == int(not wrong)
+            assert destination.stat().st_mode & 0o777 == 0o700
+            before = {p.name: p.stat().st_ino for p in destination.iterdir()}
+            assert set(before) == {
+                "part-000000000000.bin",
+                "part-000000000001.bin",
+                "manifest.json",
+            }
+            assert all(p.stat().st_mode & 0o777 == 0o600 for p in destination.iterdir())
+            assert [p.read_bytes() for p in sorted(destination.glob("*.bin"))] == movie
+            raw = (destination / "manifest.json").read_text()
+            assert SERIAL not in raw and "ticket" not in raw and "wrong synthetic" not in raw
+            assert json.loads(raw)["status"] == "matched-objects"
+            assert not list(folder.glob(".pending-*"))
+            if not wrong:
+                await upload(server, peer, client, movie)
+                await drained(server)
+                assert len(done) == 2 and len(list(folder.glob("*.mp4"))) == 1
+                assert {p.name: p.stat().st_ino for p in destination.iterdir()} == before
+
+    asyncio.run(asyncio.wait_for(run(), 12))
+    assert worker.record_native_clip(destination, media_key=_KEY).verified_size == (160, 128)
+    with pytest.raises(FileExistsError):
+        settings.check_environment()
+    config(folder).check_environment()
+
+
+@pytest.mark.parametrize("case", ["gap", "first", "tampered", "expired"])
+def test_diagnostic_never_bypasses_validation(folder, contexts, movie, case):
+    client, tls = contexts
+    errors: list[str] = []
+    destination = folder / "diagnostic-media"
+
+    async def run():
+        settings = config(
+            folder,
+            retain_media=True,
+            trigger="native_request",
+            idle_seconds=1,
+            on_error=errors.append,
+        )
+        async with running(tls, settings) as (server, peer):
+            await upload(server, peer, client, movie)
+            window = server._window
+            first = next(slot for slot in window.slots.values() if slot.meta)
+            if case == "gap":
+                first.meta["endtime"] -= 1000
+            elif case == "first":
+                window.slots[first.bucket - 1] = native.Slot(first.bucket - 1)
+            elif case == "tampered":
+                path = window.private / window.name(first)
+                path.write_bytes(bytes(len(path.read_bytes())))
+            capture = server._motion.capture
+            capture.last -= 2
+            capture.schedule()
+            if case == "expired":
+                prepare = window._prepare
+
+                def expire(*args):
+                    result = prepare(*args)
+                    window.deadline = window.clock()
+                    return result
+
+                window._prepare = expire
+            await drained(server)
+            assert errors == ["rejected"]
+            assert not list(folder.glob("*.mp4")) and not list(folder.glob(".pending-*"))
+            if case in ("tampered", "expired"):
+                assert server.native_failure_counts() == {"seal": 1}
+                assert not destination.exists()
+            else:
+                assert server.native_failure_counts() == {"continuity": 1}
+                assert not (destination / "manifest.json").exists()
+                index = json.loads((destination / "diagnostic.json").read_text())
+                assert index["status"] == "diagnostic-only" and index["complete_clip"] is False
+                assert index["issue"] == ("gap" if case == "gap" else "first slot")
+                assert [p.read_bytes() for p in sorted(destination.glob("*.bin"))] == movie
+                with pytest.raises(PyEzvizError):
+                    worker.inspect_native_recording(destination)
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+
+
+@pytest.mark.parametrize("failure", ["link", "occupied", "write"])
+def test_diagnostic_storage_is_exclusive_and_fails_closed(
+    folder, contexts, movie, monkeypatch, failure
+):
+    client, tls = contexts
+    errors: list[str] = []
+    destination = folder / "diagnostic-media"
+    other = folder / "untouched"
+    other.mkdir()
+    sentry = other / "keep"
+    payload = b"sentinel"
+    sentry.write_bytes(payload)
+    original = motion.exclusive
+
+    def fail(name, data, **kwargs):
+        if name == "manifest.json":
+            raise OSError("simulated failure")
+        original(name, data, **kwargs)
+
+    async def run():
+        settings = config(
+            folder, retain_media=True, trigger="native_request", on_error=errors.append
+        )
+        with pytest.raises(OSError):
+            async with running(tls, settings) as (server, peer):
+                if failure == "link":
+                    destination.symlink_to(other)
+                elif failure == "occupied":
+                    destination.mkdir()
+                else:
+                    monkeypatch.setattr(motion, "exclusive", fail)
+                await upload(server, peer, client, movie)
+                await drained(server)
+                assert errors == ["stopped"] and server.native_failure_counts() == {"stopped": 1}
+        assert not list(folder.glob("*.mp4")) and not list(folder.glob(".pending-*"))
+        assert list(other.iterdir()) == [sentry] and sentry.read_bytes() == payload
+        if failure == "write":
+            assert not destination.exists()
+        elif failure == "link":
+            assert destination.is_symlink()
+        else:
+            assert not list(destination.iterdir())
+
+    asyncio.run(asyncio.wait_for(run(), 10))
 
 
 def test_conversion_is_bounded_and_shutdown_drains(folder, contexts, monkeypatch, movie):
@@ -468,6 +683,7 @@ def test_storage_failures_stop_admission(folder, contexts, movie, monkeypatch, c
                 await upload(server, peer, client, movie)
                 await drained(server)
                 assert errors == ["stopped"] and not done
+                assert server.native_failure_counts() == {"stopped": 1}
                 await send(peer, native.QUERY, request())
                 await barrier(peer)
                 assert not server.native_upload_status().active
@@ -481,6 +697,8 @@ def test_configuration_and_exclusive_ownership(folder, contexts, media_support):
     for bad in (
         {"directory": Path("relative")},
         {"media_key": ""},
+        {"retain_media": 1},
+        {"retain_media": "false"},
         {"keep": True},
         {"keep": 0},
         {"trigger": "unknown"},
@@ -599,6 +817,7 @@ def test_ticketed_upload_failure_discards_even_a_confirmed_prefix(folder, contex
             )
             await drained(server)
             assert errors == ["incomplete"] and not done
+            assert server.native_failure_counts() == {"incomplete": 1, "upload": 1}
             assert not any(p.is_dir() or p.suffix == ".mp4" for p in folder.iterdir())
 
     asyncio.run(asyncio.wait_for(run(), 10))

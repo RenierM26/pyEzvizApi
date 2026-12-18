@@ -145,6 +145,7 @@ def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version):
             status = server.native_upload_status()
             assert status.active and status.uploaded_parts == status.confirmed_parts == 2
             assert status.received_bytes == sum(map(len, movie))
+            assert server.native_failure_counts() == {}
             out = await server.finish_native_recording(retain=True)
             assert out and not server.native_upload_status().active
             assert list(parent.iterdir()) == [out]
@@ -159,6 +160,15 @@ def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version):
     result = record_native_clip(out, media_key=_KEY)
     assert result.verified_size == (160, 128)
     assert result.audio_gaps_seconds == (0.32,) and result.mp4_bytes > 0
+
+
+_REFUSAL_STAGE = {
+    "unknown_ticket": "ticket",
+    "duplicate_ticket": "reused_ticket",
+    "bad_form": "ticket",
+    "bad_header": "upload",
+    "bad_metadata": "upload",
+}
 
 
 @pytest.mark.parametrize(
@@ -232,7 +242,8 @@ def test_http_refusals_write_no_bytes(tmp_path, contexts, case):
                 assert (await post(server, client, packet)).startswith(b"HTTP/1.1 200 ")
             response = await post(server, client, packet)
             assert response.startswith(b"HTTP/1.1 400 ")
-            assert server.native_upload_status().refused_requests >= 1
+            assert server.native_upload_status().refused_requests == 1
+            assert server.native_failure_counts() == {_REFUSAL_STAGE.get(case, "http"): 1}
             if case != "duplicate_ticket":
                 assert server.native_upload_status().received_bytes == 0
         finally:
@@ -241,6 +252,86 @@ def test_http_refusals_write_no_bytes(tmp_path, contexts, case):
             assert not list(parent.iterdir())
 
     asyncio.run(asyncio.wait_for(run(), 12))
+
+
+def test_interleaved_upload_stages_are_request_local(tmp_path, contexts):
+    client, tls = contexts
+    parent = tmp_path / "private"
+    parent.mkdir(mode=0o700)
+
+    async def run():
+        server = server_for(tls)
+        camera = await camera_for(server)
+        try:
+            server.open_native_recording(parent)
+            reply, bucket = await offer(server, camera)
+            window = server._window
+            token = reply["uploadVideoUrlInfos"][0]["fields"]["ticket"]
+            body = form(token, metadata(window, bucket, crypt=256))
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", server.http_port, ssl=client, server_hostname="relay.fixture.invalid"
+            )
+            try:
+                writer.write(http(body)[:-1])
+                await writer.drain()
+                while not window.incoming:
+                    await asyncio.sleep(0.005)
+                bad = form("X" * 27, metadata(window, bucket))
+                assert (await post(server, client, http(bad))).startswith(b"HTTP/1.1 400 ")
+                assert server.native_failure_counts() == {"ticket": 1}
+                writer.write(body[-1:])
+                await writer.drain()
+                response = await reader.readuntil(b"\r\n\r\n")
+                assert response.startswith(b"HTTP/1.1 400 ")
+                assert server.native_failure_counts() == {"ticket": 1, "upload": 1}
+                assert not window.committed and not window.incoming
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        finally:
+            await camera.close()
+            await server.stop()
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+
+
+def test_failure_counts_survive_close_without_peer_data(tmp_path, contexts):
+    _, tls = contexts
+    parent = tmp_path / "private"
+    parent.mkdir(mode=0o700)
+
+    async def run():
+        server = server_for(tls)
+        camera = await camera_for(server)
+        try:
+            server.open_native_recording(parent)
+            await send(camera, native.QUERY, request(checksum="private test", channel=2))
+            await send(camera, native.REPORT, {"unknown": "private test"}, sequence=2)
+            await barrier(camera)
+            with pytest.raises(native.Refuse):
+                await server.finish_native_recording(retain=True)
+            expected = {"query": 1, "confirmation": 1, "seal": 1}
+            counts = server.native_failure_counts()
+            assert counts == expected
+            counts.clear()
+            server.open_native_recording(parent)
+            assert server.native_failure_counts() == expected
+            assert server.native_upload_status().refused_requests == 0
+        finally:
+            await camera.close()
+            await server.stop()
+        assert server.native_failure_counts() == expected
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+
+
+def test_diagnostic_keys_are_fixed_and_counts_saturate(contexts):
+    _, tls = contexts
+    server = server_for(tls)
+    server._record_failure("not an allowed category")
+    server._failures["http"] = 2**31 - 1
+    server._record_failure("http")
+    assert server.native_failure_counts() == {"http": 2**31 - 1}
 
 
 @pytest.mark.parametrize(

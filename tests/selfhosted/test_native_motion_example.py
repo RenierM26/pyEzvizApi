@@ -88,6 +88,29 @@ def test_check_has_no_network_or_file_side_effects(settings, monkeypatch, capsys
         example.main()
 
 
+@pytest.mark.parametrize("retain", [True, False])
+def test_retain_media_is_explicit_and_check_does_not_write(
+    settings, monkeypatch, capsys, media_support, retain
+):
+    options = []
+    monkeypatch.setattr(
+        example, "NativeRecordingServer", lambda *args, **kwargs: options.append(kwargs)
+    )
+    monkeypatch.setattr(
+        example.logging.getLogger("pyezvizapi.selfhosted.server"), "disabled", False
+    )
+    flags = ["--retain-media"] if retain else []
+    monkeypatch.setattr(sys, "argv", ["native_motion.py", "--check", *flags, str(settings)])
+    assert example.main() == 0
+    assert options[0]["motion"].retain_media is retain
+    assert Cap.SET_CLOUD_RECORDING_ALL_DAY not in options[0]["policy"].capabilities
+    assert not list((settings.parent / "clips").iterdir())
+    assert str(settings) not in capsys.readouterr().out
+    settings.write_text(settings.read_text() + "retain_media = true\n")
+    with pytest.raises(ValueError):
+        example.read_config(settings)
+
+
 @pytest.mark.parametrize("enable", [True, False])
 def test_no_implicit_control_or_replay_on_reconnect(settings, monkeypatch, enable, media_support):
     calls: list[tuple[str, bool]] = []

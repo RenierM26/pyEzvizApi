@@ -64,6 +64,18 @@ class Refuse(ValueError):
     """Deliberately omit any supplied values from rejection messages."""
 
 
+class RepeatedGrant(Refuse):
+    """The same grant fingerprint arrived under a different sequence."""
+
+
+class ReusedTicket(Refuse):
+    """A known ticket was already busy, pending or confirmed."""
+
+
+class DiscontinuousSet(Refuse):
+    """The first slot is missing or successive buckets do not line up."""
+
+
 def check(ok, why="unexpected form"):
     if not ok:
         raise Refuse(why)
@@ -115,17 +127,21 @@ def private_dir(parent):
     return path
 
 
-def exclusive(path, data):
+def exclusive(path, data, *, dir_fd=None):
     """No replace, no following an existing leaf. ACK only a flushed object."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
     try:
         with os.fdopen(fd, "wb") as f:
             check(f.write(data) == len(data), "short write")
             f.flush()
             os.fsync(f.fileno())
-        sync_dir(path.parent)
+        if dir_fd is None:
+            sync_dir(path.parent)
     except BaseException:
-        path.unlink(missing_ok=True)
+        if dir_fd is None:
+            path.unlink(missing_ok=True)
+        else:
+            os.unlink(path, dir_fd=dir_fd)
         raise
 
 
@@ -282,7 +298,8 @@ class UploadWindow:
             prev, answer = self.sequences[seq]
             check(prev == fp and answer is not None, "sequence")
             return answer
-        check(fp not in self.recent, "retired grant")
+        if fp in self.recent:
+            raise RepeatedGrant("retired grant")
         check(
             len(self.sequences) < 32
             and sum((answer is not None for _, answer in self.sequences.values())) < 4,
@@ -349,9 +366,12 @@ class UploadWindow:
         slot = next((s for s in self.slots.values() if hmac.compare_digest(token, s.ticket)), None)
         if slot is None:
             raise Refuse("unavailable: unknown")
-        check(not slot.busy, "unavailable: busy")
-        check(not slot.matched, "unavailable: confirmed")
-        check(slot.meta is None, "unavailable: pending")
+        if slot.busy:
+            raise ReusedTicket("unavailable: busy")
+        if slot.matched:
+            raise ReusedTicket("unavailable: confirmed")
+        if slot.meta is not None:
+            raise ReusedTicket("unavailable: pending")
         return slot
 
     def name(self, slot):
@@ -472,24 +492,29 @@ class UploadWindow:
         self.closed = True
         self.sequences.clear()
 
-    def _prepare(self):
+    def _discontinuity(self, slots):
+        if slots[0].bucket != min(k for k in self.slots if k >= 0):
+            return "first slot"
+        if not all(
+            b.bucket == a.bucket + 1
+            and b.meta["begintime"] == b.bucket * 5000
+            and a.meta["endtime"] == b.meta["begintime"] - 1000
+            for a, b in pairwise(slots)
+        ):
+            return "gap"
+        return None
+
+    def _prepare(self, snapshot=None):
         slots = [s for k, s in sorted(self.slots.items()) if k >= 0 and s.meta]
         init = self.slots.get(HEADER)
         check(init and slots and all(s.matched for s in slots), "unconfirmed")
         if init is None or self.profile is None:
             raise Refuse("unconfirmed")
         check(init.meta is None and len(slots) >= 2 and self.profile[2] == 5, "inline profile")
-        check(slots[0].bucket == min(k for k in self.slots if k >= 0), "first slot")
+        issue = self._discontinuity(slots)
+        if issue and snapshot is None:
+            raise DiscontinuousSet(issue)
         check(all(s.meta["crypt"] == slots[0].meta["crypt"] for s in slots), "inline metadata")
-        check(
-            all(
-                b.bucket == a.bucket + 1
-                and b.meta["begintime"] == b.bucket * 5000
-                and a.meta["endtime"] == b.meta["begintime"] - 1000
-                for a, b in pairwise(slots)
-            ),
-            "gap",
-        )
         objects = []
         signature = None
         for slot in slots:
@@ -507,6 +532,10 @@ class UploadWindow:
             data = p.read_bytes()
             check(hashlib.sha256(data).hexdigest() == slot.digest, "integrity")
             signature = inline_header(data, signature)
+            if snapshot is not None:
+                # Use only relative slot numbers, never an absolute camera clock.
+                relative = slot.bucket - slots[0].bucket
+                snapshot[f"part-{relative:012d}.bin"] = data
             objects.append(
                 dict(
                     file=name,
@@ -529,10 +558,29 @@ class UploadWindow:
             span_ms=slots[-1].meta["endtime"] - slots[0].meta["begintime"],
         )
         manifest.update(layout="inline-imkh", tick_delta_ms=1000)
-        exclusive(self.private / "manifest.json", encode(manifest).encode())
+        if not issue:
+            exclusive(self.private / "manifest.json", encode(manifest).encode())
+        if snapshot is not None:
+            for obj, slot, label in zip(objects, slots, snapshot, strict=True):
+                obj["file"] = label
+                obj["end_offset_ms"] = slot.meta["endtime"] - slots[0].meta["begintime"]
+            if issue:
+                # Never give a discontinuous set a decoder-readable handoff.
+                manifest.update(status="diagnostic-only", issue=issue)
+            snapshot["diagnostic.json" if issue else "manifest.json"] = encode(manifest).encode()
+        return issue
+
+    @staticmethod
+    async def _worker(fn, *args):
+        task = asyncio.create_task(asyncio.to_thread(fn, *args))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await task
+            raise
 
     @asynccontextmanager
-    async def sealed(self, *, retain: bool):
+    async def sealed(self, *, retain: bool, save_diagnostic=None):
         """Close admission and validate before handing off; remove only our files."""
         valid = not self.closed and self.clock() < self.deadline and (not self.reserved)
         self.revoke()
@@ -540,13 +588,14 @@ class UploadWindow:
             try:
                 if retain:
                     check(valid, "closed")
-                    task = asyncio.create_task(asyncio.to_thread(self._prepare))
-                    try:
-                        await asyncio.shield(task)
-                    except asyncio.CancelledError:
-                        await task
-                        raise
+                    snapshot: dict[str, bytes] | None = {} if save_diagnostic is not None else None
+                    issue = await self._worker(self._prepare, snapshot)
                     check(self.clock() < self.deadline, "expired")
+                    if save_diagnostic is not None:
+                        await self._worker(save_diagnostic, snapshot)
+                        del snapshot
+                    if issue:
+                        raise DiscontinuousSet(issue)
                 yield self.private
             finally:
                 if self._private is not None and self.private.exists():

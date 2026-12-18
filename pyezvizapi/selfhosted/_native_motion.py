@@ -20,13 +20,14 @@ from pyezvizapi.devices.camera_events import CameraEvent
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming._native_parts import publish_at
 from pyezvizapi.streaming.media._clip_directory import ClipDirectory
-from pyezvizapi.streaming.native_recording import NativeRecordingInfo, _verified_mp4
+from pyezvizapi.streaming.native_recording import NativeRecordingInfo, _MediaProgress, _verified_mp4
 
-from ._native_upload import TTL, Refuse, UploadWindow, private_dir
+from ._native_upload import TTL, DiscontinuousSet, Refuse, UploadWindow, exclusive, private_dir
 
 _LOGGER = logging.getLogger(__name__)
 # Leave time for the receiver to seal the set before its non-extendable expiry.
 _LIMIT = TTL - 5
+_DIAGNOSTIC = "diagnostic-media"
 EndReason = Literal["idle", "limit"]
 Source = Literal["upload_request", "alarm_report", "native_request"]
 
@@ -49,11 +50,14 @@ class NativeMotionConfig:
     Motion mode requires a channel-1 indication near the first grant. The
     alternate native_request mode accepts recordings without motion evidence.
     Neither grants permission to change a camera's recording configuration.
+    retain_media separately opts into one private raw diagnostic set, even
+    on a continuity or conversion failure. The owner must remove it manually.
     """
 
     directory: Path = field(repr=False)
     media_key: str | bytes = field(repr=False)
     keep: int = 20
+    retain_media: bool = False
     trigger: Literal["motion", "native_request"] = "motion"
     match_seconds: float = 30
     idle_seconds: float = 10
@@ -65,6 +69,8 @@ class NativeMotionConfig:
             raise ValueError("Expected an absolute private recording directory")
         if not isinstance(self.media_key, (str, bytes)) or not self.media_key:
             raise ValueError("A recording-time media key is required")
+        if type(self.retain_media) is not bool:
+            raise ValueError("Expected an explicit boolean for retain_media")
         if type(self.keep) is not int or not 1 <= self.keep <= 10000:
             raise ValueError("Expected a positive retention count up to 10000")
         if self.trigger not in ("motion", "native_request"):
@@ -80,6 +86,8 @@ class NativeMotionConfig:
         path = private_dir(self.directory)
         if stat.S_IMODE(path.stat().st_mode) != 0o700:
             raise ValueError("Expected an owner-only 0700 recording directory")
+        if self.retain_media and os.path.lexists(path / _DIAGNOSTIC):
+            raise FileExistsError("Diagnostic media destination already occupied")
         if find_spec("av") is None or not shutil.which("ffmpeg", path=os.defpath):
             raise RuntimeError("Install the streaming extra and system FFmpeg")
 
@@ -90,15 +98,45 @@ class _NativeStore(ClipDirectory):
     marker = "ezviz-native"
     date_pattern = r"[0-9]{8}T[0-9]{6}Z-"
 
+    diagnostic_saved = False
+
+    def save_diagnostic(self, files: dict[str, bytes]) -> None:
+        """Reserve a single new directory. The index is written last."""
+        self.check_directory()
+        os.mkdir(_DIAGNOSTIC, mode=0o700, dir_fd=self._fd)
+        folder = os.open(_DIAGNOSTIC, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self._fd)
+        created: list[str] = []
+        try:
+            info = os.fstat(folder)
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise PermissionError("Expected a private diagnostic directory")
+            for name, data in files.items():
+                exclusive(name, data, dir_fd=folder)
+                created.append(name)
+            os.fsync(folder)
+            os.fsync(self._fd)
+            self.check_directory()
+        except BaseException:
+            for name in reversed(created):
+                os.unlink(name, dir_fd=folder)
+            if os.path.samestat(
+                os.fstat(folder), os.stat(_DIAGNOSTIC, dir_fd=self._fd, follow_symlinks=False)
+            ):
+                os.rmdir(_DIAGNOSTIC, dir_fd=self._fd)
+            raise
+        finally:
+            os.close(folder)
+        self.diagnostic_saved = True
+
     def check_directory(self) -> None:
         self._check()
         if stat.S_IMODE(os.fstat(self._fd).st_mode) != 0o700:
             raise PermissionError("Expected an owner-only 0700 recording directory")
 
     def convert(
-        self, source: Path, key: str | bytes, stamp: datetime
+        self, source: Path, key: str | bytes, stamp: datetime, progress: _MediaProgress
     ) -> tuple[Path, NativeRecordingInfo]:
-        info, mp4 = _verified_mp4(source, key)
+        info, mp4 = _verified_mp4(source, key, progress)
         self.check_directory()
         name, older = self._next(stamp.strftime("%Y%m%dT%H%M%SZ-"))
         publish_at(self._fd, name, mp4)
@@ -131,6 +169,7 @@ class Capture:
         )
         self.finish = finish
         self.end_reason: EndReason | None = None
+        self.progress = _MediaProgress()
         self.timer: asyncio.TimerHandle | None = None
 
     def match(self, when: float, source: Source) -> None:
@@ -181,12 +220,17 @@ class Capture:
     async def close(self, store: _NativeStore) -> NativeMotionClip | None:
         reason = self.end_reason
         retain = reason is not None and self.ready()
-        async with self.window.sealed(retain=retain) as source:
+        save = (
+            store.save_diagnostic
+            if self.config.retain_media and not store.diagnostic_saved
+            else None
+        )
+        async with self.window.sealed(retain=retain, save_diagnostic=save) as source:
             if not retain or self.source is None or reason is None:
                 return None
             # The server shields this whole operation and drains it on stop.
             path, info = await asyncio.to_thread(
-                store.convert, source, self.config.media_key, self.requested_at
+                store.convert, source, self.config.media_key, self.requested_at, self.progress
             )
             return NativeMotionClip(path, self.requested_at, self.source, info, reason)
 
@@ -194,7 +238,10 @@ class Capture:
 class MotionCoordinator:
     """Own the recorder's lock and carry at most one hint on the current link."""
 
-    def __init__(self, config: NativeMotionConfig, finish: Callable[[], None]) -> None:
+    def __init__(
+        self, config: NativeMotionConfig, finish: Callable[[], None], record: Callable[[str], None]
+    ) -> None:
+        self.record = record
         self.config = config
         self.finish = finish
         self.resources = ExitStack()
@@ -240,15 +287,20 @@ class MotionCoordinator:
                 self.hint = None
         self.capture.activity()
 
-    def error(self, reason: str) -> None:
+    def error(self, reason: str, *, stage: str | None = None) -> None:
+        self.record(stage or reason)
         _LOGGER.warning("Native recording: %s", reason)
         _notify(self.config.on_error, reason)
 
     async def complete(self, capture: Capture) -> Path | None:
         try:
             clip = await capture.close(self.store)
-        except (Refuse, PyEzvizError):
-            self.error("rejected")
+        except DiscontinuousSet:
+            self.error("rejected", stage="continuity")
+        except Refuse:
+            self.error("rejected", stage="seal")
+        except PyEzvizError:
+            self.error("rejected", stage=capture.progress.stage)
         except Exception:
             # Storage or cleanup failure: do not accumulate further pending data.
             self.failed = True

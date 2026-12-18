@@ -22,13 +22,56 @@ from pyezvizapi.devices.camera_events import CameraEvent
 
 from . import codec
 from ._native_motion import MotionCoordinator, NativeMotionConfig
-from ._native_upload import OBJECT, QUERY, REPORT, TTL, Refuse, UploadWindow, check, validate_origin
+from ._native_upload import (
+    OBJECT,
+    QUERY,
+    REPORT,
+    TTL,
+    DiscontinuousSet,
+    Refuse,
+    RepeatedGrant,
+    ReusedTicket,
+    UploadWindow,
+    check,
+    validate_origin,
+)
 from ._picture_http import HEADER_LIMIT, _headers
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._session import Connection, Session
 from .server import DEFAULT_DAS_PORT, DEFAULT_LBS_PORT, SelfHostedServer
 
 __all__ = ["NativeRecordingServer", "NativeUploadStatus"]
+
+
+# Bounded for the lifetime of the server, even across many short windows.
+# Never derive diagnostic keys from exception messages, tickets or payloads.
+_FAILURE_STAGES = frozenset(
+    {
+        "query",
+        "repeat_grant",
+        "confirmation",
+        "http",
+        "ticket",
+        "reused_ticket",
+        "upload",
+        "continuity",
+        "seal",
+        "manifest",
+        "timeline",
+        "decrypt",
+        "remux",
+        "decode",
+        "incomplete",
+        "stopped",
+    }
+)
+
+
+@dataclass(slots=True)
+class _RequestProgress:
+    """Local to one request; two HTTPS clients may be interleaved."""
+
+    stage: str = "http"
 
 
 def _recording_body(answer: str) -> bytes:
@@ -112,9 +155,12 @@ class NativeRecordingServer(SelfHostedServer):
         self._cleanup: asyncio.Task[Path | None] | None = None
         self._http_writers: set[asyncio.StreamWriter] = set()
         self._refused = 0
+        self._failures: dict[str, int] = {}
         if motion is not None and not isinstance(motion, NativeMotionConfig):
             raise ValueError("Expected explicit native motion configuration")
-        self._motion = MotionCoordinator(motion, self._finish_motion) if motion else None
+        self._motion = (
+            MotionCoordinator(motion, self._finish_motion, self._record_failure) if motion else None
+        )
 
         def observe(event: CameraEvent) -> None:
             if self._motion and event.serial == self._serial:
@@ -241,6 +287,19 @@ class NativeRecordingServer(SelfHostedServer):
         self._refused = 0
         self._timer = asyncio.get_running_loop().call_later(TTL, self._revoke_native)
 
+    def _record_failure(self, stage: str) -> None:
+        if stage in _FAILURE_STAGES:
+            self._failures[stage] = min(self._failures.get(stage, 0) + 1, 2**31 - 1)
+
+    def native_failure_counts(self) -> dict[str, int]:
+        """Snapshot of nonzero failure counts since construction, on the server loop.
+
+        Keys identify operations, never peer data or exception text. An upload
+        refusal and the resulting incomplete set can each increment a counter.
+        A media stage is where verification failed, not a key-validity verdict.
+        """
+        return self._failures.copy()
+
     def native_upload_status(self) -> NativeUploadStatus:
         window = self._window
         if window is None:
@@ -297,7 +356,7 @@ class NativeRecordingServer(SelfHostedServer):
             self._active()
         window = self._detach_native()
         if window is not None:
-            self._cleanup = asyncio.create_task(window.close(retain=retain))
+            self._cleanup = asyncio.create_task(self._close_manual(window, retain=retain))
             self._cleanup.add_done_callback(self._observe_cleanup)
         task = self._cleanup
         if task is None:
@@ -310,6 +369,13 @@ class NativeRecordingServer(SelfHostedServer):
         finally:
             if task.done() and self._cleanup is task:
                 self._cleanup = None
+
+    async def _close_manual(self, window: UploadWindow, *, retain: bool) -> Path | None:
+        try:
+            return await window.close(retain=retain)
+        except Refuse as error:
+            self._record_failure("continuity" if isinstance(error, DiscontinuousSet) else "seal")
+            raise
 
     def _finish_motion(self) -> None:
         motion = self._motion
@@ -419,10 +485,16 @@ class NativeRecordingServer(SelfHostedServer):
                         version="2.0",
                     )
                 )
-        except Refuse:
+        except Refuse as error:
             self._refused += 1
+            if isinstance(error, RepeatedGrant):
+                self._record_failure("repeat_grant")
+            else:
+                self._record_failure("query" if publish.topic == QUERY else "confirmation")
 
-    async def _receive_part(self, reader: asyncio.StreamReader, window: UploadWindow) -> None:
+    async def _receive_part(
+        self, reader: asyncio.StreamReader, window: UploadWindow, progress: _RequestProgress
+    ) -> None:
         head = await reader.readuntil(b"\r\n\r\n")
         boundary, size = _headers(head, window.authority)
         allowed = {window.authority.lower().encode("ascii")}
@@ -436,9 +508,11 @@ class NativeRecordingServer(SelfHostedServer):
         check(host in allowed and size <= OBJECT + 8192, "HTTP size or host")
         prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
         check(size > len(prefix) + 29, "HTTP form")
+        progress.stage = "ticket"
         field = await reader.readexactly(len(prefix) + 29)
         check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
         window.lookup(field[len(prefix) : -2].decode("ascii"))
+        progress.stage = "upload"
         window.incoming += 1
         if self._motion:
             self._motion.activity(window)
@@ -476,10 +550,11 @@ class NativeRecordingServer(SelfHostedServer):
         try:
             # Firmware may reuse an HTTPS connection. Never allow unbounded keepalive.
             for request_number in range(24):
+                progress = _RequestProgress()
                 try:
                     window = self._active()
                     async with asyncio.timeout(6):
-                        await self._receive_part(reader, window)
+                        await self._receive_part(reader, window, progress)
                 except (
                     ValueError,
                     TimeoutError,
@@ -499,6 +574,9 @@ class NativeRecordingServer(SelfHostedServer):
                     ):
                         break
                     self._refused += 1
+                    self._record_failure(
+                        "reused_ticket" if isinstance(error, ReusedTicket) else progress.stage
+                    )
                     if not writer.is_closing():
                         writer.write(
                             b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

@@ -30,6 +30,7 @@ class DeviceCapability(Enum):
     SET_ALARM_TONE = "set_alarm_tone"
     SET_CLOUD_RECORDING_ALL_DAY = "set_cloud_recording_all_day"
     RECEIVE_ALARM_PICTURES = "receive_alarm_pictures"
+    RECEIVE_NATIVE_RECORDINGS = "receive_native_recordings"
 
 
 _ALLOWED = {
@@ -47,6 +48,7 @@ _ALLOWED = {
         DeviceCapability.SET_ALARM_TONE,
         DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY,
         DeviceCapability.RECEIVE_ALARM_PICTURES,
+        DeviceCapability.RECEIVE_NATIVE_RECORDINGS,
     },
 }
 

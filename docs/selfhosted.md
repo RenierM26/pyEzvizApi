@@ -103,7 +103,9 @@ initially held the old values; do not treat the first report as confirmation.
 The cloud flow also sent a separate XML command, whose nonzero replies do not
 qualify it as a working setter; this API does not send that XML command.
 A separate attended C1C request-only test used the JSON-only operation through
-an isolated private authentication adapter, which is not shipped here. After
+an isolated prototype authentication adapter. A separately opted-in
+[public C1C renewal adapter](native-upload.md#standalone-c1c-authentication-adapter)
+is now available; this historical run was not a test of the packaged API. After
 an independently checked OFF baseline, one local enable received a zero-result
 reply. One authenticated native recording request (`3000/20751`) arrived
 22.643 seconds after the cue marker (22.812 seconds after the reply). No
@@ -120,10 +122,18 @@ Loopback tests validate serialization, permission isolation, reply matching,
 report ordering, timeouts and reconnects. Other models, including Air Husky,
 remain unqualified.
 
-This method does not start a receiver or permit native video uploads.
-The [native recording worker](native-recording.md) still requires a separately
-obtained, closed, confirmed set. Verify actual uploads and playable media
-independently before claiming that local recording works.
+A later separately authorized attended run acknowledged a local enable and
+retained five uploads with exact camera confirmations, including an inclusive
+one-tick last part. It still produced no independent ON report, and playback
+of that new set was not verified. The original service and OFF flags were
+checked after scoped cleanup. This extends the evidence to confirmed uploads,
+not the full OFF → reported ON → playable-new-clip chain.
+
+This command method does not start a receiver or grant upload admission.
+The optional [native receiver](native-upload.md) needs a separate explicit
+capability, authenticated link and bounded window. The
+[native recording worker](native-recording.md) still needs a closed, confirmed
+set. Verify reported state, uploads and playable media independently.
 
 ## Protocol summary
 
@@ -375,9 +385,10 @@ local video track, not the camera's picture or cloud recording upload.
 
 If a separate trusted receiver has already confirmed and closed a set of
 native video parts, the [offline converter](native-recording.md) can verify
-that set and optionally save an MP4 with sound. This server does not
-produce that handoff. Neither a motion request nor a confirmed alarm JPEG
-qualifies as a native recording.
+that set and optionally save an MP4 with sound. The default server does not
+produce that handoff; the [opt-in native receiver](native-upload.md) is a
+separate API. Neither a motion request nor a confirmed alarm JPEG qualifies
+as a native recording.
 
 ### Motion pictures and fresh local stills
 

@@ -6,8 +6,9 @@ parts without a key, verify conversion in memory, or write a private MP4.
 
 If you have a motion event and an authorized LAN feed instead, use
 [local motion clips](motion-clips.md). That recorder saves video only.
-Neither the motion callback nor the [self-hosted server](selfhosted.md)
-produces the native recording set described here.
+The motion callback and default [self-hosted server](selfhosted.md) do not
+produce this set. The separately opted-in [native receiver](native-upload.md)
+can create the closed handoff; receiving and conversion remain independent.
 
 ## Check a recording before saving it
 
@@ -81,9 +82,10 @@ or change the set while it is being read.
 - Each object has `file`, `size`, lowercase `sha256`, `report: true` and
   `offset_ms`. Use 2–20 consecutive `part-NNNNNNNNNNNN.bin` names (12 decimal
   digits), up to 4 MiB each and 16 MiB in total. Offsets start at zero.
-  The second offset is 2–5 whole seconds; subsequent steps are five seconds.
-  The span ends 1–4 whole seconds after the last offset. These labels do not
-  set the playback clock.
+  The second offset is 1–5 whole seconds; subsequent steps are five seconds.
+  The span ends 0–4 whole seconds after the last offset. A zero final span
+  represents one inclusive time label, not empty media. These labels do not
+  set the playback clock or prove decoded duration.
 - Each part has the same parsed 40-byte IMKH media description followed by
   complete length-delimited MPEG program-stream packets. The supported profile
   is HEVC up to 1920 × 1080 and mono 16 kHz AAC-LC: a timed picture with
@@ -99,7 +101,10 @@ running RTSP feed. The original offline comparison decoded 323 full-HD
 pictures and 293 mono AAC frames. The 320 ms audio gap inside part two was
 also present in the source timestamps. The packaged worker's inspection
 matched those counts. Its end-to-end tests use generated media, including
-five parts and a timing gap, not private footage.
+five parts and a timing gap, not private footage. Inclusive first/last-label
+regressions include a one-second second offset and a zero final label span.
+A later attended run independently obtained five newly confirmed uploads,
+but playback of that new set was not verified; see the [receiver evidence](native-upload.md#evidence-and-limits).
 
 **Air Husky:** the earlier [H.264 LAN recording](motion-clips.md#evidence)
 and [alarm JPEG tests](selfhosted.md#original-alarm-picture-air-husky-hardware-test)

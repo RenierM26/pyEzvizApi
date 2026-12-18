@@ -12,6 +12,7 @@ successful remux is not evidence of HA/browser playback or audible audio.
 | Save an image or bounded clip | CLI `save` or `EzvizClient.save_*` | Credentials/keys and source support; FFmpeg for remux, sometimes FFprobe; [saving guide](media-saving.md) |
 | LAN-only SD-card recording download | `save clip --source local-playback` | Explicit IP, device password and UTC range; no account/cloud; [LAN SD downloads](lan-sd-playback.md) |
 | Camera SD-card recording download | `save clip --source cloud-playback` | Explicit UTC range, MPEG-PS, byte/time budgets; [SD playback](cloud-sd-playback.md) |
+| Receive one bounded native recording set | [Native upload receiver](native-upload.md) | Linux, isolated LAN, explicit camera grant, direct TLS and private storage; no automatic enable or decode |
 | Convert a closed, confirmed HEVC/AAC set | [Offline native recorder](native-recording.md) | Linux, PyAV, FFmpeg, configured media key; no receiver or plan management |
 | Catalog and resume a batch of SD downloads | `recordings list` / `recordings download` | Choose LAN or cloud-mediated routes explicitly; [catalog guide](recording-catalog.md) |
 | Decode or split multi-image responses | `pyezvizapi.devices.images` | Pillow for image processing, not for basic decryption; [image formats and helpers](image-decryption.md) |

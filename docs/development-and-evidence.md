@@ -29,6 +29,11 @@ audio APIs. Current route guidance separately records attended CV310 LAN and
 BC1C legacy relay send/receive checks. Those observations do not qualify a
 whole camera model, concurrent duplex, remote release or secure cloud media.
 
+### Receive and qualify native recording parts
+
+- [Bounded HTTPS receiver, C1C renewal and evidence limits](native-upload.md)
+- [Closed-set HEVC/AAC inspection and verified conversion](native-recording.md)
+
 ### Diagnose or hand off a live stream
 
 - [Automatic-stream termination and ownership](automatic-stream-outcomes.md)

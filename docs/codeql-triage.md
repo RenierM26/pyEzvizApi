@@ -109,3 +109,25 @@ The remaining findings are addressed in source rather than by blanket dismissal:
 state-changing test operations and waits run outside assertions; protocol methods
 use descriptive abstract contracts; the synthetic peer explains expected
 disconnects and catches ordinary exceptions only.
+
+
+## EZIoT device renewal
+
+The opt-in C1C adapter in `selfhosted/_ecdh.py` follows the EZIoT wire
+format (`ez_iot_os` revision `e2efc021`,
+`eziot/core/link/{lbs_transport,ezdev_ecdh_support,ase_support}.c`). Its
+low-iteration PBKDF2 label wrapper, MD5-derived master and fixed GCM nonce
+are **legacy protocol limitations**, not modern password storage or secure
+transport design. In particular, fixed-nonce reuse is not made safe by the
+HMAC or fresh ECDH exchange. Changing these fields locally breaks firmware
+compatibility. The module must not be reused for general-purpose encryption.
+
+The adapter is disabled by default and requires registered-device opt-in;
+it accepts renewal of an existing identity, not provisioning. Synthetic
+`tests/selfhosted/test_ecdh.py` controls validate bad tags/points/proofs,
+identity binding, stale keys, replay and preservation of classic behavior.
+The separately authorized direct-HTTPS receiver requires TLS 1.2+ and a
+pinned peer address, but that does not upgrade the LBS/DAS authentication
+transport. Keep it on an isolated trusted LAN; no internet-security claim
+or blanket CodeQL suppression is justified. Any new alert still needs
+individual review against these boundaries.

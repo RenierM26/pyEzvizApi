@@ -1,0 +1,204 @@
+# Receive a bounded native recording
+
+This experimental **Linux, trusted-LAN-only** API receives one camera's native
+recording parts. It is separate from [local motion clips](motion-clips.md),
+[alarm JPEG reception](selfhosted.md#receiving-original-alarm-pictures) and
+[offline HEVC/AAC conversion](native-recording.md).
+
+`NativeRecordingServer` is an opt-in `SelfHostedServer` subclass. It does not
+change DNS, routes, firewall rules, cloud accounts or subscriptions; discover
+credentials; reboot a camera; enable recording; or decode media. Starting it
+does not admit uploads. Existing server defaults and presets are unchanged.
+
+## Before starting
+
+- Use an already-provisioned device you own or are authorized to administer,
+  a private network isolated from untrusted clients, and a pinned camera IP.
+  Supply the serial and label verification code privately at runtime.
+- Provide a dedicated HTTPS origin reachable by that camera, a specific LAN
+  listen address and a server `SSLContext` with a certificate and explicit
+  minimum TLS 1.2. Routing and certificate installation are the operator's
+  responsibility. No public-internet, wildcard or plaintext HTTP listener is
+  offered. A reverse proxy is **not** supported by this receiver: the actual
+  TCP peer must match the configured camera address.
+- Supply an existing absolute, owner-only directory (`0700`) on a filesystem
+  supporting exclusive private files, rename and directory sync. Avoid
+  shared/untrusted ancestors, network mounts and concurrent filesystem edits.
+  Protect storage, swap and crash dumps. Encrypted native parts remain private
+  recordings; a header flag is not a guarantee of confidentiality.
+- Grant `RECEIVE_NATIVE_RECORDINGS` explicitly on a camera `DevicePolicy`.
+  This grants reception only, not any camera command.
+- For a C1C using EZIoT renewal, separately set `c1c_ecdh=True`. Other devices
+  retain classic authentication unless explicitly configured otherwise.
+
+## One explicit receive window
+
+The following function is called only when the operator wants a capture.
+All connection settings, secrets and paths are supplied by the application.
+The application sets `finish_signal` when it wants to close the set, preferably
+after observing at least two confirmed parts in `native_upload_status()`.
+No movement cue or recording command is issued by this example.
+
+```python
+import asyncio
+from pathlib import Path
+import ssl
+
+from pyezvizapi.selfhosted import (
+    DeviceCapability,
+    DeviceCategory,
+    DevicePolicy,
+    NativeRecordingServer,
+)
+
+
+async def receive_one(
+    *, serial: str, verification_code: str, listen_address: str,
+    camera_address: str, origin: str, tls: ssl.SSLContext,
+    parent: Path, finish_signal: asyncio.Event,
+) -> Path:
+    ready = asyncio.Event()
+
+    def connected(_serial: str, active: bool) -> None:
+        ready.set() if active else ready.clear()
+
+    # The caller loads its own certificate/key into tls before calling.
+    # Set this explicitly; system OpenSSL defaults vary.
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    server = NativeRecordingServer(
+        serial, verification_code,
+        host=listen_address, peer_address=camera_address,
+        upload_origin=origin, ssl_context=tls, http_port=443,
+        policy=DevicePolicy(
+            DeviceCategory.CAMERA,
+            {DeviceCapability.RECEIVE_NATIVE_RECORDINGS},
+        ),
+        c1c_ecdh=True,
+        on_connection=connected,
+    )
+    try:
+        await server.start()
+        await asyncio.wait_for(ready.wait(), timeout=30)
+        server.open_native_recording(parent)
+        await asyncio.wait_for(finish_signal.wait(), timeout=50)
+        closed_set = await server.finish_native_recording(retain=True)
+        if closed_set is None:
+            raise RuntimeError("No retained recording")
+        return closed_set
+    finally:
+        await server.stop()
+```
+
+Port 443 may require an operator-managed service permission. Do not run the
+whole application as root just to bind it. An explicitly configured alternate
+port must also appear in the origin and be supported by the camera.
+
+`open_native_recording()` binds its single-use window to the **current
+authenticated DAS connection**. Replacing or losing that connection, removing
+the device, stopping the server or reaching the 60-second deadline closes
+admission and discards pending parts. There is no automatic rearming.
+A subsequent window requires another explicit call.
+
+`finish_native_recording()` discards by default. With `retain=True`, called
+before expiry, it validates and returns a new private `capture-…` directory.
+It never replaces an existing destination, prunes earlier sets or writes an
+MP4. Invalid/unconfirmed sets raise `ValueError`; filesystem failures raise
+`OSError`. Once closing starts, cancellation waits for retention/discard to
+finish rather than interrupting cleanup; a retention already in progress may
+complete despite caller cancellation. Crash cleanup is the owner's responsibility.
+Unexpected files or filesystem tampering can prevent cleanup: investigate
+privately rather than deleting unrelated files or retrying a camera command.
+
+`NativeUploadStatus` contains only active state, received bytes, uploaded parts,
+confirmed parts and refused-request counts. Counters describe the current
+window, not historical captures or decoded media. The inherited server's logs
+can still contain caller-supplied device identifiers: redact them before
+sharing. Never attach runtime credentials, tickets, manifests or footage to
+public issues.
+
+## Admission and retention contract
+
+- Accept only the enrolled camera's authenticated `3000/20751` requests and
+  exact `3000/20753` confirmations with the supported envelope and channel 1.
+  Grant replies retain the camera's compressed/base64 `3000/20752` format.
+- Limit one window to 60 seconds, four grants, seven video slots per grant,
+  twenty video slots, 4 MiB per object and 16 MiB total. Replies stop at an
+  hour boundary rather than producing out-of-range indexes.
+- Use opaque single-use tickets, fresh request times, a consistent profile,
+  exact callback fields and explicit HTTP lengths. Reject ambiguous JSON,
+  multipart fields, transfer encodings, authentication/cookie headers,
+  unsupported paths and foreign peers. At most two HTTPS clients are served
+  concurrently, with bounded request time and keepalive counts.
+- An identical request sequence can replay its original reply. A different
+  request under that sequence is refused. A new overlapping request can skip
+  only its already-confirmed prefix; it cannot overwrite a pending, busy or
+  confirmed object.
+- HTTP 200 means an accepted part was flushed to a private file, **not** that
+  it is a clip. Retention additionally requires exact independent DAS
+  confirmation, consistent IMKH headers, consecutive assigned buckets, hashes
+  and an exact file set. The required header URL is advertised for protocol
+  compatibility; separate-header uploads are unsupported.
+- The supported receive profile embeds the 40-byte IMKH v1.1 header in every
+  five-second part. Inclusive whole-second labels allow a one-tick first or
+  last part. The second relative offset is 1–5 seconds; the final label span
+  is 0–4 seconds. Neither value defines decoded duration.
+- A negative missing-event sentinel in multipart is normalized to `-1`;
+  the confirmation must match that canonical value exactly. Zero is not
+  silently treated as missing.
+- Retention supports consistent H.264 or HEVC headers, not arbitrary formats.
+  The separate converter currently accepts **HEVC + mono 16 kHz AAC-LC only**.
+  A retained H.264 set is not a promise of converter compatibility.
+
+Process a retained set **outside the receiver event loop**, using the
+[offline worker](native-recording.md). First inspect it without a key, then
+supply the recording-time media key privately if conversion is authorized.
+No key is inferred from a label or saved beside the recording.
+
+## Standalone C1C authentication adapter
+
+For authentication without the upload listener, opt individual registered
+devices into `SelfHostedServer(..., ecdh_devices=frozenset({serial}))`.
+The default is empty; classic devices retain their original behavior.
+The adapter implements EZIoT P-384 renewal of an existing 32-byte device
+identity, not new-device enrollment. It validates the label-wrapped curve
+point and fresh exchange proof before issuing a single-use DAS key. A first
+successful renewal learns the existing ID; subsequent renewals must preserve
+it. Session/master keys are not persisted by this adapter.
+
+An opted-in device's empty MQTT client ID is accepted only with both the
+registered serial and renewed ID inside the correctly encrypted Will on a
+supported identity topic. Replayed CONNECTs and incorrect identities fail.
+Classic devices do not receive this relaxation; opted-in devices do not
+silently fall back to classic full authentication.
+
+**Legacy protocol warning:** firmware requires a fixed GCM nonce, a very
+low-iteration label KDF and an MD5-derived session master. These are
+compatibility constraints, not modern cryptographic recommendations. ECDH
+here does **not** make LBS/DAS TLS, prevent hostile-LAN attacks or qualify
+internet exposure. The HTTPS media listener does not secure the separate
+control/authentication connection. Keep the whole arrangement isolated and
+operator-controlled. See [protocol security notes](codeql-triage.md#eziot-device-renewal).
+
+## Evidence and limits
+
+Repository tests use invented identities, generated ephemeral keys and
+certificates, loopback-only clients and generated media. They cover
+authentication, grants, HTTP refusals, replay, exact confirmation, expiry,
+connection replacement, cancellation, private retention and inclusive labels.
+The full generated HEVC/AAC flow runs over TLS 1.2 and 1.3 and verifies decoded
+pictures and samples after offline conversion. No real capture or credentials
+are included.
+
+The underlying C1C prototype completed an attended local run with an
+acknowledged enable command and five uploaded, exactly confirmed parts.
+The original service and OFF recording flags were checked after cleanup.
+No independent ON report arrived. Playback of **that new set** was not
+verified. An earlier, separate five-part experiment had verified HEVC/AAC
+playback; see [the offline evidence](native-recording.md#evidence-and-camera-compatibility).
+The prototype's scoped routing/receiver arrangement is not shipped here.
+
+This packaging is synthetic end-to-end tested, not a new live qualification
+of this direct-TLS API. It does not establish physical motion causality,
+persistent recording configuration, unattended reliability, full event
+coverage or subscription independence. Request generation, HTTP acceptance,
+DAS confirmation, reported state and playable media are different claims.

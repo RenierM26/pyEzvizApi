@@ -28,7 +28,7 @@ from xml.etree.ElementTree import ParseError
 from pyezvizapi.constants import SoundMode
 from pyezvizapi.devices.camera_events import CameraEvent
 
-from . import _cloud_recording, _commands, _events, _picture_http, _settings, codec
+from . import _cloud_recording, _commands, _ecdh, _events, _picture_http, _settings, codec
 from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
@@ -122,6 +122,10 @@ class SelfHostedServer:
     cameras with configured switch support, ``switch_routes`` maps additional
     switch IDs to their expected result domains. Original pictures require
     an explicit listener, per-camera receive grant and separate image password.
+    ``ecdh_devices`` separately opts registered, already-provisioned cameras into
+    the legacy EZIoT renewal flow (tested with C1C). It never creates an identity
+    or falls back to classic full authentication for those devices. This is not
+    TLS: isolate the LAN and keep verification codes private.
     """
 
     def __init__(  # noqa: PLR0913 - keep the existing keyword-only options compatible
@@ -141,7 +145,11 @@ class SelfHostedServer:
         alarm_pictures: AlarmPictureListener | None = None,
         image_passwords: Mapping[str, str] | None = None,
         on_connection: Callable[[str, bool], None] | None = None,
+        ecdh_devices: frozenset[str] = frozenset(),
     ) -> None:
+        self._ecdh_devices = frozenset(ecdh_devices)
+        if self._ecdh_devices - devices.keys():
+            raise ValueError("ECDH requires a configured device")
         profiles = profiles or {}
         if profiles.keys() - devices.keys():
             raise ValueError("Profiles require a configured device")
@@ -539,7 +547,9 @@ class SelfHostedServer:
         while True:
             first, payload = await _read_frame(reader)
             command = first >> 4
-            if command == 1:
+            if first == _ecdh.AUTH_I:
+                authenticated = await self._ecdh_auth(reader, writer, payload)
+            elif command == 1:
                 authenticated = await self._full_auth(reader, writer, payload)
             elif command == 7:
                 authenticated = await self._refresh(reader, writer, payload)
@@ -569,7 +579,11 @@ class SelfHostedServer:
     ) -> tuple[Session, bytes] | None:
         request = codec.parse_full_auth_i(payload)
         session = self._sessions.get(request.subserial)
-        if session is None or not request.verify(session.shared):
+        if (
+            session is None
+            or request.subserial in self._ecdh_devices
+            or not request.verify(session.shared)
+        ):
             self._report_refused(request.subserial, "unknown device or bad signature")
             return None
         subserial = request.subserial
@@ -595,6 +609,34 @@ class SelfHostedServer:
         _LOGGER.info("LBS: %s full authentication complete", subserial)
         return session, session_key
 
+    async def _ecdh_auth(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
+    ) -> tuple[Session, bytes] | None:
+        hello = _ecdh.parse_hello(payload)
+        serial = hello.subserial
+        session = self._sessions.get(serial)
+        if session is None or serial not in self._ecdh_devices:
+            self._report_refused(serial, "ECDH not configured")
+            return None
+        prior = session.master
+        response, master = _ecdh.exchange(hello, session.shared)
+        writer.write(response)
+        await writer.drain()
+        first, body = await _read_frame(reader)
+        device_id = _ecdh.verify_update(first, body, serial, master)
+        if session.device_id is not None and device_id != session.device_id:
+            raise ValueError("ECDH device identity changed")
+        if self._closing or self._sessions.get(serial) is not session or session.master != prior:
+            return None
+        key = codec.new_session_key()
+        writer.write(_ecdh.renewal(serial, master, device_id, key))
+        await writer.drain()
+        if self._closing or self._sessions.get(serial) is not session or session.master != prior:
+            return None
+        session.device_id, session.master = device_id, master
+        session.issue_key(key)
+        return session, key
+
     async def _refresh(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
     ) -> tuple[Session, bytes] | None:
@@ -607,7 +649,12 @@ class SelfHostedServer:
         random_a = self._refresh_challenge(session, refresh)
         if random_a is None or master is None:
             _LOGGER.info("LBS: %s has unknown keys, requesting full auth", refresh.subserial)
-            writer.write(codec.refresh_reject())
+            status = (
+                _ecdh.MASTER_INVALID
+                if refresh.subserial in self._ecdh_devices
+                else codec.REFRESH_REJECT_UNKNOWN_KEY
+            )
+            writer.write(codec.refresh_reject(status))
             await writer.drain()
             return None
         random_b = os.urandom(1)[0]
@@ -698,9 +745,13 @@ class SelfHostedServer:
         if (
             self._closing
             or session is None
-            or session.device_id != packet.client_id
+            or session.device_id is None
             or packet.will_payload is None
         ):
+            return None
+        serial = session.state.subserial
+        ecdh = serial in self._ecdh_devices
+        if packet.client_id != session.device_id and not (ecdh and not packet.client_id):
             return None
         for key in reversed(session.pending_keys):
             try:
@@ -709,6 +760,12 @@ class SelfHostedServer:
                 continue
             if not isinstance(info, dict):
                 continue
+            if ecdh:
+                # EZIoT sends an empty MQTT client ID; the encrypted Will carries
+                # both identities instead. Check both even with a populated ID.
+                if not _ecdh.matches_identity(packet.will_topic, info, serial, session.device_id):
+                    continue
+                del info["DeviceID"]
             # One CONNECT per key, and older keys are superseded: replays fail.
             session.pending_keys.clear()
             session.state.info = info

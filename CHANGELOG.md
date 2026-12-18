@@ -7,17 +7,24 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add an opt-in [native upload receiver and C1C authentication adapter](docs/native-upload.md).
+  Direct TLS, an explicit per-camera receive grant and a single authenticated,
+  bounded window are required. Only exactly confirmed private sets may be retained;
+  no automatic command, routing, subscription or decoding changes are made.
+- Accept inclusive native-recording edge labels: a 1–5-second second offset
+  and a 0–4-second final label span. Keep media clocks, hashes, exact confirmations
+  and decoded verification independent of those labels.
 - Add an explicitly permitted [C1C cloud-recording command](docs/selfhosted.md#experimental-cloud-recording-command)
   and read-only per-channel reports to the self-hosted server. The experimental
   command replaces the channel-1 flag and all-day plan; acknowledgement does not
-  prove application or recording. No preset, upload receiver or subscription changes.
+  prove application or recording. The command itself grants no uploads or subscription changes; presets stay unchanged.
 - Record [local motion clips](docs/motion-clips.md) using a self-hosted
   camera trigger and a separate LAN feed. Opt in to startup filtering,
   configurable pre/post-roll and count-based retention. Add an optional
   connection callback for authenticated link changes, including replacements.
 - Inspect and convert [confirmed native recordings](docs/native-recording.md)
   on Linux. Verify an existing HEVC/AAC set in memory, or explicitly save a
-  private MP4 without overwriting another file. This does not add an upload server.
+  private MP4 without overwriting another file. Reception remains a separate, explicit API.
 - Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
   and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
   Distinguish provisional picture requests from alarm reports without

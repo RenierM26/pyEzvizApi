@@ -106,9 +106,9 @@ def _manifest(folder: int) -> list[dict[str, Any]]:
     require(
         all(b == a + 1 for a, b in pairwise(buckets))
         and offsets[0] == 0
-        and offsets[1] in (2000, 3000, 4000, 5000)
+        and offsets[1] in (1000, 2000, 3000, 4000, 5000)
         and all(b == a + 5000 for a, b in pairwise(offsets[1:]))
-        and _integer(m.get("span_ms")) - offsets[-1] in (1000, 2000, 3000, 4000),
+        and _integer(m.get("span_ms")) - offsets[-1] in (0, 1000, 2000, 3000, 4000),
         "Non-contiguous recording manifest",
     )
     expected = {_MANIFEST, *names}

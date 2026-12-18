@@ -391,3 +391,40 @@ def test_drift_is_not_published(
     with pytest.raises(PyEzvizError, match="altered the source timeline"):
         record_native_clip(source, media_key=_KEY, destination=tmp_path / "drift.mp4")
     assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("second_offset", [1000, 2000, 3000, 4000, 5000])
+@pytest.mark.parametrize("last_span", [0, 1000, 2000, 3000, 4000])
+def test_inclusive_label_edges(packets, tmp_path, second_offset, last_span):
+    source = tmp_path / "event"
+    manifest = _save(source, packets)
+    manifest["objects"][1]["offset_ms"] = second_offset
+    manifest["span_ms"] = second_offset + last_span
+    _file(source / "manifest.json", json.dumps(manifest).encode())
+    info = inspect_native_recording(source)
+    # Labels do not replace the independently parsed media timestamps.
+    assert info.parts == 2 and info.video_points == 2 and info.video_span_seconds == 2
+
+
+@pytest.mark.parametrize(
+    ("offset", "span"),
+    [
+        (0, 1000),
+        (999, 1000),
+        (1001, 2000),
+        (6000, 7000),
+        (1000, 999),
+        (1000, 1001),
+        (1000, 6000),
+        (True, 1000),
+        (1000, True),
+    ],
+)
+def test_inclusive_edges_do_not_accept_other_spans(packets, tmp_path, offset, span):
+    source = tmp_path / "event"
+    manifest = _save(source, packets)
+    manifest["objects"][1]["offset_ms"] = offset
+    manifest["span_ms"] = span
+    _file(source / "manifest.json", json.dumps(manifest).encode())
+    with pytest.raises(PyEzvizError):
+        inspect_native_recording(source)

@@ -1,0 +1,551 @@
+"""Bounded native recording grants, exact receipts and private matched-set retention.
+
+Internal engine: no listener, routing changes, device commands or media decryption.
+The explicit inline profile uses inclusive time labels, not decoded duration."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+import hashlib
+import hmac
+from itertools import pairwise
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
+
+HEADER = -1
+OBJECT = 4 * 1024**2
+TOTAL = 16 * 1024**2
+TTL = 60
+MAX_SLOTS = 20
+GRANT_SLOTS = 7
+QUERY = "/3000/20751"
+REPORT = "/3000/20753"
+CALLBACK = (
+    "segid",
+    "storagemode",
+    "index",
+    "crypt",
+    "begintime",
+    "endtime",
+    "eventtime",
+    "slicelength",
+    "filesize",
+    "checksum",
+    "tzoffset",
+)
+NUMERIC = set(CALLBACK) - {"segid", "checksum"}
+REQUEST = {
+    "devId",
+    "checksum",
+    "requestTime",
+    "storageMode",
+    "returnMode",
+    "version",
+    "sliceLength",
+    "sliceNum",
+    "channel",
+    "tzoffset",
+}
+
+
+class Refuse(ValueError):
+    """Deliberately omit any supplied values from rejection messages."""
+
+
+def check(ok, why="unexpected form"):
+    if not ok:
+        raise Refuse(why)
+
+
+def unique(pairs):
+    d = dict(pairs)
+    check(len(d) == len(pairs), "duplicate")
+    return d
+
+
+def load(payload):
+    check(0 < len(payload) <= 8192, "size")
+    try:
+        obj = json.loads(
+            payload.rstrip(bytes(1)).decode("utf8"),
+            object_pairs_hook=unique,
+            parse_constant=lambda _: check(False),
+        )
+    except (ValueError, RecursionError):
+        raise Refuse("invalid object") from None
+    check(type(obj) is dict, "not an object")
+    return obj
+
+
+def encode(obj):
+    return json.dumps(obj, separators=(",", ":"), allow_nan=False)
+
+
+def integer(value):
+    return type(value) is int and -(2**52) < value < 2**52
+
+
+def safevalue(value):
+    return type(value) is str and re.fullmatch("[!-~]{1,128}", value) is not None
+
+
+def private_dir(parent):
+    path = Path(parent)
+    st = path.lstat()
+    check(
+        path.is_absolute()
+        and path == path.resolve()
+        and stat.S_ISDIR(st.st_mode)
+        and (st.st_uid == os.getuid())
+        and (not st.st_mode & 0o077),
+        "private directory required",
+    )
+    return path
+
+
+def exclusive(path, data):
+    """No replace, no following an existing leaf. ACK only a flushed object."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            check(f.write(data) == len(data), "short write")
+            f.flush()
+            os.fsync(f.fileno())
+        sync_dir(path.parent)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def parse_form(data, boundary):
+    start = b"--" + boundary + b"\r\n"
+    tail = b"\r\n--" + boundary + b"--\r\n"
+    check(data.startswith(start) and data.endswith(tail) and (len(data) <= OBJECT + 8192))
+    parts = data[len(start) : -len(tail)].split(b"\r\n" + start, len(CALLBACK) + 2)
+    check(len(parts) == len(CALLBACK) + 2)
+    pairs = []
+    for block in parts[:-1]:
+        m = re.fullmatch(
+            b'Content-Disposition: form-data; name="([a-z:]+)"\\r\\n\\r\\n([!-~]{1,128})', block
+        )
+        if m is None:
+            raise Refuse("field")
+        pairs.append(tuple(t.decode("ascii") for t in m.groups()))
+    meta = unique(pairs)
+    check(set(meta) == {"ticket"} | {"x:" + k for k in CALLBACK})
+    token = meta.pop("ticket")
+    info = {k: meta["x:" + k] for k in CALLBACK}
+    for name in NUMERIC:
+        raw = info[name]
+        check(re.fullmatch("0|-?[1-9][0-9]{0,15}", raw))
+        info[name] = int(raw)
+        check(integer(info[name]))
+    disposition = b'Content-Disposition: form-data; name="file"; filename="record"\r\nContent-Type: application/octet-stream\r\n\r\n'
+    check(parts[-1].startswith(disposition))
+    blob = parts[-1][len(disposition) :]
+    check(0 < len(blob) == info["filesize"] <= OBJECT and b"\r\n--" + boundary not in blob)
+    return (token, info, blob)
+
+
+@dataclass(repr=False)
+class Slot:
+    bucket: int
+    ticket: str = field(default_factory=lambda: secrets.token_urlsafe(20))
+    meta: dict | None = None
+    digest: str | None = None
+    matched: bool = False
+    busy: bool = False
+
+
+def inline_header(data, previous=None):
+    """Require the SDK's v1.1 layout, not just the observed four-byte prefix."""
+    check(len(data) > 40, "short inline object")
+    try:
+        h = parse_ezviz_stream_header(data[:40])
+    except PyEzvizError:
+        raise Refuse("inline header") from None
+    check(
+        h.video_codec in ("hevc", "h264") and (previous is None or h == previous), "inline format"
+    )
+    return h
+
+
+def validate_origin(endpoint: str):
+    u = urlsplit(endpoint)
+    check(
+        u.scheme == "https"
+        and u.hostname
+        and re.fullmatch("[a-z0-9.-]{1,127}", u.hostname)
+        and (u.hostname.count(".") >= 1)
+        and all(
+            re.fullmatch("[a-z0-9]([a-z0-9-]*[a-z0-9])?", x) and len(x) <= 63
+            for x in u.hostname.split(".")
+        )
+        and (u.port != 0)
+        and (endpoint == "https://" + u.hostname + (f":{u.port}" if u.port else "")),
+        "expected dedicated HTTPS origin",
+    )
+    return u
+
+
+class UploadWindow:
+    """Single-use, one peer, one channel. No picture route, arbitrary URLs or filesystem names."""
+
+    def __init__(
+        self, parent, serial, device_id, endpoint, *, clock=time.monotonic, wall=time.time
+    ):
+        self.parent = private_dir(parent)
+        u = validate_origin(endpoint)
+        check(re.fullmatch("[A-Za-z0-9]{9}", serial) and len(device_id) == 32, "enrollment")
+        self.serial = serial
+        self.device_id = device_id
+        self.endpoint = endpoint
+        self.authority = u.netloc
+        self.clock, self.wall = (clock, wall)
+        self.deadline = clock() + TTL
+        self.seg = secrets.token_hex(12)
+        self.private = Path(tempfile.mkdtemp(prefix=".pending-", dir=self.parent))
+        self.slots = {}
+        self.sequences = {}
+        self.profile = None
+        self.reserved = self.committed = 0
+        self.closed = False
+        self.io = asyncio.Lock()
+
+    def active(self):
+        check(not self.closed and self.clock() < self.deadline, "expired")
+
+    def request(self, seq, d):
+        self.active()
+        check(integer(seq) and 0 < seq < 2**31 and (set(d) == REQUEST), "request shape")
+        check(all(integer(d[k]) for k in REQUEST - {"devId", "checksum"}), "number")
+        check(safevalue(d["devId"]) and safevalue(d["checksum"]), "string")
+        check(
+            d["devId"] == self.serial or hmac.compare_digest(d["devId"].encode(), self.device_id),
+            "device",
+        )
+        check(
+            d["channel"] == 1
+            and d["returnMode"] == d["version"] == 1
+            and (0 <= d["storageMode"] <= 4),
+            "mode",
+        )
+        size = d["sliceLength"]
+        count = d["sliceNum"]
+        check(size == 5 and 1 <= count <= 10, "slices")
+        check(
+            abs(d["tzoffset"]) <= 14 * 3600000
+            and d["tzoffset"] % 60000 == 0
+            and (abs(d["requestTime"] - round(self.wall() * 1000)) <= 90000),
+            "time",
+        )
+        fp = hashlib.sha256(encode(sorted(d.items())).encode()).digest()
+        if seq in self.sequences:
+            prev, answer = self.sequences[seq]
+            check(prev == fp and answer is not None, "sequence")
+            return answer
+        check(
+            len(self.sequences) < 32
+            and sum((answer is not None for _, answer in self.sequences.values())) < 4,
+            "limit",
+        )
+        profile = (d["devId"], d["storageMode"], size, d["tzoffset"])
+        check(self.profile is None or self.profile == profile, "profile")
+        count = min(count, GRANT_SLOTS)
+        first = d["requestTime"] // (size * 1000)
+        per_hour = 3600 // size
+        count = min(count, per_hour - first % per_hour)
+        if self.slots:
+            lo = min(k for k in self.slots if k != HEADER)
+            check(lo <= first <= max(self.slots) + 1 and first + count <= lo + MAX_SLOTS, "range")
+        end = first + count
+        init = self.slots.get(HEADER)
+        check(not init or (init.meta is None and (not init.busy)), "overlap")
+        while first < end:
+            prior = self.slots.get(first)
+            if prior is None or not prior.matched:
+                break
+            check(prior.meta is not None and (not prior.busy), "overlap")
+            first += 1
+        check(first < end, "overlap")
+        check(
+            all(
+                k not in self.slots or (self.slots[k].meta is None and (not self.slots[k].busy))
+                for k in range(first, end)
+            ),
+            "overlap",
+        )
+        count = end - first
+        self.profile = profile
+
+        def dest(k):
+            if k not in self.slots:
+                self.slots[k] = Slot(k)
+            return dict(
+                url=self.endpoint,
+                index=k % per_hour if k >= 0 else HEADER,
+                fields=dict(ticket=self.slots[k].ticket),
+            )
+
+        inner = dict(
+            devId=d["devId"],
+            channel=1,
+            cloudType=4,
+            beginIndex=first % per_hour,
+            endIndex=first % per_hour + count - 1,
+            segId=self.seg,
+            expireAfterDays=1,
+            extjson="{}",
+            callbackPrefix="x:",
+            headerUrlInfo=dest(HEADER),
+            uploadVideoUrlInfos=[dest(k) for k in range(first, first + count)],
+        )
+        answer = encode(dict(resultCode=10000, resultMessage="OK", responseJson=encode(inner)))
+        self.sequences[seq] = (fp, answer)
+        return answer
+
+    def lookup(self, token):
+        self.active()
+        check(re.fullmatch("[A-Za-z0-9_-]{27}", token), "ticket")
+        slot = next((s for s in self.slots.values() if hmac.compare_digest(token, s.ticket)), None)
+        if slot is None:
+            raise Refuse("unavailable: unknown")
+        check(not slot.busy, "unavailable: busy")
+        check(not slot.matched, "unavailable: confirmed")
+        check(slot.meta is None, "unavailable: pending")
+        return slot
+
+    def name(self, slot):
+        return "init.bin" if slot.bucket == HEADER else f"part-{slot.bucket:012d}.bin"
+
+    def validate(self, slot, m):
+        if self.profile is None:
+            raise Refuse("profile")
+        _, mode, size, offset = self.profile
+        check(
+            m["segid"] == self.seg
+            and m["storagemode"] == mode
+            and (m["slicelength"] == size)
+            and (m["tzoffset"] == offset)
+            and (0 <= m["crypt"] <= 255),
+            "metadata",
+        )
+        t, u, event = (m["begintime"], m["endtime"], m["eventtime"])
+        # Header URLs are required by the wire contract, but this profile embeds
+        # IMKH in every video object. A separate init upload is unsupported.
+        check(slot.bucket != HEADER, "inline profile")
+        one_tick = 0 < t == u and t % 1000 == 0
+        check(
+            m["index"] == slot.bucket % (3600 // size)
+            and (0 < t < u or one_tick)
+            and t % 1000 == u % 1000 == 0
+            and t // (size * 1000) == (u if one_tick else u - 1) // (size * 1000) == slot.bucket
+            and u <= slot.bucket * 5000 + 4000,
+            "slot",
+        )
+        # Some devices send a negative missing-event sentinel in multipart but
+        # canonicalize it to -1 in the DAS confirmation. Zero remains a value.
+        if event < -1:
+            m["eventtime"] = -1
+        else:
+            check(event == -1 or abs(event - t) <= 120000, "event")
+
+    async def ingest(self, body, boundary):
+        token, meta, blob = parse_form(body, boundary)
+        slot = self.lookup(token)
+        self.validate(slot, meta)
+        inline_header(blob)
+        check(self.committed + self.reserved + len(blob) <= TOTAL, "budget")
+        self.reserved += len(blob)
+        slot.busy = True
+        path = self.private / self.name(slot)
+        try:
+            async with self.io:
+                self.active()
+                job = asyncio.create_task(asyncio.to_thread(exclusive, path, blob))
+                try:
+                    await asyncio.shield(job)
+                    self.active()
+                except asyncio.CancelledError:
+                    await job
+                    path.unlink(missing_ok=True)
+                    raise
+                except Refuse:
+                    path.unlink(missing_ok=True)
+                    raise
+                slot.digest = hashlib.sha256(blob).hexdigest()
+                slot.meta = meta
+                self.committed += len(blob)
+        finally:
+            self.reserved -= len(blob)
+            slot.busy = False
+
+    def confirm(self, seq, d):
+        self.active()
+        check(
+            self.profile
+            and integer(seq)
+            and (0 < seq < 2**31)
+            and (seq not in self.sequences)
+            and (len(self.sequences) < 32),
+            "report",
+        )
+        check(
+            set(d) - {"seclabels"} == set(CALLBACK) | {"devid", "channel", "cloudtype", "extjson"}
+            and ("seclabels" not in d or type(d["seclabels"]) is str),
+            "report shape",
+        )
+        check(all(integer(d[k]) for k in NUMERIC | {"channel", "cloudtype"}), "report number")
+        if self.profile is None:
+            raise Refuse("profile")
+        key = d["begintime"] // (1000 * self.profile[2])
+        slot = self.slots.get(key)
+        if slot is None or slot.meta is None:
+            raise Refuse("unclaimed report")
+        check(slot and key >= 0 and slot.meta and (not slot.matched), "unclaimed report")
+        check(
+            d["devid"] == self.profile[0]
+            and d["channel"] == 1
+            and (d["cloudtype"] == 4)
+            and (d["extjson"] == "{}")
+            and all(d[k] == slot.meta[k] for k in CALLBACK),
+            "report mismatch",
+        )
+        slot.matched = True
+        self.sequences[seq] = (None, None)
+
+    def handle(self, pub):
+        self.active()
+        check(
+            pub.metadata.get("CmdVer") == "v1.0.0"
+            and type(pub.metadata.get("MsgType")) is int
+            and (pub.metadata["MsgType"] == 1),
+            "envelope",
+        )
+        if pub.topic == QUERY:
+            return self.request(pub.sequence, load(pub.body))
+        check(pub.topic == REPORT, "route")
+        data = load(pub.body)
+        self.confirm(pub.sequence, data)
+        return None
+
+    def revoke(self):
+        self.closed = True
+        self.sequences.clear()
+
+    def _prepare(self):
+        slots = [s for k, s in sorted(self.slots.items()) if k >= 0 and s.meta]
+        init = self.slots.get(HEADER)
+        check(init and slots and all(s.matched for s in slots), "unconfirmed")
+        if init is None or self.profile is None:
+            raise Refuse("unconfirmed")
+        check(init.meta is None and len(slots) >= 2 and self.profile[2] == 5, "inline profile")
+        check(slots[0].bucket == min(k for k in self.slots if k >= 0), "first slot")
+        check(all(s.meta["crypt"] == slots[0].meta["crypt"] for s in slots), "inline metadata")
+        check(
+            all(
+                b.bucket == a.bucket + 1
+                and b.meta["begintime"] == b.bucket * 5000
+                and a.meta["endtime"] == b.meta["begintime"] - 1000
+                for a, b in pairwise(slots)
+            ),
+            "gap",
+        )
+        objects = []
+        signature = None
+        for slot in slots:
+            name = self.name(slot)
+            p = self.private / name
+            st = p.lstat()
+            check(
+                stat.S_ISREG(st.st_mode)
+                and st.st_uid == os.getuid()
+                and (not st.st_mode & 0o077)
+                and (st.st_nlink == 1)
+                and (st.st_size == slot.meta["filesize"]),
+                "file",
+            )
+            data = p.read_bytes()
+            check(hashlib.sha256(data).hexdigest() == slot.digest, "integrity")
+            signature = inline_header(data, signature)
+            objects.append(
+                dict(
+                    file=name,
+                    size=st.st_size,
+                    sha256=slot.digest,
+                    report=slot.matched,
+                    offset_ms=slot.meta["begintime"] - slots[0].meta["begintime"],
+                )
+            )
+        check(
+            sum(x["size"] for x in objects) == self.committed
+            and {p.name for p in self.private.iterdir()} == {x["file"] for x in objects},
+            "object set",
+        )
+        manifest = dict(
+            schema=1,
+            status="matched-objects",
+            complete_clip=False,
+            objects=objects,
+            span_ms=slots[-1].meta["endtime"] - slots[0].meta["begintime"],
+        )
+        manifest.update(layout="inline-imkh", tick_delta_ms=1000)
+        exclusive(self.private / "manifest.json", encode(manifest).encode())
+
+    async def close(self, retain=False):
+        valid = not self.closed and self.clock() < self.deadline and (not self.reserved)
+        self.revoke()
+        async with self.io:
+            try:
+                if retain:
+                    check(valid, "closed")
+                    task = asyncio.create_task(asyncio.to_thread(self._prepare))
+                    try:
+                        await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        await task
+                        raise
+                    check(self.clock() < self.deadline, "expired")
+                    out = self.parent / ("capture-" + secrets.token_hex(16))
+                    # Reserve the destination exclusively: even a generated-name
+                    # collision must not replace an existing directory.
+                    out.mkdir(mode=0o700)
+                    try:
+                        self.private.rename(out)
+                    except BaseException:
+                        out.rmdir()
+                        raise
+                    try:
+                        sync_dir(self.parent)
+                    except OSError:
+                        out.rename(self.private)
+                        raise
+                    return out
+            finally:
+                if self.private.exists():
+                    for s in self.slots.values():
+                        (self.private / self.name(s)).unlink(missing_ok=True)
+                    (self.private / "manifest.json").unlink(missing_ok=True)
+                    self.private.rmdir()
+                self.slots.clear()
+                self.profile = None
+        return None

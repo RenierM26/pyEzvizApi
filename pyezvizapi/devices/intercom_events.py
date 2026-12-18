@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import Any, Literal
 
@@ -68,6 +68,58 @@ class IntercomEvent:
     method: str | None = None
 
 
+@dataclass(frozen=True)
+class IntercomCallEvent:
+    """One family-14 call update, independent of alarm and history IDs."""
+
+    serial: str = field(repr=False)
+    calling_id: str = field(repr=False)
+    calling_type: int
+    calling_status: int
+    occurred_at: datetime | None = field(repr=False)
+    channel: int | None
+
+    @property
+    def is_incoming(self) -> bool:
+        """Match DoorVideoActivity.enqueueCall, not a specific physical button."""
+        return self.calling_status == 1
+
+
+def normalize_intercom_call(
+    payload: Mapping[str, Any], *, zone: tzinfo | None = None
+) -> IntercomCallEvent | None:
+    """Read a decoded call or status update without guessing a ring or alarm ID."""
+    ext = payload.get("ext")
+    if not isinstance(ext, Mapping) or "x-type" in ext or _integer(ext.get("channel_type")) != 14:
+        return None
+    serial = _text(ext.get("device_serial"))
+    calling_id = _text(ext.get("calling_id"))
+    kind = _integer(ext.get("calling_type"))
+    status = _integer(ext.get("calling_status"))
+    if (
+        not serial
+        or not serial.strip()
+        or ext.get("deviceSerial", serial) != serial
+        or payload.get("deviceSerial", serial) != serial
+        or not calling_id
+        or not calling_id.strip()
+        or kind is None
+        or kind < 0
+        or status is None
+        or status < 0
+    ):
+        return None
+    channel = _integer(ext.get("channel_no"))
+    return IntercomCallEvent(
+        serial=serial,
+        calling_id=calling_id,
+        calling_type=kind,
+        calling_status=status,
+        occurred_at=_time(ext.get("time"), zone),
+        channel=channel if channel is not None and channel >= 0 else None,
+    )
+
+
 def normalize_intercom_event(
     payload: Mapping[str, Any], *, zone: tzinfo | None = None
 ) -> IntercomEvent | None:
@@ -91,7 +143,21 @@ def normalize_intercom_event(
         code = 2701
     kind = intercom_event_type(code)
     serial = _text(payload.get("deviceSerial") or ext.get("device_serial"))
-    event_id = _text(payload.get("msgId") or payload.get("alarmId") or ext.get("msgId"))
+    # Preserve the existing deduplication key when both CSV IDs are present.
+    identity = payload.get("msgId") or payload.get("alarmId") or ext.get("msgId")
+    event_id = _text(identity)
+    if (
+        identity in (None, "")
+        and "channel_type" in ext  # Already restricted to alarm family 1.
+        # Only mainland CSV decoding aliases slot 10. Never use file_id alone.
+        and ext.get("alarmId") == ext.get("file_id")
+        and "x-type" not in ext
+        and ext.get("device_serial") == serial
+        and ext.get("deviceSerial", serial) == serial
+    ):
+        event_id = _text(ext.get("alarmId"))
+        if event_id is not None and not event_id.strip():
+            return None
     if code is None or kind is None or serial is None or event_id is None:
         return None
     value = payload.get("time")

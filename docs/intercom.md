@@ -125,7 +125,10 @@ is also recognized as ringing. It never overrides an unknown nonzero alarm type.
 
 Unified-message `time` takes precedence over conflicting `ext.alarmStartTime`.
 Naive push time strings require an explicitly supplied timezone; otherwise
-`occurred_at` is unknown. Events without stable message IDs are not invented.
+`occurred_at` is unknown. Events without stable IDs are not invented.
+For [mainland Channel-99 alarms](channel99.md#notification-decoding), the
+decoded `alarmId` is a fallback only when the existing ID is missing or
+empty. International CSV does not supply that alias from `file_id`.
 Known ringing/unlock codes no longer activate the SDK's legacy motion projection.
 
 Opt into bounded recent history with
@@ -139,6 +142,45 @@ Consumers own deduplication, first-window suppression, clock/freshness policy an
 reconnect handling. The window is **not lossless backfill** after outages/high
 traffic, and this is not a local-only event transport. Existing poll defaults and
 positional arguments are unchanged.
+
+### Call updates
+
+Use a separate helper for a [decoded Channel-99 callback](channel99.md#notification-decoding):
+
+```python
+from pyezvizapi.devices.intercom_events import normalize_intercom_call
+
+call = normalize_intercom_call(payload)
+if call is not None and call.is_incoming:
+    print("Incoming call")
+```
+
+`IntercomCallEvent` requires family 14, a serial, a nonblank `calling_id`,
+a nonnegative `calling_type` and a nonnegative `calling_status`. Channel and
+UTC time are optional. Pass `zone=` to interpret naive local times. Both
+international (7.6.9.1104) and mainland (7.9.9.261119) Android builds
+treat status **1** as incoming in `DoorVideoActivity`. Both simulate calls
+with type **0**, not a missing type. Other statuses stay numeric and are
+not incoming calls. Correlate updates locally by serial and call ID;
+repeated incoming messages need not be new calls.
+
+Both Android builds special-case **type 4** statuses 2 and 3: they remove
+queued calls for that device. For the current device, 3 closes the call
+screen; 2 leaves it open if already in a call. Do not generalize these UI
+rules to the type-0 doorbell capture.
+
+Separately, mainland `AndroidpnReceiver.handleNotification` and international
+`PushProcessorImpl` check **family 3** device codes 20 and 21. In the
+door-video path, 20 closes the current screen and 21 checks the in-call
+flag first. These updates identify a device, not a family-14 call ID.
+Neither they nor family-2 leave messages create incoming calls or alarms.
+
+A [mainland Y3000FVX test](channel99-evidence.md#y3000fvx-videolock)
+confirmed this pattern after one unanswered doorbell press. An incoming
+call alone does not prove a physical button press on every device or
+identify a package event. No new alarm code is mapped. Use the
+[callback summary](channel99.md#summarizing-a-test-callback) instead of
+posting identifiers or raw messages.
 
 ## Provenance and remaining acceptance
 

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
+from pyezvizapi.constants import MAINLAND_CHANNEL99_PROFILE
 from pyezvizapi.devices.intercom_events import normalize_intercom_event
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.push.mqtt import EXT_FIELD_NAMES, MQTTClient
@@ -120,3 +121,151 @@ def test_json_control_serial_is_cached_but_invalid_serial_cannot_break_receiver(
 @pytest.mark.parametrize("family", [2, 14, "14", True, "bad"])
 def test_normalizer_rejects_old_misdecoded_non_alarm_pushes(family):
     assert normalize_intercom_event({"ext": {"channel_type": family, "device_serial": "INTERCOM", "msgId": "not-an-alarm-id", "alert_type_code": 2701}}) is None
+
+
+@pytest.mark.parametrize(("file_id", "expected"), [("", "alarm-10"), ("legacy-15", "legacy-15")])
+def test_alarm_id_fallback_preserves_existing_identity(file_id: str, expected: str) -> None:
+    parts = alarm(code="2701")["ext"].split(",")
+    parts[10], parts[15] = "alarm-10", file_id
+    payload = decode_notification(
+        json.dumps({"ext": ",".join(parts)}).encode(), profile=MAINLAND_CHANNEL99_PROFILE
+    )
+    ext = payload["ext"]
+    assert ext["alarmId"] == ext["file_id"] == "alarm-10"
+    assert ext["alarmFileId"] == ext["msgId"] == file_id
+    assert ext["analysisType"] == ext["is_dev_video"] == 0
+    assert ext["analysisResult"] == ext["metadata"] == ""
+    event = normalize_intercom_event(payload)
+    assert event is not None and event.event_id == expected and event.event_type == "ring"
+
+
+def test_alarm_id_fallback_does_not_invent_an_event() -> None:
+    ext = {"device_serial": "LOCK", "alert_type_code": 2701, "alarmId": "id", "file_id": "id"}
+    assert normalize_intercom_event({"ext": ext}) is None
+    cases: tuple[dict[str, object], ...] = (
+        {"channel_type": 3},
+        {"channel_type": 14},
+        {"alert_type_code": 10016},
+        {"alarmId": ""},
+        {"alarmId": []},
+        {"alarmId": " ", "file_id": " "},
+        {"file_id": "other"},
+        {"deviceSerial": "OTHER"},
+        {"x-type": "devStatus"},
+        {"alarmId": None, "file_id": "file"},
+    )
+    for changes in cases:
+        assert normalize_intercom_event({"ext": {"channel_type": 1, **ext, **changes}}) is None
+
+
+@pytest.mark.parametrize(
+    ("extra", "fields"),
+    [
+        ("", {}),
+        (",0", {"subType": 0}),
+        (",encoded-info,,0", {"calling_type": 0}),
+        (",2701,,4", {"subType": 2701, "calling_type": 4}),
+        (",not-a-code,,bad", {}),
+    ],
+)
+def test_device_push_has_its_own_layout(extra: str, fields: dict[str, int]) -> None:
+    raw = "3,10016,2026-11-15 12:40:00,LOCK,0" + extra
+    payload = decode_notification(
+        json.dumps({"ext": raw}).encode(), profile=MAINLAND_CHANNEL99_PROFILE
+    )
+    assert payload["ext"] == {
+        "channel_type": "3",
+        "raw_fields": raw.split(",")[1:],
+        "device_event_code": 10016,
+        "time": "2026-11-15 12:40:00",
+        "device_serial": "LOCK",
+        "channel_no": 0,
+        **fields,
+    }
+    assert normalize_intercom_event(payload) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "3",
+        "3,42,time,LOCK",
+        "3,bad,time,LOCK,1",
+        "3,1,time,,1",
+        "3,1,time,not a serial,1",
+        "3,1,time,LOCK,bad",
+        "3,1,time,LOCK,1_0",
+    ],
+)
+def test_incomplete_device_push_stays_opaque(raw: str) -> None:
+    payload = decode_notification(
+        json.dumps({"ext": raw}).encode(), profile=MAINLAND_CHANNEL99_PROFILE
+    )
+    assert payload["ext"] == {"channel_type": "3", "raw_fields": raw.split(",")[1:]}
+
+
+@pytest.mark.parametrize(("wire", "expected"), [("", None), ("-1", -1), ("2", 2)])
+def test_device_channel_without_guessing(wire: str, expected: int | None) -> None:
+    raw = "3,0,time,LOCK-PAIR," + wire
+    ext = decode_notification(
+        json.dumps({"ext": raw}).encode(), profile=MAINLAND_CHANNEL99_PROFILE
+    )["ext"]
+    assert ext["device_serial"] == "LOCK-PAIR"
+    assert ext["device_event_code"] == 0
+    assert ext["channel_no"] == expected
+
+
+def test_alarm_id_fallback_on_short_csv_without_media_slots() -> None:
+    payload = decode_notification(
+        b'{"ext":"1,time,LOCK,1,2701,,,,,,alarm-10"}', profile=MAINLAND_CHANNEL99_PROFILE
+    )
+    assert "alarmFileId" not in payload["ext"]
+    event = normalize_intercom_event(payload)
+    assert event is not None and event.event_id == "alarm-10"
+    assert normalize_intercom_event({"deviceSerial": "OTHER", **payload}) is None
+
+
+@pytest.mark.parametrize(
+    ("tail", "channel", "subtype"),
+    [
+        ("", -1, None),
+        (",1", -1, None),
+        (",1,,,", -1, None),
+        (",1,7", 1, None),
+        (",0,private,42", 0, 42),
+        (",1,7,0,4", 1, 0),
+        (",1,7,bad,4", 1, None),
+    ],
+)
+def test_international_device_layout(tail: str, channel: int, subtype: int | None) -> None:
+    raw = "3,10016,time,LOCK" + tail
+    ext = decode_notification(json.dumps({"ext": raw}).encode())["ext"]
+    assert ext["device_serial"] == "LOCK" and ext["channel_no"] == channel
+    assert ext.get("subType") == subtype
+    assert "calling_type" not in ext
+    assert ext["raw_fields"] == raw.split(",")[1:]
+
+
+def test_international_alarm_does_not_infer_slot_10_identity() -> None:
+    payload = decode_notification(b'{"ext":"1,time,LOCK,1,2701,,,,,,file-10"}')
+    assert payload["ext"]["file_id"] == "file-10"
+    assert "alarmId" not in payload["ext"]
+    assert normalize_intercom_event(payload) is None
+
+
+@pytest.mark.parametrize(
+    ("tail", "international", "mainland"),
+    [
+        ("", None, None),
+        (",mainland", None, "mainland"),
+        (",,international", "international", ""),
+    ],
+)
+def test_call_custom_info_does_not_borrow_another_slot(
+    tail: str, international: str | None, mainland: str | None
+) -> None:
+    raw = "14,time,LOCK,1,0,call,1,url,0,,0,analysis,name,caller" + tail
+    frame = json.dumps({"ext": raw}).encode()
+    assert decode_notification(frame)["ext"]["custom_info"] == international
+    cn = decode_notification(frame, profile=MAINLAND_CHANNEL99_PROFILE)["ext"]
+    assert cn["custom_info"] == cn["reserved_alt"] == mainland

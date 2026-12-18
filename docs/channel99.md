@@ -106,17 +106,20 @@ subscription acknowledgement succeeded. The SDK received **five callbacks
 from the lock in 90 seconds**. The official app stayed signed in and continued
 receiving notifications during that window.
 
-The app recorded an unanswered doorbell call alongside other activity. The
-observer could not match a callback to the press, and no package event was
-triggered. This confirms connectivity, not delivery or classification of
-either event. Saved-session restart and longer-term coexistence with the app
-still need live testing.
+In a [follow-up test on `dbda7fe`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7694987806),
+the same reporter reused the saved session across two days alongside the
+official app without another password login or push registration. A single
+unanswered doorbell press produced a matching **family-14 call** (type 0,
+status 1) and a notification in the app. A separate package test notified
+neither client, so package delivery is still unverified. See the
+[VideoLock observations](channel99-evidence.md#y3000fvx-videolock) for
+the limits of the door and lock evidence.
 
 To check individual events on a lock you own:
 
 1. Press the doorbell once without answering or unlocking. Test package
-   detection separately. Compare each action with the app's notifications
-   and the SDK callbacks **before filtering**. Record relative timing and
+   detection separately after checking the [package watch area](channel99-evidence.md#package-watch). Compare each action with the app's notifications
+   and the [SDK callbacks before filtering](#summarizing-a-test-callback). Record relative timing and
    numeric event codes, including zero. Repeat with the app in the foreground
    and in the background.
 2. Stop the listener, [restart from the saved token](#start-and-restart-the-listener)
@@ -387,24 +390,53 @@ UTF-8, excessive JSON nesting and non-object roots raise a safe
 shutting down the worker. Framing and broker failures retain their own
 transport recovery policy.
 
-The retained Android 7.4.1 push parser distinguishes these ext layouts:
+The international (`com.ezviz` 7.6.9.1104) and mainland (`com.videogo`
+7.9.9.261119) Android builds dispatch by message family, not by translated
+text. Their `AnalyzePushMessageManager` implementations differ in a few
+CSV fields. The MQTT listener selects the layout from its account profile,
+never from the incoming message. Standalone `decode_notification(raw)` defaults
+to international EZVIZ. For mainland CSV, import `MAINLAND_CHANNEL99_PROFILE`
+from `pyezvizapi.constants` and pass `profile=MAINLAND_CHANNEL99_PROFILE`.
 
-| ext format | Decoding |
-| --- | --- |
-| CSV family 1 | Existing alarm fields, plus customerType from slot 8 and subType from slot 19 (zero-based) |
-| CSV family 14 | Calling time/serial/channel, calling_type, calling_id, calling_status, image/crypt/checksum and optional analysis/custom fields |
-| JSON object or JSON-encoded object | Retained as an object; control x-type values are not translated into alarms |
-| Other CSV family | channel_type and opaque raw_fields; no invented camera-alarm identity/code |
+| `ext` family (zero-based slots) | International EZVIZ | Mainland EZVIZ |
+| --- | --- | --- |
+| 1: alarm | Existing alarm keys, `customerType` (8) and `subType` (19) | Same, plus `alarmId` (10), `analysisType` (13), `analysisResult` (14) and `alarmFileId` (15) |
+| 2: leave message | Time (1), serial (2), channel (3), code (4), ID (5), optional length (6) and subtype (11) | Same |
+| 3: device update | Code (1), time (2), serial (3), channel (4, see below), numeric `subType` (6) | Same first four fields, numeric `subType` (5) and `calling_type` (7) |
+| 4: system message | Type (1), subtype (13), named `dev` and `type` in metadata (14) | Same type and subtype slots; positional `dev` and `smartType` in metadata (14) |
+| 14: call | `calling_type` (4), `calling_id` (5), `calling_status` (6), `analysis_type` (10), `custom_info` (15) | Same call fields, but `custom_info` is at 14 |
 
-Existing family-1 field aliases `resource_type` and `sequence_number` and the
-`EXT_FIELD_NAMES` tuple remain available. Their historical names do **not**
-establish their protocol meaning. The new aliases allow
-`normalize_intercom_event` to retain qualified unlock methods and ring subtypes.
-Call IDs are not alarm message IDs, and call type/status are not alarm codes.
-Family-14 notifications reach callbacks/cache but do not automatically produce a
-ring event or imply supported answer/hangup controls. Unknown call status values
-remain numeric and uninterpreted. Unknown CSV layouts intentionally no longer
-receive the incorrect family-1 schema.
+**Alarms.** Mainland aliases are added alongside the existing `file_id`,
+`is_dev_video`, `metadata` and `msgId` keys. For recognized intercom alarms,
+an existing ID takes precedence. If it is missing or empty, the mainland
+`alarmId` can supply the ID. A `file_id` alone is never an alarm ID.
+
+**Leave messages.** Family 2 retains `channel_type="2"` and `raw_fields`.
+With a serial of 1–32 ASCII letters or digits, a nonblank ID, a valid
+channel and a numeric code, it adds `time`, `device_serial`, `channel_no`,
+`leave_event_code` and `leave_id`. Empty or `-1` channels mean unknown
+(`-1`). Numeric `leave_length` and `subType` are optional. This is a
+message left on the device, not evidence of someone leaving, a doorbell
+press or a package delivery. The SDK does not fetch any media.
+
+**Device updates.** The serial is one slot later than in an alarm. Both
+layouts retain `channel_type="3"` and `raw_fields` and add `device_event_code`,
+`time`, `device_serial` and `channel_no` for valid messages. International
+Android accepts four fields and uses channel `-1` unless more than five
+fields remain after dropping trailing empty fields. The mainland layout
+requires a channel slot. Slot 5 can contain private customer or entrance
+data; never share it. It is not an international subtype, even if numeric.
+Valid families 2, 3 and 4 can replace the latest cached message for their
+device. If an outer `deviceSerial` disagrees, the callback still runs but
+the cache does not change.
+
+**Calls.** Use [`normalize_intercom_call`](intercom.md#call-updates) for
+family 14. Call IDs and statuses are not alarm IDs and codes. Neither a
+call nor a device update automatically creates a ring event.
+
+JSON objects and JSON-encoded objects stay objects. Unsupported CSV families,
+unrecognized device layouts and Beans View families 2, 3 and 4 retain only
+`channel_type` and `raw_fields`.
 
 Offline synthetic encrypted `/9000/1` frames exercise framing, decryption,
 notification decoding, cache, callback and intercom normalization together. They
@@ -414,6 +446,103 @@ identity, credential persistence, subscriptions and acknowledgement policy are
 unchanged. Native binary mobile messages are still framing-only and are not
 exposed by the decoded notification interface; their event semantics require
 separate evidence before implementation.
+
+### Family 4 system messages
+
+A system message is not a family-1 alarm or a JSON `devStatus` report. The SDK
+keeps `channel_type="4"` and the private `raw_fields` list. Slot 14 is
+`raw_fields[13]` because the list excludes the family. An empty final slot
+still counts toward the Python list length.
+
+With a numeric type and one valid embedded `dev` (1–32 ASCII letters or
+digits), the decoder adds `device_serial`, `system_event_code` (the original
+slot-1 alarm type) and, when numeric, `subType`. It splits slot 14 on `|`:
+
+- **Mainland:** Require `dev=` in the second segment. Read numeric
+  `smartType=` only from the fourth segment as `smart_type`.
+- **International:** Look up keys case-insensitively in any order. A numeric
+  `type=` is kept separately as `metadata_type`, not substituted for the
+  original code. Do not infer a mainland smart type.
+
+Missing, duplicate, misplaced or invalid device keys leave the CSV message
+opaque. A valid system message can replace the latest cached message for
+that device. An outer `deviceSerial` cannot supply a missing serial; if it
+contradicts the embedded one, the callback still runs but the MQTT client
+does not cache that message. Use the [summary](#summarizing-a-test-callback)
+to check attribution. No code here establishes a door opening, unlock
+method, bolt position or package detection.
+
+### Summarizing a test callback
+
+Run this at the start of your existing Python callback, before any event or
+device filters. Supply the target serial locally. Do not poll
+`messages_by_device` for a history: it retains only the latest callback
+with a serial per device.
+
+```python
+from time import monotonic
+
+from pyezvizapi.push.notifications import summarize_notification
+
+
+def make_observer(target_serial):
+    start = monotonic()
+
+    def on_event(payload):
+        summary = summarize_notification(payload, target_serial=target_serial)
+        print(round(monotonic() - start, 1), summary)
+
+    return on_event
+```
+
+Pass `make_observer(target_serial)` as `on_message_callback`. Note the elapsed
+time of each action after subscription succeeds. For a synthetic incoming
+call, the summary would be:
+
+```text
+{'target': 'match', 'channel_type': 14, 'calling_type': 0, 'calling_status': 1, 'analysis_type': 0, 'has_calling_id': True}
+```
+
+Only matching devices return event codes. A different device returns
+`other_device`; missing, invalid or conflicting serials return `unattributed`.
+The summary retains zero, limits codes to 0–65535 and reports ID presence
+rather than values. It excludes custom fields, family-3 subtype, URLs,
+timestamps and raw payloads. It does not change other logging or sanitize
+the standalone CLI's message file.
+
+For an unknown callback or object-valued report, opt in inside the observer:
+
+```python
+summary = summarize_notification(payload, target_serial=target_serial, include_structure=True)
+```
+
+- **Unattributed:** `reason` distinguishes a missing or non-object `ext`,
+  no serial in `ext`, an empty or invalid identifier, and conflicting
+  identifiers. `outer_serial_present` only indicates presence. A known
+  message family or `x-type` may be shown (otherwise `other`), along with
+  `opaque_tail_length` for raw fields (32 means 32 or more). No event codes
+  or property details are included. Never infer a device from timing.
+- **Families 1 and 2:** For a match, `include_structure=True` adds
+  `analysis_type` when the mainland alarm alias `analysisType` is present,
+  or `leave_event_code` and `subType` for a leave message. It omits the
+  analysis result, leave ID and length.
+- **Family 4:** For a match, `include_structure=True` adds
+  `system_event_code`, `subType`, `smart_type` and `metadata_type`.
+  Missing or out-of-range codes appear as `None`. For an unattributed
+  message with a valid numeric type and a slot 14, `has_system_metadata`,
+  `has_dev_key` and `has_smart_type_key` indicate presence only. They do
+  not mean the fields are valid or in the right position.
+- **Matching `devStatus`:** Check `version`, `has_domain`, `has_local_index`,
+  `lock_status_key` and `lock_feature` (the exact pair
+  `DoorLockCtrl/DoorLockStatus`). These are hints, not a property identity.
+  `value_type` and, on objects, `door_type`, `lock_type` and `signal_type`
+  describe JSON types, not values. `missing` and `null` are distinct.
+  For a [v3 lock status](#lock-status-reports) encoded as a JSON string,
+  `value_type` stays `string` while the member types describe its contents.
+- **Other device:** Still only `{"target": "other_device"}`.
+
+Share only summaries and relative order. Keep identifiers, exact times,
+property names outside the allowlist, values and full events private.
 
 ### Reading motion notifications
 
@@ -478,8 +607,9 @@ unknown key. It requires:
 - `ext["x-type"] == "devStatus"`, a nonblank string `key` and a present
   `value`. JSON null is a value (`event.value is None`), unlike a missing field.
   Lists and objects are copied. Numbers, strings and booleans are not coerced.
-- A `deviceSerial` of 1–32 ASCII letters or digits. If `device_serial` also
-  appears, the two must agree.
+- An `ext.deviceSerial` of 1–32 ASCII letters or digits. If `ext.device_serial`
+  or the outer `deviceSerial` appears, it must agree. Use the callback, not
+  the raw latest-message cache, to validate identity.
 - A string `localIndex` of 1–10 ASCII digits without leading zeros. The helper
   converts it to an integer channel. `"0"` is device-wide in the examples.
 - A nonblank string `domain` **if present**. A malformed domain cannot turn a
@@ -515,6 +645,31 @@ Three independent optional integer fields stay in wire units:
 Missing or mistyped metadata becomes `None`. Do not substitute one clock
 for another or assume they identify the instant a setting took effect.
 
+### Lock status reports
+
+Use `normalize_lock_status_event` from `pyezvizapi.push.notifications` on
+a decoded callback. It requires a [valid property](#reading-any-device-status-report)
+with explicit `version="v3"`, no domain, `key="lock_status"` and a value
+that is an object or a string encoding one JSON object. For string values
+the helper decodes one layer only, rejecting malformed JSON, duplicate
+keys and strings longer than 65,536 characters. The callback, cache and
+generic status event retain the original string. The helper returns a `LockStatusEvent` with `serial`, `channel` and three
+independent numeric codes: `door`, `lock` and `signal`.
+
+For example, a synthetic `value` of `{"door": "0", "signal": 7}` gives
+`door=0`, `lock=None`, `signal=7`. Integers and strings of 1–10 ASCII digits
+in the range 0–2147483647 are accepted, not booleans. Missing or invalid
+members are `None`; no usable members means no event. The helper never
+fills gaps from earlier reports. Use `normalize_device_status_event` for
+the original JSON types, unknown versions or domain-qualified features.
+
+**These codes do not establish open/closed, locked/unlocked or an unlock
+method.** To compare reports locally, group them by the same device,
+channel, domain and key. Compare each member independently during normal
+use. For a public report, assign A/B/C labels separately per member to
+represent equal values; mark missing members separately. Never post the
+codes themselves. A change in signal alone can change the whole object.
+
 ### Switch and defence reports
 
 For an unqualified `switch_<id>` key, `event.switch_id` is the numeric ID.
@@ -533,6 +688,78 @@ ID `98765`, channel `2` and the integer `0`. It is **not** a boolean report.
 All three expose `serial`, `channel` and `enabled`. Match both serial and
 channel before updating state. Defence is not a motion event or Do Not
 Disturb. A known switch ID establishes neither device capability nor delivery.
+
+### Counting delivery stages
+
+For missing callbacks, try `listener.get_push_diagnostics(include_delivery=True)`
+first. The usual health dictionary is unchanged unless you request its
+`delivery` entry. Each listener keeps fixed, in-memory integer totals from
+construction across reconnects and stop/start cycles. Reading returns a
+copy and does not reset the totals. No debug logging, message recording or
+additional subscription is needed. The counters contain no topics, identifiers,
+timestamps, message content or exception text.
+
+In a synchronous observer outside the callback, use the **same listener** for both reads.
+Wait until the subscription is ready and startup traffic has settled. Take
+snapshots during quiet gaps: a publish can be between stages at a snapshot,
+and health and counts are not a single atomic read.
+
+```python
+import time
+
+
+def delivery_snapshot(listener):
+    health = listener.get_push_diagnostics(include_delivery=True)
+    session = health["session"] or {}
+    if health["state"] != "connected" or not session.get("ready"):
+        raise RuntimeError("Listener not ready; use a new window")
+    return health["attempts"], health["delivery"]
+
+
+attempt, before = delivery_snapshot(listener)
+time.sleep(30)  # One window; never sleep in the callback or on an event loop.
+next_attempt, after = delivery_snapshot(listener)
+if attempt != next_attempt:
+    print("Reconnected; use a new window")
+else:
+    print({key: after[key] - before[key] for key in before})
+```
+
+Compare three separate windows of similar duration: idle, a known working
+event (for example one unanswered doorbell press), and the action for which
+only the phone notified. Allow delayed traffic to settle between windows.
+Count entry to your own callback **before** any queue or device filter.
+Share just the differences, whether the connection stayed ready and whether
+the app notified. The counts cover **all devices** on this listener and can
+include duplicates. Timing alone does not identify the sender. Note whether
+the phone showed a system notification, an in-app alert or only a history
+entry: [Android has separate delivery paths](channel99-evidence.md#phone-delivery-versus-channel-99).
+
+- `received` counts PUBLISH deliveries to Paho's message callback before
+  the SDK checks the session, size or envelope. Zero means no such delivery
+  here, not that the device or cloud sent nothing. It is not a count of
+  TCP packets, MQTT control packets or messages delivered to the phone.
+- `inactive` counts closed or superseded sessions, `oversized` counts
+  payloads over 65,536 bytes and `invalid_envelope` counts failures validating
+  the topic, ciphertext or envelope metadata.
+- `envelopes` is the sum of four routes: `control` (1000/1), `direct` (9000/1),
+  `binary` (9000, commands 0x6000–0x6fff) and `unhandled` (all other valid
+  routes). Only direct messages enter the notification decoder. `invalid_control`
+  and `invalid_binary` count malformed bodies **within** the respective routes.
+  Route counts do not prove an acknowledgment was received.
+- Within `direct`, `invalid_body` counts invalid JSON or non-object roots;
+  `decode_errors` counts later SDK decode failures such as malformed nested
+  JSON in `ext`. `decoded` counts successful notifications before caching
+  and dispatch, even if the family is unknown or no device matches.
+- `no_callback` counts decoded notifications without a configured callback.
+  `callback_attempts` counts SDK invocations, including those that raised
+  (`callback_errors`). An invocation does not prove the observer processed
+  the event. Compare it with your own entry count.
+
+If `unhandled` or `binary` rises repeatedly during an action, the
+[structure trace](#tracing-routes-without-logging-payloads) can distinguish
+the routes locally. Do not share logs. These diagnostics do not change
+rejection, retry or acknowledgment behavior.
 
 ### Tracing routes without logging payloads
 
@@ -556,6 +783,14 @@ keys, including domain-qualified keys, become `other`. Inspect the
 event locally to identify a new key. The logger omits topics, serials, raw
 values, message timestamps and request IDs. Do not enable general MQTT
 debug logging when collecting a redacted trace.
+
+If a status report appears missing, start after
+`listener.get_push_diagnostics()["state"]` becomes `"connected"`. Check the
+state and `attempts` count again at the end to spot reconnects. Compare the
+number of `notification family=devStatus` records with the number of
+`devStatus` callbacks **before** device filtering. This trace runs after
+decoding, before callback dispatch. A system message does not imply a
+corresponding property update. Share counts, not the logs.
 
 Binary messages under domain `9000`, commands `0x6000` through `0x6fff`,
 have a separate path. A 56-byte header declares two segment lengths; the

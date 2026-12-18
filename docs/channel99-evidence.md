@@ -5,6 +5,120 @@ not a list of supported models. For the public API, see
 [reading device status reports](channel99.md#reading-any-device-status-report).
 All offline replays use synthetic data.
 
+## Y3000FVX VideoLock
+
+**Observed on one mainland account.** In [issue #507](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7694987806)
+the SDK at `dbda7fe` received a target-matched family-14 call with type 0,
+status 1, analysis type 0 and a call ID after one unanswered press. The
+official app also notified. Neither client reported a separate package
+placement. That does not establish a dropped message or a package code.
+
+One property alternated A/B/A/B across an indoor opening, closing, facial
+unlock with opening, and closing again. Those letters compare **whole
+objects**. The actual key and changed members are unknown. Nearby callbacks
+without an attributable serial cannot be assigned to this lock by timing.
+
+In a [150-second test on `57598a5`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7737163328)
+the SDK delivered one unattributed family-4 callback with 14 tail fields
+and no `devStatus` callback. The app recorded an indoor opening. The older
+decoder left family 4 opaque, so the summary cannot tell us whether the
+last field was populated or which device sent the message. Neither the
+timing nor the field count establishes attribution.
+
+In a [later 150-second test on `25d5e0a`](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7768152775)
+the saved session stayed connected and ready on attempt 1. The background
+app notified for both an indoor opening and a facial unlock followed by
+opening. The SDK saw one matching baseline v3 `devStatus` with a string
+value, not a `lock_status` report, then no callback for either
+action. No family-4 message reached the observer. This neither validates
+the family-4 mapping nor distinguishes non-delivery from earlier processing.
+Compare [delivery counts](channel99.md#counting-delivery-stages) before
+drawing conclusions about the route.
+
+**Android reference, not a capture.** In mainland `com.videogo` 7.9.9.261119,
+`AnalyzePushMessageManager.createDevStatusAlarm` assigns subtype 2 for
+`lock_status` and reads `optString("value")`. `AlarmLogInfoEx.getEntranceValue`
+parses this text as a JSON object. International `com.ezviz` 7.6.9.1104
+does the same in `AnalyzePushMessageManager.b` and `AlarmLogInfoEx.g`.
+This accepts an object or a string containing one object. It does **not**
+make the unrelated baseline string a lock report. In both builds,
+`PushDeviceControl.handleDeviceStatusMessage` reads the members independently: `door` → `dlDoor`, `lock` → `dlLock` and `signal` →
+`dlSignal`. The latter names are stored fields, not additional push keys.
+VideoLock display logic depends on device capabilities and more than one
+code. The [lock status helper](channel99.md#lock-status-reports) extracts
+codes without choosing display states. The app also lists the v4 feature
+`DoorLockCtrl/DoorLockStatus`; its delivery and schema on this model remain
+unverified. Do not substitute the magnetic sensor's `DoorMagnetic/DoorStatus`.
+
+The general door-lock history screen labels `openType=4` as face and
+`openType=5` as indoor opening. The VideoLock-specific adapter does not
+explicitly label those two. They are not established Channel-99 event
+codes.
+
+### Phone delivery versus Channel 99
+
+Mainland `PushClientManager.getRegisterTokenJson` includes the long link
+(`PushChannel.LONGLINK` = 99) and can add another entry for a supported
+phone vendor with a token. `LongLinkPushClient.initialize` passes its data
+callback to `onEzPushReceiver`. Separately, `EzPushUtils.parseIntentFromSystemNotificationClick`
+reads `ext` from an Android intent. `LoadingActivity.handleSystemNotificationClick`
+can pass it to the same alarm parser without a new long-link delivery.
+International Android also has separate inputs: `FcmMessagingService` via
+`FcmPushClient`, and `LongLinkPushClient`, both reaching `onEzPushReceiver`.
+
+This establishes alternative app paths, **not** which one notified this
+phone or whether the server sent a copy to this SDK listener. Distinguish a
+system notification, an in-app alert and a history entry. Compare the
+[delivery counters](channel99.md#counting-delivery-stages) on the same
+listener; do not copy phone-vendor tokens or change registration.
+
+### Package watch
+
+The mainland `RevisionSetting` and `ModuleSmartApp` bundles check VideoLock
+`app_package_watch` (门前包裹看护). The area check reads
+`Video/UnattendedBaggage/UnattendedBaggageRuleParams` on index 1, directly
+or via `IntelligentAPP/QueryAppFunctionCfgs` in settings. The
+`notSetAreaShowDialog` check looks for an enabled `downSensor` rule with
+two region points differing in both X and Y. Otherwise the app warns
+that detection will not run without a detection area.
+
+If offered, check in the app whether package watch is active and the
+lower-camera area covers the drop location. No settings change, screenshot
+or coordinates are needed. This is a setup check, not a package alarm code
+or evidence about the reporter's settings.
+
+### Lock alarms and leave messages
+
+Mainland `AnalyzePushMessageManager.createAlarmLogInfo` reads the family-1
+alarm type at slot 4. `AlarmType.isDoorlockAlarm` groups `OPEN_DOOR_MSG`
+(10069), `NOT_HOME_MSG` (10070), `LOW_BATTERY` (10071),
+`ABNORMAL_OPEN_DOOR` (10072), `UNCLOSED` (10073), `HIJACK` (10074) and
+`PRY` (10075). Compare **family and code together**. A family-1
+`alert_type_code` is not a family-4 `system_event_code`, a physical state
+or an unlock method. No such mapping has been confirmed on this lock.
+
+Mainland `analyzLeaveMsg` and the international family-2 branch of
+`AnalyzePushMessageManager.b` agree on slots 1–6 and 11. Both access
+slot 5 after only a five-field length check. The SDK requires a nonblank
+ID there and keeps it separate from alarm and call IDs. See the
+[layouts](channel99.md#notification-decoding). No family-2 delivery has
+been confirmed on this lock.
+
+### System messages
+
+In `AnalyzePushMessageManager`, mainland `analysSystemMsgV2` extends
+`analyzSystemMsg`: slot 1 is the alarm type and slot 13 the subtype.
+Slot 14 can carry a serial and an analysis type. Android tests substrings
+then reads the second and fourth pipe-separated segments; the
+[SDK](channel99.md#family-4-system-messages) requires the exact keys in
+those positions. International `com.ezviz` 7.6.9.1104 instead builds a
+lowercase key map from slot 14, reading `dev` and a possible type override
+(`type`). The SDK rejects duplicate device keys rather than picking a winner.
+
+The Android receiver dispatches device status separately from system
+messages. The observed family-4 tail length alone is not evidence for
+`10069` or any other code.
+
 ## H9c
 
 ### Indicator light

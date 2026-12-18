@@ -7,6 +7,23 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Attribute [Channel-99 leave messages](docs/channel99.md#notification-decoding)
+  separately from calls and alarms. Accept JSON strings as well as objects
+  for v3 lock reports without changing the original property value.
+- Compare [Channel-99 delivery counts](docs/channel99.md#counting-delivery-stages)
+  with `get_push_diagnostics(include_delivery=True)`. Trace receipt, rejection,
+  routing, decoding and callback attempts without enabling debug logs or
+  exposing identifiers. The default health response is unchanged.
+- Decode [Channel-99 system messages](docs/channel99.md#family-4-system-messages)
+  with an embedded device serial. Keep ambiguous messages unattributed and
+  expose regional codes without inferring door or lock state.
+- Decode Channel-99 device updates and call fields by account region,
+  expose alarm ID aliases only on mainland accounts and support
+  [call status updates](docs/intercom.md#call-updates)
+  separately from alarms. Use the [callback summary](docs/channel99.md#summarizing-a-test-callback)
+  to compare event codes without sharing identifiers. Opt in to structural
+  diagnostics for unattributed callbacks and property shapes, and read
+  [v3 lock status codes](docs/channel99.md#lock-status-reports) independently.
 - Automatically save verified HEVC/AAC MP4s with opt-in [native motion recording](docs/native-motion.md).
   Match motion before or after the video request or explicitly choose request-only
   capture. Add private count-based retention, completion callbacks, automatic
@@ -45,8 +62,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   for password login, refresh and Channel-99 registration. Select the login form
   from the app's three rollout flags and support explicitly requested trusted-device
   codes in the Python API. A [live Y3000FVX test](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362)
-  confirmed explicit v3 login and Channel-99 callbacks. Doorbell and package
-  events remain unverified.
+  confirmed explicit v3 login and Channel-99 callbacks. A
+  [follow-up test](docs/channel99-evidence.md#y3000fvx-videolock) confirmed
+  saved-session reuse and a doorbell call. Package delivery remains unverified.
 - Capture a [single JPEG over the LAN](docs/media-saving.md#one-local-jpeg-without-a-stream)
   with `HcNetSdkPurePythonClient.capture_jpeg()`. No preview, cloud call, vendor
   library or optional media package is needed. Verified on Air Husky.
@@ -98,6 +116,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Keep conflicting leave and device update serials out of the latest-message
+  cache without suppressing callbacks.
+- Reject device status reports with a conflicting outer device serial when
+  normalizing properties, without dropping the raw callback.
 - Stop CLI account commands before login when their token file cannot be read
   as a nonempty JSON object; an unreadable snapshot is not a fresh login.
 

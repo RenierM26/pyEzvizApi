@@ -35,7 +35,7 @@ from tests.streaming.test_native_recording import (
     movie as movie,  # noqa: PLC0414
 )
 
-from . import test_cloud_recording as control, test_native_recording_server as wire
+from . import _native_peer as wire
 from ._camera import _send
 from ._ecdh_peer import authenticate, connect
 from ._native_peer import barrier, form, http, metadata, report, request, send
@@ -84,13 +84,13 @@ async def upload(server, peer, client, movie, *, confirm=True):
 
 
 async def enable(server, peer):
-    await _send(peer, "/1002/10", 80, control.report(0, 0), 1, "V2.0.0")
+    await _send(peer, "/1002/10", 80, wire.cloud_report(0, 0), 1, "V2.0.0")
     task = asyncio.create_task(server.set_cloud_recording_all_day(SERIAL, True))
-    seq = await control.command(peer, 1)
+    seq = await wire.recording_command(peer, 1)
     await _send(peer, "/1002/20289", seq, '{"result":0}', 2, "V2.0.0")
     await task
     assert server.state(SERIAL).cloud_recording == {0: False, 1: False}
-    await _send(peer, "/1002/10", 81, control.report(1, 1), 1, "V2.0.0")
+    await _send(peer, "/1002/10", 81, wire.cloud_report(1, 1), 1, "V2.0.0")
     assert server.state(SERIAL).cloud_recording == {0: True, 1: True}
 
 
@@ -614,6 +614,42 @@ def test_diagnostic_storage_is_exclusive_and_fails_closed(
     asyncio.run(asyncio.wait_for(run(), 10))
 
 
+@pytest.mark.parametrize("gap", [False, True])
+def test_diagnostic_index_uses_relative_slots_not_arrival_order(folder, gap):
+    snapshot: dict[str, bytes] = {}
+
+    async def run():
+        window = wire.new_window(folder)
+        wire.grant(window)
+        first = wire.BUCKET
+        last = first + (2 if gap else 1)
+        await wire.fill(window, last, blob=wire.BLOB + b"last")
+        await wire.fill(window, first, sequence=3, blob=wire.BLOB + b"first")
+        async with window.sealed(retain=True, save_diagnostic=snapshot.update) as source:
+            assert not gap
+            handoff = json.loads((source / "manifest.json").read_text())
+            assert [item["file"] for item in handoff["objects"]] == [
+                f"part-{bucket:012d}.bin" for bucket in (first, last)
+            ]
+            assert all("end_offset_ms" not in item for item in handoff["objects"])
+
+    # On discontinuity the diagnostic is saved before the normal seal refuses.
+    if gap:
+        with pytest.raises(native.DiscontinuousSet):
+            asyncio.run(run())
+    else:
+        asyncio.run(run())
+    names = ["part-000000000000.bin", f"part-{2 if gap else 1:012d}.bin"]
+    index = "diagnostic.json" if gap else "manifest.json"
+    assert list(snapshot) == [*names, index]
+    assert [snapshot[name] for name in names] == [wire.BLOB + b"first", wire.BLOB + b"last"]
+    info = json.loads(snapshot[index])
+    assert info["status"] == ("diagnostic-only" if gap else "matched-objects")
+    assert [item["file"] for item in info["objects"]] == names
+    assert [item["end_offset_ms"] for item in info["objects"]] == [4000, 14000 if gap else 9000]
+    assert not list(folder.glob(".pending-*"))
+
+
 def test_conversion_is_bounded_and_shutdown_drains(folder, contexts, monkeypatch, movie):
     client, tls = contexts
     active, release = threading.Event(), threading.Event()
@@ -740,7 +776,7 @@ def test_manual_callbacks_are_forwarded(folder, contexts):
             peer,
         ):
             await _send(peer, REPORT, 15, json.dumps(ALARM), 1)
-            await _send(peer, "/1002/10", 16, control.report(1, 1), 1, "V2.0.0")
+            await _send(peer, "/1002/10", 16, wire.cloud_report(1, 1), 1, "V2.0.0")
             assert events == [EVENT] and updates == [SERIAL, SERIAL]
             assert not server.native_upload_status().active and not list(folder.iterdir())
 

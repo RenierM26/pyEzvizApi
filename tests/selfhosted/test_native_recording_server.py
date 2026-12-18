@@ -4,22 +4,15 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import json
 import ssl
 import sys
-import time
-import zlib
 
 import pytest
 
 from pyezvizapi.selfhosted import (
-    DeviceCapability,
     DeviceCategory,
     DevicePolicy,
-    NativeRecordingServer,
     _native_upload as native,
-    codec,
 )
 from pyezvizapi.streaming.native_recording import inspect_native_recording, record_native_clip
 from tests.streaming._talk_tls import contexts as contexts  # noqa: PLC0414
@@ -32,78 +25,21 @@ from tests.streaming.test_native_recording import (
 from ._ecdh_peer import authenticate, connect
 from ._native_peer import (
     BOUNDARY,
-    ORIGIN,
     barrier,
+    camera_for,
     form,
     http,
     metadata,
+    offer,
+    post,
     report,
     request,
     send,
+    server_for,
 )
-from ._peer import CODE, SERIAL, FakePlug, _read, _start_server
+from ._peer import SERIAL, _start_server
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux receiver")
-RECEIVE = DevicePolicy(DeviceCategory.CAMERA, {DeviceCapability.RECEIVE_NATIVE_RECORDINGS})
-
-
-def server_for(tls, **changes):
-    if tls.minimum_version == ssl.TLSVersion.MINIMUM_SUPPORTED:
-        tls.minimum_version = ssl.TLSVersion.TLSv1_2
-    kwargs = dict(
-        host="127.0.0.1",
-        peer_address="127.0.0.1",
-        upload_origin=ORIGIN,
-        ssl_context=tls,
-        http_port=0,
-        lbs_port=0,
-        das_port=0,
-        policy=RECEIVE,
-        c1c_ecdh=True,
-    )
-    kwargs.update(changes)
-    return NativeRecordingServer(SERIAL, CODE, **kwargs)
-
-
-async def camera_for(server):
-    await _start_server(server)
-    camera = FakePlug(server.lbs_port)
-    await authenticate(camera)
-    assert await connect(camera) == 0
-    return camera
-
-
-async def post(server, client, packet, *, local_addr=None):
-    reader, writer = await asyncio.open_connection(
-        "127.0.0.1",
-        server.http_port,
-        ssl=client,
-        server_hostname="relay.fixture.invalid",
-        local_addr=local_addr,
-    )
-    try:
-        writer.write(packet)
-        await writer.drain()
-        return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 2)
-    finally:
-        writer.close()
-        await writer.wait_closed()
-
-
-async def offer(server, camera, *, now=None, sequence=1):
-    if now is None:
-        now = int(time.time() * 1000)
-        # Keep a full seven-slot synthetic grant even in the last seconds of an hour.
-        if now // 5000 % 720 > 713:
-            now -= 35000
-    await send(camera, native.QUERY, request(requestTime=now), sequence=sequence)
-    assert camera.reader and camera.session_key
-    first, body = await asyncio.wait_for(_read(camera.reader), 2)
-    pub = codec.decode_publish(first, body, camera.session_key)
-    assert pub.topic == f"/{SERIAL}/3000/20752" and pub.sequence == sequence
-    answer = json.loads(zlib.decompress(base64.b64decode(pub.body)))
-    assert answer["resultCode"] == 10000
-    return json.loads(answer["responseJson"]), now // 5000
 
 
 @pytest.mark.parametrize("version", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3])

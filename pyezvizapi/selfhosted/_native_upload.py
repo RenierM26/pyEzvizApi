@@ -22,13 +22,16 @@ import time
 from urllib.parse import urlsplit
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming._native_parts import MAX_PART, MAX_PARTS, MAX_SET
 from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
 
 HEADER = -1
-OBJECT = 4 * 1024**2
-TOTAL = 16 * 1024**2
+# The offline consumer must be able to read every size the receiver admits.
+OBJECT = MAX_PART
+TOTAL = MAX_SET
+MAX_FORM_BYTES = OBJECT + 8192
 TTL = 60
-MAX_SLOTS = 20
+MAX_SLOTS = MAX_PARTS
 GRANT_SLOTS = 7
 QUERY = "/3000/20751"
 REPORT = "/3000/20753"
@@ -156,7 +159,7 @@ def sync_dir(path):
 def parse_form(data, boundary):
     start = b"--" + boundary + b"\r\n"
     tail = b"\r\n--" + boundary + b"--\r\n"
-    check(data.startswith(start) and data.endswith(tail) and (len(data) <= OBJECT + 8192))
+    check(data.startswith(start) and data.endswith(tail) and (len(data) <= MAX_FORM_BYTES))
     parts = data[len(start) : -len(tail)].split(b"\r\n" + start, len(CALLBACK) + 2)
     check(len(parts) == len(CALLBACK) + 2)
     pairs = []
@@ -374,8 +377,10 @@ class UploadWindow:
             raise ReusedTicket("unavailable: pending")
         return slot
 
-    def name(self, slot):
-        return "init.bin" if slot.bucket == HEADER else f"part-{slot.bucket:012d}.bin"
+    def name(self, slot, *, relative_to=0):
+        if slot.bucket == HEADER:
+            return "init.bin"
+        return f"part-{slot.bucket - relative_to:012d}.bin"
 
     def validate(self, slot, m):
         if self.profile is None:
@@ -504,71 +509,79 @@ class UploadWindow:
             return "gap"
         return None
 
-    def _prepare(self, snapshot=None):
+    def _verified_part(self, slot, signature):
+        """Check the same bytes used for the diagnostic snapshot."""
+        path = self.private / self.name(slot)
+        st = path.lstat()
+        check(
+            stat.S_ISREG(st.st_mode)
+            and st.st_uid == os.getuid()
+            and not st.st_mode & 0o077
+            and st.st_nlink == 1
+            and st.st_size == slot.meta["filesize"],
+            "file",
+        )
+        data = path.read_bytes()
+        check(hashlib.sha256(data).hexdigest() == slot.digest, "integrity")
+        return data, inline_header(data, signature)
+
+    def _index(self, slots, *, diagnostic=False, issue=None):
+        """Build independent indexes; never rewrite the decoder's manifest in place."""
+        start = slots[0].meta["begintime"]
+        base = slots[0].bucket if diagnostic else 0
+        objects = []
+        for slot in slots:
+            item = dict(
+                file=self.name(slot, relative_to=base),
+                size=slot.meta["filesize"],
+                sha256=slot.digest,
+                report=slot.matched,
+                offset_ms=slot.meta["begintime"] - start,
+            )
+            if diagnostic:
+                item["end_offset_ms"] = slot.meta["endtime"] - start
+            objects.append(item)
+        index = dict(
+            schema=1,
+            status="diagnostic-only" if issue else "matched-objects",
+            complete_clip=False,
+            objects=objects,
+            span_ms=slots[-1].meta["endtime"] - start,
+            layout="inline-imkh",
+            tick_delta_ms=1000,
+        )
+        if issue:
+            index["issue"] = issue
+        return encode(index).encode()
+
+    def _prepare(self, diagnostic=False):
         slots = [s for k, s in sorted(self.slots.items()) if k >= 0 and s.meta]
         init = self.slots.get(HEADER)
-        check(init and slots and all(s.matched for s in slots), "unconfirmed")
-        if init is None or self.profile is None:
+        if init is None or self.profile is None or not slots or not all(s.matched for s in slots):
             raise Refuse("unconfirmed")
         check(init.meta is None and len(slots) >= 2 and self.profile[2] == 5, "inline profile")
         issue = self._discontinuity(slots)
-        if issue and snapshot is None:
+        if issue and not diagnostic:
             raise DiscontinuousSet(issue)
         check(all(s.meta["crypt"] == slots[0].meta["crypt"] for s in slots), "inline metadata")
-        objects = []
-        signature = None
-        for slot in slots:
-            name = self.name(slot)
-            p = self.private / name
-            st = p.lstat()
-            check(
-                stat.S_ISREG(st.st_mode)
-                and st.st_uid == os.getuid()
-                and (not st.st_mode & 0o077)
-                and (st.st_nlink == 1)
-                and (st.st_size == slot.meta["filesize"]),
-                "file",
-            )
-            data = p.read_bytes()
-            check(hashlib.sha256(data).hexdigest() == slot.digest, "integrity")
-            signature = inline_header(data, signature)
-            if snapshot is not None:
-                # Use only relative slot numbers, never an absolute camera clock.
-                relative = slot.bucket - slots[0].bucket
-                snapshot[f"part-{relative:012d}.bin"] = data
-            objects.append(
-                dict(
-                    file=name,
-                    size=st.st_size,
-                    sha256=slot.digest,
-                    report=slot.matched,
-                    offset_ms=slot.meta["begintime"] - slots[0].meta["begintime"],
-                )
-            )
         check(
-            sum(x["size"] for x in objects) == self.committed
-            and {p.name for p in self.private.iterdir()} == {x["file"] for x in objects},
+            sum(s.meta["filesize"] for s in slots) == self.committed
+            and {p.name for p in self.private.iterdir()} == {self.name(s) for s in slots},
             "object set",
         )
-        manifest = dict(
-            schema=1,
-            status="matched-objects",
-            complete_clip=False,
-            objects=objects,
-            span_ms=slots[-1].meta["endtime"] - slots[0].meta["begintime"],
-        )
-        manifest.update(layout="inline-imkh", tick_delta_ms=1000)
+        snapshot: dict[str, bytes] = {}
+        signature = None
+        for slot in slots:
+            data, signature = self._verified_part(slot, signature)
+            if diagnostic:
+                snapshot[self.name(slot, relative_to=slots[0].bucket)] = data
         if not issue:
-            exclusive(self.private / "manifest.json", encode(manifest).encode())
-        if snapshot is not None:
-            for obj, slot, label in zip(objects, slots, snapshot, strict=True):
-                obj["file"] = label
-                obj["end_offset_ms"] = slot.meta["endtime"] - slots[0].meta["begintime"]
-            if issue:
-                # Never give a discontinuous set a decoder-readable handoff.
-                manifest.update(status="diagnostic-only", issue=issue)
-            snapshot["diagnostic.json" if issue else "manifest.json"] = encode(manifest).encode()
-        return issue
+            exclusive(self.private / "manifest.json", self._index(slots))
+        if diagnostic:
+            # Keep the index last. Gaps never produce a decoder-readable handoff.
+            name = "diagnostic.json" if issue else "manifest.json"
+            snapshot[name] = self._index(slots, diagnostic=True, issue=issue)
+        return issue, snapshot
 
     @staticmethod
     async def _worker(fn, *args):
@@ -588,8 +601,7 @@ class UploadWindow:
             try:
                 if retain:
                     check(valid, "closed")
-                    snapshot: dict[str, bytes] | None = {} if save_diagnostic is not None else None
-                    issue = await self._worker(self._prepare, snapshot)
+                    issue, snapshot = await self._worker(self._prepare, save_diagnostic is not None)
                     check(self.clock() < self.deadline, "expired")
                     if save_diagnostic is not None:
                         await self._worker(save_diagnostic, snapshot)

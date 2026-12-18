@@ -12,9 +12,8 @@ import re
 import ssl
 
 from ._pictures import MAX_FORM_BYTES, AlarmPicture, PictureUpload
+from ._upload_http import multipart_headers
 
-_POST = b"POST / HTTP/1.1"
-HEADER_LIMIT = 8192
 HEADER_TIMEOUT = 4.0
 type Claim = Callable[[bytes], tuple[PictureUpload, str] | None]
 
@@ -53,47 +52,11 @@ class AlarmPictureListener:
             raise ValueError("Expected a picture callback and timezone")
 
 
-def _headers(packet: bytes, hostname: str) -> tuple[bytes, int]:
-    """Only HTTP/1.1 POST / with one explicit length. Never reuse the connection."""
-    line, *headers = packet[:-4].split(b"\r\n")
-    if line != _POST or len(packet) > HEADER_LIMIT:
-        raise ValueError("Invalid picture request")
-    fields: dict[bytes, bytes] = {}
-    for header in headers:
-        name, sep, value = header.partition(b":")
-        name = name.lower()
-        if (
-            not sep
-            or name in fields
-            or not re.fullmatch(rb"[a-z0-9-]+", name)
-            or not re.fullmatch(rb"[\x20-\x7e\t]*", value)
-        ):
-            raise ValueError("Invalid picture header")
-        fields[name] = value.strip()
-    host = hostname.lower().encode("ascii")
-    if fields.get(b"host", b"").lower() not in (host, host + b":443") or fields.keys() & {
-        b"transfer-encoding",
-        b"content-encoding",
-        b"expect",
-        b"authorization",
-        b"cookie",
-    }:
-        raise ValueError("Unsupported picture request")
-    size = fields.get(b"content-length", b"")
-    content = re.fullmatch(
-        rb"multipart/form-data; *boundary=([0-9A-Za-z._-]{1,70})",
-        fields.get(b"content-type", b""),
-    )
-    if not content or not re.fullmatch(rb"[1-9][0-9]{0,7}", size):
-        raise ValueError("Expected a sized multipart form")
-    return content[1], int(size)
-
-
 async def receive(reader: asyncio.StreamReader, hostname: str, claim: Claim) -> HTTPStatus:
     """Check the small first part before reading a potentially large file."""
     try:
         async with asyncio.timeout(HEADER_TIMEOUT):
-            boundary, size = _headers(await reader.readuntil(b"\r\n\r\n"), hostname)
+            boundary, size = multipart_headers(await reader.readuntil(b"\r\n\r\n"), hostname)
             if size > MAX_FORM_BYTES:
                 return HTTPStatus.REQUEST_ENTITY_TOO_LARGE
             prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="key"\r\n\r\n'

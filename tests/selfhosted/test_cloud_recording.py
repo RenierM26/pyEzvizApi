@@ -9,7 +9,6 @@ from typing import cast
 
 import pytest
 
-from pyezvizapi.push.longlink import codec as client
 from pyezvizapi.selfhosted import (
     DeviceCapability as Cap,
     DeviceCategory,
@@ -22,51 +21,10 @@ from pyezvizapi.selfhosted import (
 )
 
 from ._camera import _connect, _send
-from ._peer import CODE, SERIAL, FakePlug, _mqtt_string, _read, _run
+from ._native_peer import cloud_report as report, recording_command as command
+from ._peer import CODE, SERIAL, FakePlug, _run
 
 POLICY = DevicePolicy(DeviceCategory.CAMERA, {Cap.SET_CLOUD_RECORDING_ALL_DAY})
-
-
-def report(*bits: int, version: int = 0) -> str:
-    return json.dumps(
-        {
-            "BusiID": 3000,
-            "Version": version,
-            "Flag": 1,
-            "SPV": 2,
-            "Type": "Cloud",
-            "Value": [{"status": bit, "channel": ch} for ch, bit in enumerate(bits)],
-        }
-    )
-
-
-async def command(device: FakePlug, bit: int) -> int:
-    assert device.reader and device.session_key
-    first, payload = await _read(device.reader)
-    assert first == 0x30
-    prefix = _mqtt_string(f"/{SERIAL}/1002/20288".encode())
-    assert payload.startswith(prefix)
-    plain = client.decrypt(device.session_key, payload[len(prefix) :])
-    size = int.from_bytes(plain[:2], "big")
-    meta = json.loads(plain[2 : 2 + size])
-    seq = meta.pop("Seq")
-    assert type(seq) is int
-    assert meta == {"CmdVer": "2.0", "isCrypto": 0, "Compress": ""}
-    assert json.loads(plain[2 + size :]) == {
-        "BusiID": 3000,
-        "Data": {
-            "Cloud": [
-                {
-                    "recordPlan": {"items": [{"off": "00:00", "on": "00:00"}]},
-                    "channel": 1,
-                    "planStatus": 3,
-                    "status": bit,
-                }
-            ],
-            "TypeList": [],
-        },
-    }
-    return seq
 
 
 @pytest.mark.parametrize("enabled", [False, True])

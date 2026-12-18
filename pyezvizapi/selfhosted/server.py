@@ -49,6 +49,7 @@ from ._session import (
 )
 from ._settings import DevicePlan, MotionDetectionArea
 from ._state import DeviceState, MutableDeviceState
+from ._upload_http import HEADER_LIMIT
 
 __all__ = [
     "COMMAND_TIMEOUT",
@@ -221,7 +222,7 @@ class SelfHostedServer:
                         self._picture_client,
                         pictures.host,
                         pictures.port,
-                        limit=_picture_http.HEADER_LIMIT,
+                        limit=HEADER_LIMIT,
                         ssl=pictures.ssl_context,
                         ssl_handshake_timeout=_picture_http.HEADER_TIMEOUT
                         if pictures.ssl_context

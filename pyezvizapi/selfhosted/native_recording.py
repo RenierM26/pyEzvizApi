@@ -23,7 +23,7 @@ from pyezvizapi.devices.camera_events import CameraEvent
 from . import codec
 from ._native_motion import MotionCoordinator, NativeMotionConfig
 from ._native_upload import (
-    OBJECT,
+    MAX_FORM_BYTES,
     QUERY,
     REPORT,
     TTL,
@@ -35,9 +35,9 @@ from ._native_upload import (
     check,
     validate_origin,
 )
-from ._picture_http import HEADER_LIMIT, _headers
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._session import Connection, Session
+from ._upload_http import HEADER_LIMIT, multipart_headers
 from .server import DEFAULT_DAS_PORT, DEFAULT_LBS_PORT, SelfHostedServer
 
 __all__ = ["NativeRecordingServer", "NativeUploadStatus"]
@@ -65,6 +65,9 @@ _FAILURE_STAGES = frozenset(
         "stopped",
     }
 )
+
+
+_REQUESTS_PER_CONNECTION = 24
 
 
 @dataclass(slots=True)
@@ -496,16 +499,8 @@ class NativeRecordingServer(SelfHostedServer):
         self, reader: asyncio.StreamReader, window: UploadWindow, progress: _RequestProgress
     ) -> None:
         head = await reader.readuntil(b"\r\n\r\n")
-        boundary, size = _headers(head, window.authority)
-        allowed = {window.authority.lower().encode("ascii")}
-        if ":" not in window.authority:
-            allowed.add(window.authority.lower().encode("ascii") + b":443")
-        host = next(
-            line.partition(b":")[2].strip().lower()
-            for line in head.split(b"\r\n")
-            if line.lower().startswith(b"host:")
-        )
-        check(host in allowed and size <= OBJECT + 8192, "HTTP size or host")
+        boundary, size = multipart_headers(head, window.authority)
+        check(size <= MAX_FORM_BYTES, "HTTP size")
         prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
         check(size > len(prefix) + 29, "HTTP form")
         progress.stage = "ticket"
@@ -549,7 +544,7 @@ class NativeRecordingServer(SelfHostedServer):
         self._writers.add(writer)
         try:
             # Firmware may reuse an HTTPS connection. Never allow unbounded keepalive.
-            for request_number in range(24):
+            for request_number in range(_REQUESTS_PER_CONNECTION):
                 progress = _RequestProgress()
                 try:
                     window = self._active()
@@ -561,7 +556,6 @@ class NativeRecordingServer(SelfHostedServer):
                     asyncio.IncompleteReadError,
                     asyncio.LimitOverrunError,
                     OSError,
-                    StopIteration,
                 ) as error:
                     # A peer can close after a successful keep-alive response
                     # without starting another request. A partial header or a
@@ -583,7 +577,7 @@ class NativeRecordingServer(SelfHostedServer):
                         )
                         await writer.drain()
                     break
-                closing = request_number == 23
+                closing = request_number + 1 == _REQUESTS_PER_CONNECTION
                 writer.write(
                     b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: "
                     + (b"close" if closing else b"keep-alive")

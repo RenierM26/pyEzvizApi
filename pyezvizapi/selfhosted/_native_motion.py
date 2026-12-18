@@ -27,6 +27,7 @@ from ._native_upload import TTL, Refuse, UploadWindow, private_dir
 _LOGGER = logging.getLogger(__name__)
 # Leave time for the receiver to seal the set before its non-extendable expiry.
 _LIMIT = TTL - 5
+EndReason = Literal["idle", "limit"]
 Source = Literal["upload_request", "alarm_report", "native_request"]
 
 
@@ -38,6 +39,7 @@ class NativeMotionClip:
     requested_at: datetime
     source: Source
     info: NativeRecordingInfo
+    end_reason: EndReason = "idle"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -128,6 +130,7 @@ class Capture:
             "native_request" if config.trigger == "native_request" else None
         )
         self.finish = finish
+        self.end_reason: EndReason | None = None
         self.timer: asyncio.TimerHandle | None = None
 
     def match(self, when: float, source: Source) -> None:
@@ -163,6 +166,11 @@ class Capture:
         if loop.time() < deadline:
             self.timer = loop.call_at(deadline, self._due, deadline)
         else:
+            # Take the decision before detaching writers: an in-flight part
+            # must not become eligible just because teardown finished its I/O.
+            if self.ready():
+                idle_at = self.last + self.config.idle_seconds
+                self.end_reason = "idle" if idle_at <= deadline else "limit"
             self.finish()
 
     def cancel(self) -> None:
@@ -171,16 +179,16 @@ class Capture:
             self.timer = None
 
     async def close(self, store: _NativeStore) -> NativeMotionClip | None:
-        quiet = asyncio.get_running_loop().time() >= self.last + self.config.idle_seconds
-        retain = self.ready() and quiet
+        reason = self.end_reason
+        retain = reason is not None and self.ready()
         async with self.window.sealed(retain=retain) as source:
-            if not retain or self.source is None:
+            if not retain or self.source is None or reason is None:
                 return None
             # The server shields this whole operation and drains it on stop.
             path, info = await asyncio.to_thread(
                 store.convert, source, self.config.media_key, self.requested_at
             )
-            return NativeMotionClip(path, self.requested_at, self.source, info)
+            return NativeMotionClip(path, self.requested_at, self.source, info, reason)
 
 
 class MotionCoordinator:

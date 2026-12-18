@@ -67,8 +67,8 @@ def _generate(input_spec: str, *args: str) -> bytes:
     ).stdout
 
 
-def _movie(*, five_parts: bool = False) -> list[bytes]:
-    duration = 19 if five_parts else 4
+def _movie(*, part_count: int = 2) -> list[bytes]:
+    duration, audio_blocks = {2: (4, 55), 5: (19, 290), 12: (54, 834)}[part_count]
     raw = _generate(
         f"testsrc2=size=160x128:rate=10:duration={duration}",
         "-c:v",
@@ -104,12 +104,12 @@ def _movie(*, five_parts: bool = False) -> list[bytes]:
         "adts",
     )
     packets = [(i * 9000, 0xE0, au) for i, au in enumerate(v)]
-    for i in range(290 if five_parts else 55):
+    for i in range(audio_blocks):
         length = ((a[3] & 3) << 11) | (a[4] << 3) | (a[5] >> 5)
         au, a = a[:length], a[length:]
         time = 7446 + i * 5760 + (28800 if i >= 25 else 0)
         packets.append((time, 0xC0, au[:7] + _fixture_blocks(au[7:])))
-    starts = [0, 2, 7, 12, 17] if five_parts else [0, 2]
+    starts = [0, *range(2, duration, 5)]
     parts = [bytearray(_HEADER) for _ in starts]
     for t, sid, payload in sorted(packets):
         out = parts[sum(t >= start * 90000 for start in starts) - 1]
@@ -346,7 +346,7 @@ def test_failures_never_publish(
 
 def test_five_parts_preserve_the_shared_clock(media_support: None, tmp_path: Path) -> None:
     source = tmp_path / "event"
-    _save(source, _movie(five_parts=True))
+    _save(source, _movie(part_count=5))
     info = record_native_clip(source, media_key=_KEY)
     assert (info.parts, info.video_points, info.audio_blocks) == (5, 190, 290)
     assert info.audio_gaps_seconds == (0.32,)

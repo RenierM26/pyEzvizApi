@@ -66,7 +66,10 @@ def read_config(path: Path) -> dict[str, Any]:
 
 def completed(clip: NativeMotionClip) -> None:
     # Do not print paths or device identifiers. This event runs on the server loop.
-    print(f"Verified MP4: {clip.info.parts} parts, {clip.info.mp4_bytes} bytes", flush=True)
+    print(
+        f"Verified MP4 ({clip.end_reason}): {clip.info.parts} parts, {clip.info.mp4_bytes} bytes",
+        flush=True,
+    )
 
 
 def make_server(

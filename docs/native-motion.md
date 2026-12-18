@@ -97,9 +97,15 @@ already being finalized.
   new grant, part or confirmation activity, the server closes the window.
   There is **no** camera end marker. Choose an idle interval longer than the
   expected gap between five-second parts. A late part can be missed; nearby
-  events may share a set. A 55-second cutoff reserves time for sealing before
-  receiver expiry. Incomplete, still-busy or non-quiet sets are discarded.
-  Both timing options must be positive and less than 55 seconds.
+  events may share a set. Both timing options must be positive and less than
+  55 seconds.
+- At **55 seconds** the recorder closes admission even if uploads have not
+  gone quiet. A ready set can be saved as a bounded segment, not proof that
+  the event ended. Unused destinations are not missing confirmations. The
+  recorder still discards sets with a pending upload or write, a missing
+  confirmation, a gap, fewer than two parts or a missing required motion hint.
+  Integrity and decoded-media checks still apply. This does not extend the
+  60-second ticket lifetime or guarantee gapless recording across windows.
 - Replacing or losing the authenticated connection discards unsealed work,
   clears pending observations and requires fresh authentication. The next
   eligible request automatically opens a new window. No command is replayed.
@@ -125,7 +131,7 @@ from pyezvizapi.selfhosted import NativeMotionClip, NativeMotionConfig
 
 def completed(clip: NativeMotionClip) -> None:
     # clip.path is private. Never include it in a shared diagnostic.
-    print(clip.source, clip.info.parts, clip.info.verified_size)
+    print(clip.source, clip.end_reason, clip.info.parts, clip.info.verified_size)
 
 
 def recorder_options(private_directory, media_key):
@@ -136,7 +142,9 @@ def recorder_options(private_directory, media_key):
 
 `on_clip` receives the path, first-grant receipt time in UTC (`requested_at`),
 source (`upload_request`, `alarm_report` or `native_request`) and verified
-`NativeRecordingInfo`. `on_error` receives a fixed reason: `incomplete`,
+`NativeRecordingInfo`. Its `end_reason` is `"idle"` after the configured quiet
+interval or `"limit"` when the hard cutoff came first. Either may cover only
+part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or
 `stopped` (admission halted; inspect storage privately before restarting).
 A storage error after linking can leave a valid file even without a callback.

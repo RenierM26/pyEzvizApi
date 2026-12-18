@@ -487,7 +487,17 @@ class NativeRecordingServer(SelfHostedServer):
                     asyncio.LimitOverrunError,
                     OSError,
                     StopIteration,
-                ):
+                ) as error:
+                    # A peer can close after a successful keep-alive response
+                    # without starting another request. A partial header or a
+                    # truncated readexactly() body is still a refusal.
+                    if (
+                        request_number
+                        and isinstance(error, asyncio.IncompleteReadError)
+                        and error.expected is None
+                        and not error.partial
+                    ):
+                        break
                     self._refused += 1
                     if not writer.is_closing():
                         writer.write(

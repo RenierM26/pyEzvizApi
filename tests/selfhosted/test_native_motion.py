@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import sys
 import threading
+import time
 
 import pytest
 
@@ -27,6 +28,7 @@ from pyezvizapi.selfhosted import (
 from tests.streaming._talk_tls import contexts as contexts  # noqa: PLC0414
 from tests.streaming.test_native_recording import (
     _KEY,
+    _movie,
     media_support as media_support,  # noqa: PLC0414
     movie as movie,  # noqa: PLC0414
 )
@@ -117,6 +119,7 @@ def test_one_session_command_motion_and_verified_clip(folder, contexts, movie, e
                 await _send(peer, REPORT, 83, json.dumps(ALARM), 1)
             clip = await done.get()
             assert events == ([HINT] if early else [EVENT])
+            assert clip.end_reason == "idle"
             assert clip.source == events[0].source
             assert clip.info.verified_size == (160, 128)
             assert (clip.info.video_points, clip.info.audio_blocks) == (40, 55)
@@ -171,9 +174,111 @@ def test_native_request_only_rearms_and_prunes_only_own_clips(folder, contexts, 
     asyncio.run(asyncio.wait_for(run(), 15))
 
 
+def test_two_grants_finish_at_limit_without_waiting_for_idle(folder, contexts, media_support):
+    """An unused ticket is not a missing confirmation. Keep the verified segment."""
+    client, tls = contexts
+    movie = _movie(part_count=12)
+    done: list[NativeMotionClip] = []
+    errors: list[str] = []
+
+    async def run():
+        settings = config(
+            folder,
+            trigger="native_request",
+            idle_seconds=10,
+            on_clip=done.append,
+            on_error=errors.append,
+        )
+        async with running(tls, settings) as (server, peer):
+            first = int(time.time()) // 5
+            if first % 720 > 707:
+                first -= 13  # Do not cross an hour in either grant.
+            for seq, offset, start, end in [(1, 0, 0, 7), (20, 6, 7, 12)]:
+                # The second request overlaps one confirmed slot.
+                reply, _ = await wire.offer(server, peer, now=(first + offset) * 5000, sequence=seq)
+                for i, blob in enumerate(movie[start:end]):
+                    slot = reply["uploadVideoUrlInfos"][i]
+                    bucket = first + start + i
+                    assert slot["index"] == bucket % 720
+                    meta = metadata(server._window, bucket, blob)
+                    data = form(slot["fields"]["ticket"], meta, blob)
+                    assert (await wire.post(server, client, http(data))).startswith(
+                        b"HTTP/1.1 200 "
+                    )
+                    await send(peer, native.REPORT, report(meta), sequence=seq + i + 1)
+                await barrier(peer)
+            status = server.native_upload_status()
+            assert status.uploaded_parts == status.confirmed_parts == 12
+            assert len(server._window.slots) == 14  # 13 data slots plus one header.
+            capture = server._motion.capture
+            now = asyncio.get_running_loop().time()
+            # Simulate activity five seconds before the 55-second hard boundary.
+            capture.first, capture.last = now - 55, now - 5
+            capture.schedule()
+            await drained(server)
+            assert not errors and len(done) == 1
+            clip = done[0]
+            assert clip.end_reason == "limit" and clip.source == "native_request"
+            assert (clip.info.parts, clip.info.video_points, clip.info.audio_blocks) == (
+                12,
+                540,
+                834,
+            )
+            assert clip.info.verified_size == (160, 128)
+            assert clip.path.stat().st_size == clip.info.mp4_bytes > 0
+            assert not any(path.is_dir() for path in folder.iterdir())
+            assert server.native_upload_status().refused_requests == 0
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
 async def drained(server):
     while server.native_upload_status().active or (server._cleanup and not server._cleanup.done()):
         await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize("case", ["unconfirmed", "incoming", "reserved", "gap", "no_motion"])
+def test_limit_does_not_rescue_ineligible_sets(folder, contexts, movie, case):
+    client, tls = contexts
+    done: list[NativeMotionClip] = []
+    errors: list[str] = []
+
+    async def run():
+        settings = config(
+            folder,
+            trigger="motion" if case == "no_motion" else "native_request",
+            on_clip=done.append,
+            on_error=errors.append,
+            idle_seconds=10,
+            match_seconds=30,
+        )
+        async with running(tls, settings) as (server, peer):
+            await upload(server, peer, client, movie, confirm=case != "unconfirmed")
+            capture = server._motion.capture
+            window = capture.window
+            if case in ("incoming", "reserved"):
+                setattr(window, case, 1)
+            if case == "gap":
+                first = next(slot for slot in window.slots.values() if slot.meta)
+                first.meta["endtime"] -= 1000
+            now = asyncio.get_running_loop().time()
+            capture.first, capture.last = now - 55, now - 5
+            capture.schedule()
+            if case in ("incoming", "reserved"):
+                # Resolve the outstanding I/O after the decision but before
+                # the background cleanup task runs. A busy set stays ineligible.
+                deadline = capture.timer.when()
+                capture.cancel()
+                capture._due(deadline)
+                setattr(window, case, 0)
+            await drained(server)
+            assert not done and not any(p.is_dir() or p.suffix == ".mp4" for p in folder.iterdir())
+            if case == "no_motion":
+                assert not errors
+            else:
+                assert errors == (["rejected"] if case == "gap" else ["incomplete"])
+
+    asyncio.run(asyncio.wait_for(run(), 10))
 
 
 @pytest.mark.parametrize("case", ["absent", "other_channel", "old", "replacement", "used"])

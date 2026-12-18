@@ -5,7 +5,11 @@ recording parts. It is separate from [local motion clips](motion-clips.md),
 [alarm JPEG reception](selfhosted.md#receiving-original-alarm-pictures) and
 [offline HEVC/AAC conversion](native-recording.md).
 
-`NativeRecordingServer` is an opt-in `SelfHostedServer` subclass. It does not
+For **automatic capture and conversion**, see [native motion recording](native-motion.md).
+This page describes manual operation (`motion=None`). Only the explicit
+`NativeMotionConfig` option enables automatic admission, rearming and MP4 retention.
+
+`NativeRecordingServer` is an opt-in `SelfHostedServer` subclass. By default it does not
 change DNS, routes, firewall rules, cloud accounts or subscriptions; discover
 credentials; reboot a camera; enable recording; or decode media. Starting it
 does not admit uploads. Existing server defaults and presets are unchanged.
@@ -96,7 +100,7 @@ port must also appear in the origin and be supported by the camera.
 `open_native_recording()` binds its single-use window to the **current
 authenticated DAS connection**. Replacing or losing that connection, removing
 the device, stopping the server or reaching the 60-second deadline closes
-admission and discards pending parts. There is no automatic rearming.
+admission and discards pending parts. In manual mode there is no automatic rearming.
 A subsequent window requires another explicit call.
 
 `finish_native_recording()` discards by default. With `retain=True`, called

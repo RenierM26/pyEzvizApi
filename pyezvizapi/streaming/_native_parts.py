@@ -149,16 +149,20 @@ def publish(target: Path, data: bytes) -> None:
     """Publish to a new name only. A concurrent winner is never replaced."""
     require(target.suffix == ".mp4", "Expected a new .mp4 file")
     with _directory(target.parent) as folder:
-        tmp = ".native-" + secrets.token_hex(16)
-        fd = os.open(
-            tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder
-        )
-        try:
-            with os.fdopen(fd, "wb") as out:
-                out.write(data)
-                out.flush()
-                os.fsync(out.fileno())
-            os.link(tmp, target.name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
-        finally:
-            os.unlink(tmp, dir_fd=folder)
-        os.fsync(folder)
+        publish_at(folder, target.name, data)
+
+
+def publish_at(folder: int, name: str, data: bytes) -> None:
+    """Publish a verified MP4 relative to a pinned, private directory descriptor."""
+    require(Path(name).name == name and name.endswith(".mp4"), "Expected a local .mp4 name")
+    tmp = ".native-" + secrets.token_hex(16)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.link(tmp, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+    finally:
+        os.unlink(tmp, dir_fd=folder)
+    os.fsync(folder)

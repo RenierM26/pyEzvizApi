@@ -8,7 +8,8 @@ If you have a motion event and an authorized LAN feed instead, use
 [local motion clips](motion-clips.md). That recorder saves video only.
 The motion callback and default [self-hosted server](selfhosted.md) do not
 produce this set. The separately opted-in [native receiver](native-upload.md)
-can create the closed handoff; receiving and conversion remain independent.
+can create the closed handoff. To join reception, verification and private
+MP4 retention automatically, use the [native motion recorder](native-motion.md).
 
 ## Check a recording before saving it
 

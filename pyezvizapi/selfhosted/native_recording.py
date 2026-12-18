@@ -1,6 +1,7 @@
 """Opt-in, single-camera HTTPS receiver for bounded native recording sets.
 
-No DNS configuration, camera activation, credential lookup or media decoding.
+No DNS configuration, camera activation or credential lookup. Optional motion
+configuration enables bounded uploads and offline media verification.
 The operator supplies a trusted LAN route, TLS context and private storage.
 """
 
@@ -17,7 +18,10 @@ import ssl
 import sys
 import zlib
 
+from pyezvizapi.devices.camera_events import CameraEvent
+
 from . import codec
+from ._native_motion import MotionCoordinator, NativeMotionConfig
 from ._native_upload import OBJECT, QUERY, REPORT, TTL, Refuse, UploadWindow, check, validate_origin
 from ._picture_http import HEADER_LIMIT, _headers
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
@@ -50,9 +54,11 @@ class NativeRecordingServer(SelfHostedServer):
     """One registered camera and a direct TLS upload listener on a trusted LAN.
 
     Requires an explicit RECEIVE_NATIVE_RECORDINGS camera policy. Starting the
-    server does not admit media: call open_native_recording on an authenticated
-    connection, then finish_native_recording before the 60-second expiry.
-    Each call opens at most one 16 MiB set. There is no automatic rearming.
+    server with the default motion=None does not admit media: call
+    open_native_recording on an authenticated connection and finish before
+    the 60-second expiry.
+    Each call opens at most one 16 MiB set. For automatic capture and private
+    MP4 publication instead, explicitly supply a NativeMotionConfig.
     C1C ECDH compatibility is a separate explicit opt-in.
     """
 
@@ -71,6 +77,9 @@ class NativeRecordingServer(SelfHostedServer):
         das_port: int = DEFAULT_DAS_PORT,
         c1c_ecdh: bool = False,
         on_connection: Callable[[str, bool], None] | None = None,
+        on_event: Callable[[CameraEvent], None] | None = None,
+        on_update: Callable[[str], None] | None = None,
+        motion: NativeMotionConfig | None = None,
     ) -> None:
         if not sys.platform.startswith("linux"):
             raise ValueError("Native recording reception currently requires Linux")
@@ -103,6 +112,16 @@ class NativeRecordingServer(SelfHostedServer):
         self._cleanup: asyncio.Task[Path | None] | None = None
         self._http_writers: set[asyncio.StreamWriter] = set()
         self._refused = 0
+        if motion is not None and not isinstance(motion, NativeMotionConfig):
+            raise ValueError("Expected explicit native motion configuration")
+        self._motion = MotionCoordinator(motion, self._finish_motion) if motion else None
+
+        def observe(event: CameraEvent) -> None:
+            if self._motion and event.serial == self._serial:
+                self._motion.observe(event)
+            if on_event is not None:
+                on_event(event)
+
         super().__init__(
             {subserial: verification_code},
             host=host,
@@ -112,13 +131,17 @@ class NativeRecordingServer(SelfHostedServer):
             profiles={subserial: policy},
             ecdh_devices=frozenset({subserial}) if c1c_ecdh else frozenset(),
             on_connection=on_connection,
+            on_event=observe if self._motion else on_event,
+            on_update=on_update,
         )
 
     async def start(self) -> None:
         if self._native_listener is not None:
             raise ValueError("Native listener already started")
-        await super().start()
+        if self._motion:
+            self._motion.start()
         try:
+            await super().start()
             self._native_listener = await asyncio.start_server(
                 self._native_client,
                 self.host,
@@ -129,7 +152,7 @@ class NativeRecordingServer(SelfHostedServer):
             )
             self.http_port = self._native_listener.sockets[0].getsockname()[1]
         except BaseException:
-            await super().stop()
+            await self.stop()
             raise
 
     def _source(self, writer: asyncio.StreamWriter) -> bool:
@@ -150,7 +173,7 @@ class NativeRecordingServer(SelfHostedServer):
 
     def _connection_changed(self, subserial: str, connected: bool) -> None:
         if subserial == self._serial:
-            self._revoke_native()
+            self._revoke_native(new_link=True)
         super()._connection_changed(subserial, connected)
 
     def _active(self) -> UploadWindow:
@@ -181,6 +204,11 @@ class NativeRecordingServer(SelfHostedServer):
         reply, four grants, twenty slots and 16 MiB can be admitted. No camera
         command is sent. The supported receive profile is five-second inline IMKH.
         """
+        if self._motion:
+            raise ValueError("Automatic capture owns the native window")
+        self._open_window(parent)
+
+    def _open_window(self, parent: Path) -> None:
         if self._window is not None or (self._cleanup is not None and not self._cleanup.done()):
             raise ValueError("A native window is already active or closing")
         if self._cleanup is not None:
@@ -199,12 +227,16 @@ class NativeRecordingServer(SelfHostedServer):
         if not isinstance(session.profile, DevicePolicy):
             raise ValueError("Native reception requires an explicit camera policy")
         session.profile.require(DeviceCapability.RECEIVE_NATIVE_RECORDINGS)
-        self._window = UploadWindow(
+        window = UploadWindow(
             parent,
             self._serial,
             session.device_id,
             self._origin,
+            recent=self._motion.recent if self._motion else (),
         )
+        if self._motion is None:
+            _ = window.private
+        self._window = window
         self._owner = session.connection
         self._refused = 0
         self._timer = asyncio.get_running_loop().call_later(TTL, self._revoke_native)
@@ -237,7 +269,9 @@ class NativeRecordingServer(SelfHostedServer):
         if not task.cancelled():
             task.exception()
 
-    def _revoke_native(self) -> None:
+    def _revoke_native(self, *, new_link: bool = False) -> None:
+        if self._motion:
+            self._motion.reset(new_link=new_link)
         window = self._detach_native()
         if window is not None:
             window.revoke()
@@ -252,6 +286,11 @@ class NativeRecordingServer(SelfHostedServer):
         Once closing starts, cancellation waits for atomic retention/discard to
         finish; it cannot interrupt filesystem cleanup.
         """
+        if self._motion:
+            raise ValueError("Automatic capture owns the native window")
+        return await self._finish_window(retain)
+
+    async def _finish_window(self, retain: bool) -> Path | None:
         if type(retain) is not bool:
             raise ValueError("Expected a boolean retention choice")
         if retain:
@@ -272,15 +311,89 @@ class NativeRecordingServer(SelfHostedServer):
             if task.done() and self._cleanup is task:
                 self._cleanup = None
 
+    def _finish_motion(self) -> None:
+        motion = self._motion
+        if motion is None or motion.capture is None:
+            return
+        try:
+            window = self._active()
+        except Refuse:
+            self._revoke_native()
+            return
+        capture = motion.capture
+        if window is not capture.window:
+            return
+        motion.reset()
+        self._detach_native()
+        self._cleanup = asyncio.create_task(motion.complete(capture))
+        self._cleanup.add_done_callback(self._observe_cleanup)
+
     async def stop(self) -> None:
-        listener, self._native_listener = self._native_listener, None
+        """Revoke pending admission and drain already sealed work before unlocking."""
+        self._closing = True
+        listener = self._native_listener
         if listener is not None:
             listener.close()
-            await listener.wait_closed()
+        self._revoke_native()
         try:
-            await self.finish_native_recording()
+            await self._finish_window(False)
         finally:
+            if self._motion:
+                self._motion.stop()
+            self._native_listener = None
             await super().stop()
+            if listener is not None:
+                await listener.wait_closed()
+
+    def _admit(
+        self, session: Session, publish: codec.DevicePublish, writer: asyncio.StreamWriter
+    ) -> str | None:
+        motion = self._motion
+        opening = motion is not None and self._window is None
+        check(
+            session.state.subserial == self._serial
+            and session.connection is not None
+            and session.connection.writer is writer
+            and not writer.is_closing(),
+            "native connection changed",
+        )
+        if motion and opening:
+            check(
+                publish.topic == QUERY
+                and self._native_listener is not None
+                and not self._closing
+                and not motion.failed
+                and (self._cleanup is None or self._cleanup.done()),
+                "not accepting requests",
+            )
+            try:
+                motion.store.check_directory()
+                self._open_window(motion.config.directory)
+            except (ValueError, OSError):
+                motion.failed = True
+                motion.error("stopped")
+                raise Refuse("cannot open automatic window") from None
+        try:
+            window = self._active()
+            replay = publish.sequence in window.sequences
+            answer = window.handle(publish)
+        except Refuse:
+            if opening:
+                # No ticket or disk allocation yet. Preserve any valid motion hint.
+                self._detach_native()
+            raise
+        if motion and not replay:
+            if answer is not None:
+                try:
+                    _ = window.private
+                except OSError:
+                    self._revoke_native()
+                    motion.failed = True
+                    motion.error("stopped")
+                    raise Refuse("cannot stage automatic recording") from None
+                motion.recent.append(window.sequences[publish.sequence][0])
+            motion.activity(window)
+        return answer
 
     def _handle_publish(
         self,
@@ -293,15 +406,7 @@ class NativeRecordingServer(SelfHostedServer):
             super()._handle_publish(session, publish, writer, key)
             return
         try:
-            window = self._active()
-            check(
-                session.state.subserial == self._serial
-                and session.connection is self._owner
-                and self._owner is not None
-                and self._owner.writer is writer,
-                "native connection changed",
-            )
-            answer = window.handle(publish)
+            answer = self._admit(session, publish, writer)
             if answer is not None:
                 if publish.sequence is None:
                     raise Refuse("missing sequence")
@@ -316,6 +421,42 @@ class NativeRecordingServer(SelfHostedServer):
                 )
         except Refuse:
             self._refused += 1
+
+    async def _receive_part(self, reader: asyncio.StreamReader, window: UploadWindow) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        boundary, size = _headers(head, window.authority)
+        allowed = {window.authority.lower().encode("ascii")}
+        if ":" not in window.authority:
+            allowed.add(window.authority.lower().encode("ascii") + b":443")
+        host = next(
+            line.partition(b":")[2].strip().lower()
+            for line in head.split(b"\r\n")
+            if line.lower().startswith(b"host:")
+        )
+        check(host in allowed and size <= OBJECT + 8192, "HTTP size or host")
+        prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
+        check(size > len(prefix) + 29, "HTTP form")
+        field = await reader.readexactly(len(prefix) + 29)
+        check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
+        window.lookup(field[len(prefix) : -2].decode("ascii"))
+        window.incoming += 1
+        if self._motion:
+            self._motion.activity(window)
+        try:
+            rest = await reader.readexactly(size - len(field))
+            check(window is self._active(), "native connection changed")
+            await window.ingest(field + rest, boundary)
+            check(window is self._active(), "native connection changed")
+        except BaseException:
+            if self._motion and self._window is window:
+                # Do not quietly publish only a prefix after an admitted part fails.
+                self._revoke_native()
+                self._motion.error("incomplete")
+            raise
+        finally:
+            window.incoming -= 1
+        if self._motion:
+            self._motion.activity(window)
 
     async def _native_client(
         self,
@@ -338,30 +479,7 @@ class NativeRecordingServer(SelfHostedServer):
                 try:
                     window = self._active()
                     async with asyncio.timeout(6):
-                        head = await reader.readuntil(b"\r\n\r\n")
-                        boundary, size = _headers(head, window.authority)
-                        allowed = {window.authority.lower().encode("ascii")}
-                        if ":" not in window.authority:
-                            allowed.add(window.authority.lower().encode("ascii") + b":443")
-                        host = next(
-                            line.partition(b":")[2].strip().lower()
-                            for line in head.split(b"\r\n")
-                            if line.lower().startswith(b"host:")
-                        )
-                        check(host in allowed and size <= OBJECT + 8192, "HTTP size or host")
-                        prefix = (
-                            b"--"
-                            + boundary
-                            + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
-                        )
-                        check(size > len(prefix) + 29, "HTTP form")
-                        field = await reader.readexactly(len(prefix) + 29)
-                        check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
-                        window.lookup(field[len(prefix) : -2].decode("ascii"))
-                        rest = await reader.readexactly(size - len(field))
-                        check(window is self._active(), "native connection changed")
-                        await window.ingest(field + rest, boundary)
-                        check(window is self._active(), "native connection changed")
+                        await self._receive_part(reader, window)
                 except (
                     ValueError,
                     TimeoutError,

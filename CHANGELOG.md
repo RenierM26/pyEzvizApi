@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Automatically save verified HEVC/AAC MP4s with opt-in [native motion recording](docs/native-motion.md).
+  Match motion before or after the video request or explicitly choose request-only
+  capture. Add private count-based retention, completion callbacks, automatic
+  rearming and a runnable Linux example. No implicit camera commands.
 - Add an opt-in [native upload receiver and C1C authentication adapter](docs/native-upload.md).
   Direct TLS, an explicit per-camera receive grant and a single authenticated,
   bounded window are required. Only exactly confirmed private sets may be retained;

@@ -129,6 +129,10 @@ of that new set was not verified. The original service and OFF flags were
 checked after scoped cleanup. This extends the evidence to confirmed uploads,
 not the full OFF → reported ON → playable-new-clip chain.
 
+For repeated capture, [native motion recording](native-motion.md) coordinates
+grants, confirmed uploads, verified conversion and rearming. It does not
+issue this command. The runnable example can request it separately.
+
 This command method does not start a receiver or grant upload admission.
 The optional [native receiver](native-upload.md) needs a separate explicit
 capability, authenticated link and bounded window. The

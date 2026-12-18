@@ -6,6 +6,7 @@ The explicit inline profile uses inclusive time labels, not decoded duration."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -211,7 +212,15 @@ class UploadWindow:
     """Single-use, one peer, one channel. No picture route, arbitrary URLs or filesystem names."""
 
     def __init__(
-        self, parent, serial, device_id, endpoint, *, clock=time.monotonic, wall=time.time
+        self,
+        parent,
+        serial,
+        device_id,
+        endpoint,
+        *,
+        clock=time.monotonic,
+        wall=time.time,
+        recent=(),
     ):
         self.parent = private_dir(parent)
         u = validate_origin(endpoint)
@@ -223,13 +232,23 @@ class UploadWindow:
         self.clock, self.wall = (clock, wall)
         self.deadline = clock() + TTL
         self.seg = secrets.token_hex(12)
-        self.private = Path(tempfile.mkdtemp(prefix=".pending-", dir=self.parent))
+        self.recent = recent
+        self._private: Path | None = None
         self.slots = {}
         self.sequences = {}
         self.profile = None
+        self.incoming = 0
         self.reserved = self.committed = 0
         self.closed = False
         self.io = asyncio.Lock()
+
+    @property
+    def private(self) -> Path:
+        # No filesystem allocation for a malformed first request. A scoped
+        # directory is created explicitly on open (manual) or first grant.
+        if self._private is None:
+            self._private = Path(tempfile.mkdtemp(prefix=".pending-", dir=self.parent))
+        return self._private
 
     def active(self):
         check(not self.closed and self.clock() < self.deadline, "expired")
@@ -263,6 +282,7 @@ class UploadWindow:
             prev, answer = self.sequences[seq]
             check(prev == fp and answer is not None, "sequence")
             return answer
+        check(fp not in self.recent, "retired grant")
         check(
             len(self.sequences) < 32
             and sum((answer is not None for _, answer in self.sequences.values())) < 4,
@@ -511,7 +531,9 @@ class UploadWindow:
         manifest.update(layout="inline-imkh", tick_delta_ms=1000)
         exclusive(self.private / "manifest.json", encode(manifest).encode())
 
-    async def close(self, retain=False):
+    @asynccontextmanager
+    async def sealed(self, *, retain: bool):
+        """Close admission and validate before handing off; remove only our files."""
         valid = not self.closed and self.clock() < self.deadline and (not self.reserved)
         self.revoke()
         async with self.io:
@@ -525,27 +547,32 @@ class UploadWindow:
                         await task
                         raise
                     check(self.clock() < self.deadline, "expired")
-                    out = self.parent / ("capture-" + secrets.token_hex(16))
-                    # Reserve the destination exclusively: even a generated-name
-                    # collision must not replace an existing directory.
-                    out.mkdir(mode=0o700)
-                    try:
-                        self.private.rename(out)
-                    except BaseException:
-                        out.rmdir()
-                        raise
-                    try:
-                        sync_dir(self.parent)
-                    except OSError:
-                        out.rename(self.private)
-                        raise
-                    return out
+                yield self.private
             finally:
-                if self.private.exists():
+                if self._private is not None and self.private.exists():
                     for s in self.slots.values():
                         (self.private / self.name(s)).unlink(missing_ok=True)
                     (self.private / "manifest.json").unlink(missing_ok=True)
                     self.private.rmdir()
                 self.slots.clear()
                 self.profile = None
-        return None
+
+    async def close(self, retain=False):
+        async with self.sealed(retain=retain):
+            if not retain:
+                return None
+            out = self.parent / ("capture-" + secrets.token_hex(16))
+            # Reserve the destination exclusively: even a generated-name
+            # collision must not replace an existing directory.
+            out.mkdir(mode=0o700)
+            try:
+                self.private.rename(out)
+            except BaseException:
+                out.rmdir()
+                raise
+            try:
+                sync_dir(self.parent)
+            except OSError:
+                out.rename(self.private)
+                raise
+            return out

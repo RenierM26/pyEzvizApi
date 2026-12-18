@@ -1,0 +1,255 @@
+"""Opt-in native capture policy. Nothing here issues a device command."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from importlib.util import find_spec
+import logging
+import os
+from pathlib import Path
+import shutil
+import stat
+from typing import Literal
+
+from pyezvizapi.devices.camera_events import CameraEvent
+from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming._native_parts import publish_at
+from pyezvizapi.streaming.media._clip_directory import ClipDirectory
+from pyezvizapi.streaming.native_recording import NativeRecordingInfo, _verified_mp4
+
+from ._native_upload import TTL, Refuse, UploadWindow, private_dir
+
+_LOGGER = logging.getLogger(__name__)
+# Leave time for the receiver to seal the set before its non-extendable expiry.
+_LIMIT = TTL - 5
+Source = Literal["upload_request", "alarm_report", "native_request"]
+
+
+@dataclass(frozen=True, slots=True)
+class NativeMotionClip:
+    """Verified clear MP4. requested_at is local receipt time in UTC, not exposure."""
+
+    path: Path = field(repr=False)
+    requested_at: datetime
+    source: Source
+    info: NativeRecordingInfo
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class NativeMotionConfig:
+    """Opt in to repeated, bounded capture and publication of decrypted MP4s.
+
+    Motion mode requires a channel-1 indication near the first grant. The
+    alternate native_request mode accepts recordings without motion evidence.
+    Neither grants permission to change a camera's recording configuration.
+    """
+
+    directory: Path = field(repr=False)
+    media_key: str | bytes = field(repr=False)
+    keep: int = 20
+    trigger: Literal["motion", "native_request"] = "motion"
+    match_seconds: float = 30
+    idle_seconds: float = 10
+    on_clip: Callable[[NativeMotionClip], None] | None = field(default=None, repr=False)
+    on_error: Callable[[str], None] | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.directory, Path) or not self.directory.is_absolute():
+            raise ValueError("Expected an absolute private recording directory")
+        if not isinstance(self.media_key, (str, bytes)) or not self.media_key:
+            raise ValueError("A recording-time media key is required")
+        if type(self.keep) is not int or not 1 <= self.keep <= 10000:
+            raise ValueError("Expected a positive retention count up to 10000")
+        if self.trigger not in ("motion", "native_request"):
+            raise ValueError("Unknown native recording trigger")
+        for delay in (self.match_seconds, self.idle_seconds):
+            if type(delay) not in (int, float) or not 0 < delay < _LIMIT:
+                raise ValueError("Expected a finite delay below the capture limit")
+        if any(cb is not None and not callable(cb) for cb in (self.on_clip, self.on_error)):
+            raise ValueError("Expected synchronous recording callbacks")
+
+    def check_environment(self) -> None:
+        """Check directory and dependencies without writing or opening listeners."""
+        path = private_dir(self.directory)
+        if stat.S_IMODE(path.stat().st_mode) != 0o700:
+            raise ValueError("Expected an owner-only 0700 recording directory")
+        if find_spec("av") is None or not shutil.which("ffmpeg", path=os.defpath):
+            raise RuntimeError("Install the streaming extra and system FFmpeg")
+
+
+class _NativeStore(ClipDirectory):
+    """Separate marker and sequence from video-only motion clips."""
+
+    marker = "ezviz-native"
+    date_pattern = r"[0-9]{8}T[0-9]{6}Z-"
+
+    def check_directory(self) -> None:
+        self._check()
+        if stat.S_IMODE(os.fstat(self._fd).st_mode) != 0o700:
+            raise PermissionError("Expected an owner-only 0700 recording directory")
+
+    def convert(
+        self, source: Path, key: str | bytes, stamp: datetime
+    ) -> tuple[Path, NativeRecordingInfo]:
+        info, mp4 = _verified_mp4(source, key)
+        self.check_directory()
+        name, older = self._next(stamp.strftime("%Y%m%dT%H%M%SZ-"))
+        publish_at(self._fd, name, mp4)
+        self.check_directory()
+        self._prune(older)
+        return self.directory / name, info
+
+
+def _notify[T](callback: Callable[[T], None] | None, value: T) -> None:
+    if callback is not None:
+        try:
+            callback(value)
+        except Exception:
+            # Callers may include filenames, credentials or other private data.
+            _LOGGER.warning("Native recording callback failed")
+
+
+class Capture:
+    """One grant group. A quiet interval is a heuristic, not a camera end marker."""
+
+    def __init__(
+        self, config: NativeMotionConfig, window: UploadWindow, finish: Callable[[], None]
+    ) -> None:
+        self.config = config
+        self.window = window
+        self.requested_at = datetime.now(UTC)
+        self.first = self.last = asyncio.get_running_loop().time()
+        self.source: Source | None = (
+            "native_request" if config.trigger == "native_request" else None
+        )
+        self.finish = finish
+        self.timer: asyncio.TimerHandle | None = None
+
+    def match(self, when: float, source: Source) -> None:
+        if self.source is None and abs(when - self.first) <= self.config.match_seconds:
+            self.source = source
+
+    def activity(self) -> None:
+        self.last = asyncio.get_running_loop().time()
+        self.schedule()
+
+    def ready(self) -> bool:
+        received = [s for s in self.window.slots.values() if s.meta is not None]
+        return (
+            self.source is not None
+            and not self.window.incoming
+            and not self.window.reserved
+            and len(received) >= 2
+            and all(s.matched for s in received)
+        )
+
+    def schedule(self) -> None:
+        self.cancel()
+        deadline = self.first + _LIMIT
+        if self.source is None:
+            deadline = self.first + self.config.match_seconds
+        elif self.ready():
+            deadline = min(deadline, self.last + self.config.idle_seconds)
+        self.timer = asyncio.get_running_loop().call_at(deadline, self._due, deadline)
+
+    def _due(self, deadline: float) -> None:
+        # call_at can fire one clock resolution early.
+        loop = asyncio.get_running_loop()
+        if loop.time() < deadline:
+            self.timer = loop.call_at(deadline, self._due, deadline)
+        else:
+            self.finish()
+
+    def cancel(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
+    async def close(self, store: _NativeStore) -> NativeMotionClip | None:
+        quiet = asyncio.get_running_loop().time() >= self.last + self.config.idle_seconds
+        retain = self.ready() and quiet
+        async with self.window.sealed(retain=retain) as source:
+            if not retain or self.source is None:
+                return None
+            # The server shields this whole operation and drains it on stop.
+            path, info = await asyncio.to_thread(
+                store.convert, source, self.config.media_key, self.requested_at
+            )
+            return NativeMotionClip(path, self.requested_at, self.source, info)
+
+
+class MotionCoordinator:
+    """Own the recorder's lock and carry at most one hint on the current link."""
+
+    def __init__(self, config: NativeMotionConfig, finish: Callable[[], None]) -> None:
+        self.config = config
+        self.finish = finish
+        self.resources = ExitStack()
+        self.store = _NativeStore(config.directory, config.keep)
+        self.hint: tuple[float, Source] | None = None
+        self.capture: Capture | None = None
+        self.failed = False
+        # Do not turn a retransmitted grant request into another recording.
+        self.recent: deque[bytes] = deque(maxlen=32)
+
+    def start(self) -> None:
+        self.config.check_environment()
+        self.resources.enter_context(self.store)
+        self.failed = False
+
+    def stop(self) -> None:
+        self.reset(new_link=True)
+        self.resources.close()
+
+    def reset(self, *, new_link: bool = False) -> None:
+        if new_link:
+            self.recent.clear()
+        self.hint = None
+        if self.capture is not None:
+            self.capture.cancel()
+            self.capture = None
+
+    def observe(self, event: CameraEvent) -> None:
+        if event.channel != 1 or event.event_type != "motion" or event.source == "channel99":
+            return
+        when = asyncio.get_running_loop().time()
+        if self.capture is None:
+            self.hint = (when, event.source)
+        else:
+            self.capture.match(when, event.source)
+            self.capture.schedule()
+
+    def activity(self, window: UploadWindow) -> None:
+        if self.capture is None:
+            self.capture = Capture(self.config, window, self.finish)
+            if self.hint is not None:
+                self.capture.match(*self.hint)
+                self.hint = None
+        self.capture.activity()
+
+    def error(self, reason: str) -> None:
+        _LOGGER.warning("Native recording: %s", reason)
+        _notify(self.config.on_error, reason)
+
+    async def complete(self, capture: Capture) -> Path | None:
+        try:
+            clip = await capture.close(self.store)
+        except (Refuse, PyEzvizError):
+            self.error("rejected")
+        except Exception:
+            # Storage or cleanup failure: do not accumulate further pending data.
+            self.failed = True
+            self.error("stopped")
+            raise
+        else:
+            if clip is not None:
+                _notify(self.config.on_clip, clip)
+            elif capture.source is not None:
+                self.error("incomplete")
+
+        return None

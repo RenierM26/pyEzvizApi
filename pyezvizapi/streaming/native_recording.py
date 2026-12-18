@@ -67,6 +67,20 @@ def inspect_native_recording(source: Path) -> NativeRecordingInfo:
     return _info(len(parts), time)
 
 
+def _verified_mp4(source: Path, media_key: str | bytes) -> tuple[NativeRecordingInfo, bytes]:
+    """Shared in-memory conversion. Only the caller owns publication and retention."""
+    parts, time = _load(source)
+    try:
+        clear = av.clear_stream(b"".join(parts), time, media_key)
+        mp4 = av.remux(clear)
+        size = av.verify(clear, mp4, time)
+    except ImportError:
+        raise PyEzvizError("Install the streaming extra for native recording") from None
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError, OverflowError):
+        raise PyEzvizError("Cannot convert or verify the native recording") from None
+    return _info(len(parts), time, size, len(mp4)), mp4
+
+
 def record_native_clip(
     source: Path, *, media_key: str | bytes, destination: Path | None = None
 ) -> NativeRecordingInfo:
@@ -77,20 +91,16 @@ def record_native_clip(
     .mp4 name in a separate owner-only directory to publish without overwrite.
     Timing gaps are preserved; this does not certify the entire event was captured.
     """
-    parts, time = _load(source)
-    try:
-        if destination is not None and source.samefile(destination.parent):
-            raise PyEzvizError("Keep the recording output separate from the receiver set")
-        clear = av.clear_stream(b"".join(parts), time, media_key)
-        mp4 = av.remux(clear)
-        size = av.verify(clear, mp4, time)
-    except ImportError:
-        raise PyEzvizError("Install the streaming extra for native recording") from None
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError, OverflowError):
-        raise PyEzvizError("Cannot convert or verify the native recording") from None
+    if destination is not None:
+        try:
+            if source.samefile(destination.parent):
+                raise PyEzvizError("Keep the recording output separate from the receiver set")
+        except OSError:
+            raise PyEzvizError("Cannot verify the output directory") from None
+    info, mp4 = _verified_mp4(source, media_key)
     if destination is not None:
         try:
             publish(destination, mp4)
         except OSError:
             raise PyEzvizError("Cannot publish native recording to a new private file") from None
-    return _info(len(parts), time, size, len(mp4))
+    return info

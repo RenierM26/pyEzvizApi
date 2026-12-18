@@ -81,6 +81,13 @@ class CallbackTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(total, wait)
         self.assertGreaterEqual(wait, 0)
 
+    async def test_picture_request_uses_the_same_explicit_lan_client(self):
+        self.worker.on_event(event(source="picture_request"))
+        await self.worker.close()
+        self.camera.capture_jpeg.assert_called_once_with(channel=1)
+        self.consume.assert_awaited_once()
+        self.assertEqual(self.worker.delivered, 1)
+
     async def test_late_worker_never_calls_camera(self):
         self.worker = MotionStill(self.camera, self.consume)
         with patch("examples.motion_still.monotonic", side_effect=[1.0, 1.251]):

@@ -997,9 +997,9 @@ class SelfHostedServer:
         event, data = parsed
         first = connection.first_observation(event, publish.sequence)
         if session.image_password and event.channel == 1:
-            if first and event.provisional and publish.sequence is not None:
+            if first and event.source == "upload_request" and publish.sequence is not None:
                 self._offer_picture(session, connection, publish.sequence)
-            elif not event.provisional and connection.upload and self._alarm_pictures:
+            elif event.source == "alarm_report" and connection.upload and self._alarm_pictures:
                 # Passive deduplication excludes file metadata. A corrected report
                 # can still match the pending image, but only once.
                 picture = connection.upload.confirm(event, data)

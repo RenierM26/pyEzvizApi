@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import ssl
 import sys
+import time
 
 import pytest
 
 from pyezvizapi.selfhosted import (
+    CameraEvent,
     DeviceCategory,
     DevicePolicy,
     _native_upload as native,
@@ -22,6 +25,7 @@ from tests.streaming.test_native_recording import (
     movie as movie,  # noqa: PLC0414
 )
 
+from ._camera import PICTURE_DATA, PICTURE_REQUEST, _send
 from ._ecdh_peer import authenticate, connect
 from ._native_peer import (
     BOUNDARY,
@@ -416,3 +420,31 @@ def test_cancelled_finish_waits_for_discard(tmp_path, contexts):
             await server.stop()
 
     asyncio.run(asyncio.wait_for(run(), 8))
+
+
+def test_picture_motion_does_not_implicitly_open_an_upload_window(contexts):
+    _, tls = contexts
+    events: list[CameraEvent] = []
+
+    async def run():
+        server = server_for(tls, on_event=events.append)
+        camera = await camera_for(server)
+        try:
+            await _send(camera, PICTURE_REQUEST, 7, json.dumps(PICTURE_DATA), 1)
+            assert [event.source for event in events] == ["picture_request"]
+            assert not server.native_upload_status().active
+            # _send requires the next frame to be PINGRESP, not an upload offer.
+            await _send(
+                camera,
+                native.QUERY,
+                8,
+                json.dumps(request(requestTime=round(time.time() * 1000))),
+                1,
+            )
+            assert not server.native_upload_status().active and server._window is None
+            assert not server.state(SERIAL).cloud_recording
+        finally:
+            await camera.close()
+            await server.stop()
+
+    asyncio.run(asyncio.wait_for(run(), 10))

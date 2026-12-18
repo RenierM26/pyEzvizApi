@@ -13,8 +13,9 @@ from ._settings import parse_camera_json
 from .codec import DevicePublish
 
 UPLOAD_REQUEST = "/2000/4103"
+PICTURE_REQUEST = "/2000/20747"
 ALARM_REPORT = "/2000/4101"
-EVENT_TOPICS = frozenset({UPLOAD_REQUEST, ALARM_REPORT})
+EVENT_TOPICS = frozenset({UPLOAD_REQUEST, PICTURE_REQUEST, ALARM_REPORT})
 
 
 def _one(value: object) -> bool:
@@ -33,7 +34,7 @@ def parse_event(
     """Recognize only the observed motion forms on this camera's current connection."""
     if (
         publish.topic not in EVENT_TOPICS
-        or publish.sequence is None
+        or type(publish.sequence) is not int
         or not _one(publish.metadata.get("MsgType"))
         or publish.metadata.get("CmdVer") != "v1.0.0"
     ):
@@ -56,8 +57,27 @@ def parse_event(
             return None
         return CameraEvent(serial, channel, "motion", "upload_request"), data
 
-    event = alarm_report(data, serial)
+    event = (
+        _picture_request(data, serial)
+        if publish.topic == PICTURE_REQUEST
+        else alarm_report(data, serial)
+    )
     return (event, data) if event else None
+
+
+def _picture_request(data: dict[str, object], serial: str) -> CameraEvent | None:
+    """Recognize the observed C1C channel-1 form without inferring recording state."""
+    if (
+        data.keys() != {"devSerial", "channel", "alarmType", "cloudEnable", "alarmEnable"}
+        or data["devSerial"] != serial
+        or not _one(data["channel"])
+        or data["alarmType"] != "motiondetect"
+        or not _one(data["alarmEnable"])
+        # This field is opaque, not a boolean recording-state report.
+        or type(data["cloudEnable"]) is not int
+    ):
+        return None
+    return CameraEvent(serial, 1, "motion", "picture_request")
 
 
 def alarm_report(data: dict[str, object], serial: str) -> CameraEvent | None:

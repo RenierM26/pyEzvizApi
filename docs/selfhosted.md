@@ -321,7 +321,7 @@ from pyezvizapi.selfhosted import CameraEvent, DeviceCategory, DevicePolicy, Sel
 
 
 def handle_event(event: CameraEvent) -> None:
-    if event.event_type == "motion" and event.source == "upload_request":
+    if event.event_type == "motion" and event.provisional:
         print("Provisional motion indication on channel", event.channel)
 
 
@@ -333,12 +333,20 @@ server = SelfHostedServer(
 )
 ```
 
-**Choose one source per automation.** Both observations can describe the same
-incident, but a request has no alarm ID and a report can arrive alone:
+**Choose sources deliberately.** More than one source can describe the same
+incident, but a request has no alarm ID and a report can arrive alone. To use
+only one protocol form, filter by `source` rather than `provisional`:
 
 - `upload_request` (device `2000/4103`): the camera requested picture upload
   details for `motiondetect`. `provisional` is true. This is not proof of an
   upload. There is no event timestamp or alarm reference.
+- `picture_request` (C1C device `2000/20747`): the observed channel-1 request
+  explicitly identifies `motiondetect` and the authenticated device.
+  `provisional` is true, with no timestamp or alarm reference. The exact
+  five-field JSON form requires integer `alarmEnable == 1`. `cloudEnable`
+  must be an integer but is **opaque**, not a boolean recording-state report.
+  Neither field is exposed in the event. The server sends **no picture reply**
+  for this source: neither `4104` nor `20748`, even with picture reception enabled.
 - `alarm_report` (device `2000/4101`): the camera reported `motiondetect` with
   a matching device, channel and alarm ID ending in `-10002`. `timestamp` is
   local wall time without a timezone; `alarm_ref` is the device's `alarmId`.
@@ -348,7 +356,19 @@ The server ignores unknown forms. On each connection it remembers the last
 32 accepted observations to suppress repeats. Identical provisional events
 also require the same sequence to count as repeats. Reports do not. A new
 connection starts fresh. There is no time-based or cross-source merging.
-Events do not trigger `on_update`, satisfy commands, or set motion state.
+Events do not trigger `on_update`, satisfy commands, or set motion or recording
+state. The additional `picture_request` source is additive: callbacks that filter
+only `upload_request` remain unchanged. Existing opt-in native/LAN recorders and
+the still example accept both provisional forms; none starts without its own
+explicit configuration.
+
+A metadata-only C1C build-230616 trial verified the `20747` identity,
+`motiondetect`, channel 1, role/version and exact field set on one authenticated
+link. A fresh channel-1 video request followed 941 ms later. A local all-day
+enable was acknowledged, but no ON report arrived; external recording flags
+were OFF after recovery. This verifies a provisional motion indication, not
+persistent enable, physical motion, an upload or end-to-end automatic recording.
+The opaque `cloudEnable` integer was not a 0/1 flag.
 
 ### Local motion and notification cooldown
 
@@ -660,7 +680,8 @@ If a **new** still is useful, a trusted application can call
 separately configured LAN client. This is an explicit camera operation,
 not a permission granted by the MQTT policy. The server never initiates
 it. The [application example](../examples/motion_still.py) accepts only
-`upload_request` for the configured serial and channel. It skips overlapping
+the two provisional sources (`upload_request` and `picture_request`) for the
+configured serial and channel. It skips overlapping
 requests and drops a request if its worker starts more than 250 ms late
 by default. That budget is an example, not a device interval.
 

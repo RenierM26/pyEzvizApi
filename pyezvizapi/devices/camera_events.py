@@ -20,15 +20,15 @@ class CameraEvent:
     serial: str = field(repr=False)
     channel: int
     event_type: Literal["motion"]
-    source: Literal["upload_request", "alarm_report", "channel99"]
+    source: Literal["upload_request", "picture_request", "alarm_report", "channel99"]
     timestamp: datetime | None = field(default=None, repr=False)
     alarm_ref: str | None = field(default=None, repr=False)
     message_id: str | None = field(default=None, repr=False)
 
     @property
     def provisional(self) -> bool:
-        """The camera requested upload information but did not report an alarm here."""
-        return self.source == "upload_request"
+        """A picture request, not an alarm report or permission to receive an upload."""
+        return self.source in ("upload_request", "picture_request")
 
 
 def event_channel(value: object) -> int | None:

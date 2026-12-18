@@ -93,6 +93,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Changed
 
+- Extend native motion regression coverage to repeated provisional events, stale
+  grant retries and recovery after discarded sets. Update the
+  [C1C hardware evidence](docs/native-upload.md#evidence-and-limits) while keeping
+  single-clip playback separate from independent ON reports and unattended reliability.
 - Include the device queue in self-hosted command deadlines and prevent queued
   commands from moving to a replacement connection.
 

@@ -213,5 +213,10 @@ both motion/request orderings, verified publication and rearming. See the
 was observed with a prototype. These tests are not an unattended hardware or
 subscription-independence claim. The C1C `20747` motion fields were verified
 in a separate metadata-only trial. Generated media tests cover this new
-source in both arrival orders; end-to-end automatic recording using it has
-not yet been verified on a physical camera.
+source in both arrival orders, repeated captures with fresh motion hints,
+stale-grant rejection, and recovery after unmatched or unconfirmed sets.
+A later attended C1C test matched this source to one independently decoded
+HEVC/AAC clip; see the [hardware result and limits](native-upload.md#evidence-and-limits).
+Independent ON reporting and unattended multi-event or long-recording reliability
+remain unverified. An acknowledged command or a passing simulation does not
+establish any of those claims.

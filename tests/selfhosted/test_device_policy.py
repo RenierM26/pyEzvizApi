@@ -85,6 +85,7 @@ _ACTIONS: dict[Cap, Callable[[SelfHostedServer], Awaitable[object]]] = {
     ),
     Cap.SET_ALARM_TONE: lambda s: s.set_alarm_tone(SERIAL, SoundMode.SOFT, operation_code=OP),
     Cap.STATUS_LED: lambda s: s.set_switch(SERIAL, SWITCH_STATUS_LED, True),
+    Cap.SET_CLOUD_RECORDING_ALL_DAY: lambda s: s.set_cloud_recording_all_day(SERIAL, True),
 }
 
 

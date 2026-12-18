@@ -28,7 +28,7 @@ from xml.etree.ElementTree import ParseError
 from pyezvizapi.constants import SoundMode
 from pyezvizapi.devices.camera_events import CameraEvent
 
-from . import _commands, _events, _picture_http, _settings, codec
+from . import _cloud_recording, _commands, _events, _picture_http, _settings, codec
 from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
@@ -305,6 +305,25 @@ class SelfHostedServer:
         elif session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
             raise ValueError("Requires the camera settings trial profile")
         return session
+
+    async def set_cloud_recording_all_day(
+        self, subserial: str, enabled: bool, *, timeout: float = COMMAND_TIMEOUT
+    ) -> None:
+        """Request the captured C1C channel-1 flag and all-day plan together.
+
+        Requires an explicit SET_CLOUD_RECORDING_ALL_DAY camera policy; no preset
+        grants it. This replaces a custom recording schedule, even when disabling.
+        Acknowledgement is not application, upload permission or recording proof.
+        Inspect independent cloud_recording reports and actual media separately.
+        No automatic retry or subscription/account change is performed.
+        """
+        session = self._sessions[subserial]
+        if not isinstance(session.profile, DevicePolicy):
+            raise ValueError("Requires a set_cloud_recording_all_day camera policy")
+        session.profile.require(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+        await session.exchange(
+            _commands.CLOUD_RECORDING_SET, _cloud_recording.all_day_request(enabled), timeout
+        )
 
     async def get_motion_sensitivity(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
@@ -794,6 +813,34 @@ class SelfHostedServer:
         if session.state.apply_switches(changes, domain=domain):
             self._notify(session.state.subserial)
 
+    def _handle_cloud_recording_publish(
+        self, session: Session, publish: codec.DevicePublish, topic: Topic
+    ) -> bool:
+        """Called only after the exact route, role and sequence envelope checks."""
+        version = publish.metadata.get("CmdVer")
+        role = publish.metadata["MsgType"]
+        if topic == _cloud_recording.REPLY:
+            if isinstance(version, str) and version in _cloud_recording.VERSIONS and role == 2:
+                assert publish.sequence is not None
+                session.accept_reply(topic, publish.sequence, publish.body)
+            return True
+        if (
+            topic != _cloud_recording.REPORT
+            or not isinstance(version, str)
+            or (version not in _cloud_recording.VERSIONS and version != "v1.0.0")
+        ):
+            return False
+        if role != 1:
+            return True
+        channels = _cloud_recording.parse_report(publish.body)
+        if channels is None:
+            return False
+        if session.state.cloud_recording != channels:
+            # Replace, do not invent or retain omitted channel values.
+            session.state.cloud_recording = channels
+            self._notify(session.state.subserial)
+        return True
+
     def _handle_settings_publish(
         self, session: Session, publish: codec.DevicePublish, topic: Topic
     ) -> None:
@@ -801,13 +848,17 @@ class SelfHostedServer:
         if (
             not _commands.uses_settings_reports(session.profile)
             or publish.topic != f"/{topic[0]}/{topic[1]}"
-            or publish.sequence is None
+            or type(publish.sequence) is not int
             or type(msg_type) is not int
-            or publish.metadata.get("CmdVer") != "v1.0.0"
         ):
             return
         state = session.state
         try:
+            version = publish.metadata.get("CmdVer")
+            if self._handle_cloud_recording_publish(session, publish, topic):
+                return
+            if version != "v1.0.0":
+                return
             if topic in _commands.SETTINGS_REPLIES:
                 if msg_type == 2:
                     session.accept_reply(topic, publish.sequence, publish.body)

@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add an explicitly permitted [C1C cloud-recording command](docs/selfhosted.md#experimental-cloud-recording-command)
+  and read-only per-channel reports to the self-hosted server. The experimental
+  command replaces the channel-1 flag and all-day plan; acknowledgement does not
+  prove application or recording. No preset, upload receiver or subscription changes.
 - Record [local motion clips](docs/motion-clips.md) using a self-hosted
   camera trigger and a separate LAN feed. Opt in to startup filtering,
   configurable pre/post-roll and count-based retention. Add an optional

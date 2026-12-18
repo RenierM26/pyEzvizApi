@@ -17,6 +17,15 @@ OP = "TEST<&>"
 HEAD = '<?xml version="1.0" encoding="utf-8"?><Request><OperationCode>TEST&lt;&amp;&gt;</OperationCode>'
 ACK = "<Response><Result>0</Result></Response>"
 ANSWER = '<Response><Result>0</Result><Algorithm Channel="1" Type="0" Value="5"/></Response>'
+PICTURE_REQUEST = "/2000/20747"
+# Invented flag value: its integer type, not its meaning, is the contract.
+PICTURE_DATA = {
+    "devSerial": SERIAL,
+    "channel": 1,
+    "alarmType": "motiondetect",
+    "cloudEnable": 5,
+    "alarmEnable": 1,
+}
 
 
 async def _connect(

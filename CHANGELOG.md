@@ -7,6 +7,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Recognize the observed C1C `2000/20747` channel-1 motion format as a distinct
+  provisional `picture_request` source in [camera events](docs/selfhosted.md#passive-camera-events).
+  Existing opt-in native/LAN recorders and the still example accept it. Keep
+  picture-upload replies limited to `4103`, leave recording state untouched,
+  and treat `cloudEnable` as an opaque integer rather than a boolean flag.
 - Automatically save verified HEVC/AAC MP4s with opt-in [native motion recording](docs/native-motion.md).
   Match motion before or after the video request or explicitly choose request-only
   capture. Add private count-based retention, completion callbacks, automatic

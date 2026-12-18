@@ -113,14 +113,16 @@ all-day command. Retention cannot be turned on via TOML in this example.
 
 - **Motion mode (default):** the same authenticated link must deliver a valid
   channel-1 motion indication within `match_seconds` on either side of the
-  first accepted native request. This can be a provisional picture request
-  (`2000/4103`) or an alarm report (`2000/4101`). The recorder may stage
+  first accepted native request. This can be a provisional `upload_request`
+  (`2000/4103`), C1C `picture_request` (`2000/20747`) or an `alarm_report`
+  (`2000/4101`). The two request sources are distinct; `20747` never causes
+  a picture-upload reply or proves a recording-state flag. The recorder may stage
   private uploads **before** the indication arrives; it discards unmatched
   sets rather than decrypting them. A hint is consumed by one set. Additional
   observations during it coalesce. Matching is by local arrival time, not an
   alarm ID, proof of physical motion or a guarantee of full event coverage.
-- **Request-only mode:** some sessions, including the observed C1C trial,
-  may issue a video request without a recognized motion indication. Explicit
+- **Request-only mode:** some sessions may issue a video request without a
+  recognized motion indication (including C1C trials on earlier software). Explicit
   `trigger = "native_request"` saves eligible camera-requested sets even if
   unrelated to motion. Do not use it as a motion detector.
 - An authenticated `3000/20751` requests destinations. The server answers
@@ -177,7 +179,7 @@ def recorder_options(private_directory, media_key):
 ```
 
 `on_clip` receives the path, first-grant receipt time in UTC (`requested_at`),
-source (`upload_request`, `alarm_report` or `native_request`) and verified
+source (`upload_request`, `picture_request`, `alarm_report` or `native_request`) and verified
 `NativeRecordingInfo`. Its `end_reason` is `"idle"` after the configured quiet
 interval or `"limit"` when the hard cutoff came first. Either may cover only
 part of the event. `on_error` receives a fixed reason: `incomplete`,
@@ -209,4 +211,7 @@ media on loopback. They exercise the command and independent state reports,
 both motion/request orderings, verified publication and rearming. See the
 [separate hardware evidence](native-upload.md#evidence-and-limits) for what
 was observed with a prototype. These tests are not an unattended hardware or
-subscription-independence claim.
+subscription-independence claim. The C1C `20747` motion fields were verified
+in a separate metadata-only trial. Generated media tests cover this new
+source in both arrival orders; end-to-end automatic recording using it has
+not yet been verified on a physical camera.

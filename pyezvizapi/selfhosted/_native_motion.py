@@ -29,7 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 _LIMIT = TTL - 5
 _DIAGNOSTIC = "diagnostic-media"
 EndReason = Literal["idle", "limit"]
-Source = Literal["upload_request", "alarm_report", "native_request"]
+Source = Literal["upload_request", "picture_request", "alarm_report", "native_request"]
 
 
 @dataclass(frozen=True, slots=True)

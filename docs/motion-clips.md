@@ -78,8 +78,10 @@ starts automatically.
 
 ## Windows and startup
 
-- Only matching motion `upload_request` events (2000/4103) count. The server
-  suppresses repeated sequences on the same link. Reports, account push,
+- Only matching provisional motion `upload_request` (2000/4103) and
+  `picture_request` (C1C 2000/20747, channel 1) events count. The server
+  suppresses repeated sequences within each source on the same link; it does
+  not merge different sources into unique incidents. Reports, account push,
   other channels and other cameras cannot create or extend a clip.
 - On every login, wait for `startup_quiet` seconds without a matching request
   (default 2, range 0–60). Each suppressed request restarts this initial

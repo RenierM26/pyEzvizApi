@@ -387,6 +387,8 @@ class NativeRecordingServer(SelfHostedServer):
                 if closing:
                     break
         except (ConnectionError, TimeoutError):
+            # A peer may leave while its empty HTTP response is being sent.
+            # Drop this transport only; finally closes and untracks the writer.
             pass
         finally:
             self._http_writers.discard(writer)

@@ -131,3 +131,13 @@ pinned peer address, but that does not upgrade the LBS/DAS authentication
 transport. Keep it on an isolated trusted LAN; no internet-security claim
 or blanket CodeQL suppression is justified. Any new alert still needs
 individual review against these boundaries.
+
+
+Current PR findings [2996](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/2996)
+(production derivation) and
+[2997](https://github.com/RenierM26/pyEzvizApi/security/code-scanning/2997)
+(synthetic peer) flag that MD5 use. They remain open for maintainer review;
+this documentation is not a dismissal or acceptance of the production risk.
+The test uses generated ephemeral secrets and deliberately implements the
+firmware's derivation independently. Neither changing the hash nor hiding it
+from analysis would be a valid compatibility fix.

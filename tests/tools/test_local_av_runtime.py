@@ -224,10 +224,30 @@ def test_real_worker_timeout_kills_owned_helper_group(tmp_path, monkeypatch):
         os.kill(pids['worker'], 0)
     # The killed helper can briefly await the host init's reap as a zombie;
     # it must not remain running or own open process resources.
-    stat = Path('/proc') / str(pids['helper']) / 'stat'
+    assert _helper_stopped(Path('/proc') / str(pids['helper']) / 'stat')
+
+
+def _helper_stopped(stat: Path) -> bool:
     try:
         state = stat.read_text()
-    except FileNotFoundError:
-        state = None  # Host init can reap between observation and read.
-    if state is not None:
-        assert state.split()[2] == 'Z'
+    except (FileNotFoundError, ProcessLookupError):
+        # Reaped before open (ENOENT) or between open and read (ESRCH).
+        return True
+    # The parenthesized command name can itself include spaces and parentheses.
+    return state.rpartition(') ')[2].split()[0] == 'Z'
+
+
+@pytest.mark.parametrize('error', [FileNotFoundError, ProcessLookupError])
+def test_reaped_helper_is_stopped(monkeypatch, error):
+    def disappeared(_path):
+        raise error
+
+    monkeypatch.setattr(Path, 'read_text', disappeared)
+    assert _helper_stopped(Path('stat'))
+
+
+@pytest.mark.parametrize(('state', 'stopped'), [('Z', True), ('R', False), ('S', False)])
+def test_helper_must_not_be_live(tmp_path, state, stopped):
+    stat = tmp_path / 'stat'
+    stat.write_text(f'42 (worker ) helper) {state} 1 2 3')
+    assert _helper_stopped(stat) is stopped

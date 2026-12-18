@@ -183,8 +183,8 @@ def test_real_aac_frames_survive_native_sized_callback_splits():
     encoded = BytesIO()
     with av.open(encoded, "w", format="adts") as output:
         stream = output.add_stream("aac", rate=16000)
-        stream.layout = "mono"
-        stream.bit_rate = 32000
+        stream.codec_context.layout = "mono"
+        stream.codec_context.bit_rate = 32000
         for _ in range(6):
             frame = av.AudioFrame(format="fltp", layout="mono", samples=1024)
             frame.sample_rate = 16000

@@ -230,9 +230,10 @@ def export(plan: list[dict[str, Any]], spool: Any, width: int, height: int,
     with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.scheduled-', suffix='.mkv') as output:
         with av.open(output, 'w', format='matroska') as container:
             stream = container.add_stream('ffv1')
-            stream.width, stream.height, stream.pix_fmt = width * 2, height, 'yuv420p'
-            stream.time_base = stream.codec_context.time_base = Fraction(1, 1000)
-            stream.codec_context.thread_count = 1
+            codec = stream.codec_context
+            codec.width, codec.height, codec.pix_fmt = width * 2, height, 'yuv420p'
+            stream.time_base = codec.time_base = Fraction(1, 1000)
+            codec.thread_count = 1
             for pair in plan:
                 if time.monotonic() - started > MAX_EXPORT_SECONDS:
                     raise ValueError('artifact encode session limit exceeded')

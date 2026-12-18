@@ -21,6 +21,20 @@ overlay methods, see [LAN imaging controls and live LC1C results](lc1c-lan-comma
 | On-screen overlay | `set_camera_osd` | Overlay controls are separate from color presets and rotation. |
 | Lens defog | `set_lens_defog_mode` | IoT `Video/LensCleaning.DefogCfg`; match the reported local index and check mode support. |
 
+## IoT image flip
+
+`set_image_flip_iot(serial, enabled=True, local_index="1")` first reads
+`Video/1/VideoAdjustment/ImageFlip` on the selected index. The PUT replaces
+the feature value, so the SDK copies the returned settings, including
+`imageFlipStyle` when present, changing only `enabled`. A failed read or
+invalid configuration stops the write. This is not atomic: avoid concurrent
+edits to the same feature.
+
+For devices that cannot read the feature, use `payload=` only if you know
+the complete replacement. It skips the read and takes precedence over
+`enabled=`. Omitted fields can be lost. This does not change the legacy
+mirror or toggle methods.
+
 ## Legacy cloud request shapes
 
 These examples describe the Android 7.4.1 request paths, cross-checked in

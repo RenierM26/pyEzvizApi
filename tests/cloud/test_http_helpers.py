@@ -1069,7 +1069,8 @@ def test_iot_feature_user_helpers_normalize_payloads(monkeypatch) -> None:
         == 200
     )
     assert client.set_intelligent_fill_light("CAM123", enabled=False)["meta"]["code"] == 200
-    assert client.set_image_flip_iot("CAM123", enabled=True)["meta"]["code"] == 200
+    explicit = {"value": {"enabled": True, "imageFlipStyle": "CENTER"}}
+    assert client.set_image_flip_iot("CAM123", enabled=False, payload=explicit)["meta"]["code"] == 200
     assert (
         client.set_image_flip_iot("CAM123", payload='{"value":{"enabled":false}}')["meta"]["code"]
         == 200
@@ -1086,8 +1087,63 @@ def test_iot_feature_user_helpers_normalize_payloads(monkeypatch) -> None:
     }
     assert calls[2]["domain_id"] == "VideoAdjustment"
     assert calls[2]["action_id"] == "ImageFlip"
-    assert calls[2]["payload"] == {"value": {"enabled": True}}
+    assert len(calls) == 4
+    assert calls[2]["payload"] == explicit
     assert calls[3]["payload"] == {"value": {"enabled": False}}
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        {"enabled": False, "imageFlipStyle": "CENTER", "extra": {"mode": 1}},
+        {"enabled": True, "imageFlipStyle": ""},
+        {"enabled": True},
+    ],
+)
+def test_image_flip_preserves_current_feature_on_same_index(monkeypatch, current) -> None:
+    client = _client()
+    requests_sent = []
+
+    def send(req, **kwargs):
+        requests_sent.append((req.method, req.url, req.body, kwargs["max_retries"]))
+        if req.method == "GET":
+            return _response(text=json.dumps({"meta": {"code": 200}, "data": current}))
+        return _response(text='{"meta":{"code":200},"updated":true}')
+
+    monkeypatch.setattr(client, "_send_prepared", send)
+    enabled = not current["enabled"]
+    result = client.set_image_flip_iot("cam123", enabled=enabled, local_index="2", max_retries=1)
+    url = "https://apiieu.ezvizlife.com/v3/iot-feature/feature/CAM123/Video/2/VideoAdjustment/ImageFlip"
+    assert result["updated"] is True
+    read, write = requests_sent
+    assert read == ("GET", url, None, 1)
+    assert (write[0], write[1], write[3]) == ("PUT", url, 1)
+    assert json.loads(write[2]) == {"value": {**current, "enabled": enabled}}
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"meta": {"code": 400}},
+        {"meta": {"code": 200}},
+        {"meta": {"code": 200}, "data": []},
+        {"meta": {"code": 200}, "data": {"imageFlipStyle": "CENTER"}},
+        {"meta": {"code": 200}, "data": {"enabled": "false"}},
+        {"meta": {"code": 200}, "data": {"enabled": True, "imageFlipStyle": []}},
+    ],
+)
+def test_image_flip_does_not_write_after_bad_read(monkeypatch, response) -> None:
+    client = _client()
+    methods = []
+
+    def send(req, **kwargs):
+        methods.append(req.method)
+        return _response(text=json.dumps(response))
+
+    monkeypatch.setattr(client, "_send_prepared", send)
+    with pytest.raises(PyEzvizError):
+        client.set_image_flip_iot("CAM123", enabled=False)
+    assert methods == ["GET"]
 
 
 def test_set_image_flip_iot_requires_enabled_or_payload() -> None:

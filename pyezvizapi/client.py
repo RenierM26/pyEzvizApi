@@ -2465,7 +2465,11 @@ class EzvizClient:
         local_index: str = "1",
         max_retries: int = 0,
     ) -> JsonDict:
-        """Set image flip configuration using the IoT feature endpoint."""
+        """Update enabled on the current ImageFlip value or send an explicit replacement.
+
+        Without a payload, read the same video index first and refuse an invalid
+        configuration. An explicit payload takes precedence and skips the read.
+        """
         return _controls.set_image_flip_iot(
             self,
             serial,

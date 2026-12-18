@@ -9,6 +9,12 @@ import sys
 
 import pyezvizapi
 from pyezvizapi.push.lan import LanAlarmEvent, LanAlarmListener, decode_lan_alarm
+from pyezvizapi.selfhosted import (
+    NativeMotionClip,
+    NativeMotionConfig,
+    NativeRecordingServer,
+    NativeUploadStatus,
+)
 from pyezvizapi.streaming.native_stream import (
     NativeMpegTsStream,
     NativeSourceClock,
@@ -45,6 +51,10 @@ def main() -> None:
         group="console_scripts", name="pyezvizapi-alarm-receiver")
     if not callable(receiver.load()):
         raise RuntimeError("Packaged LAN receiver entry point is not callable")
+    if not callable(NativeRecordingServer) or NativeUploadStatus(False, 0, 0, 0, 0).active:
+        raise RuntimeError("Native receiver base exports unavailable")
+    if not callable(NativeMotionConfig) or not callable(NativeMotionClip):
+        raise RuntimeError("Automatic native recorder base exports unavailable")
     if "av" in sys.modules or "homeassistant" in sys.modules:
         raise RuntimeError("Optional streaming/HA dependencies were imported eagerly")
     if not (package.parent / "py.typed").is_file():

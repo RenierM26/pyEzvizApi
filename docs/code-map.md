@@ -17,6 +17,8 @@ for new code and test hooks. See [HA compatibility](ha-compatibility.md) and
 | Public client operations | `client.py → cloud/operations/{inventory,devices,controls,settings,intercom,recordings,capture}.py` |
 | MQTT and channel-99 push | `push/mqtt.py; push/longlink/` |
 | Cloud-free device server (LBS/DAS) | `selfhosted/` |
+| Automatic native motion MP4s | `selfhosted/_native_motion.py`, `streaming/media/_clip_directory.py` and [example](../examples/native_motion.py) |
+| Opt-in C1C renewal and bounded HTTPS native uploads | `selfhosted/_ecdh.py`, `selfhosted/native_recording.py`, `selfhosted/_native_upload.py` and `selfhosted/_upload_http.py` |
 | CLI flags and command dispatch | `cli/arguments.py; cli/main.py; cli/commands/` |
 | Cloud stream negotiation/framing | `streaming/cloud/bootstrap.py; streaming/cloud/protocol.py` |
 | Explicit experimental Talk routes and local/relay ownership | `streaming/talk.py` ([contract](talk-routes.md)); `streaming/local/hcnetsdk/talk.py`; private `streaming/cloud/_tts*` helpers |
@@ -26,6 +28,7 @@ for new code and test hooks. See [HA compatibility](ha-compatibility.md) and
 | Local capture, decode windows and payload routing | `streaming/local/{capture,windows,payloads,diagnostics}.py` |
 | RTP, MPEG-PS, clocks and remux | `streaming/media/` |
 | Streaming source selection and bounded sessions | `streaming/{selection,discovery,capture,native_session,native_stream}.py` |
+| LAN motion clips and closed native recording sets | `streaming/motion.py`, `streaming/media/_motion_mp4.py` and `streaming/{native_recording,_native_parts,_native_av}.py` |
 | Small shared conversion/time/crypto/DNS helpers | `_shared/` |
 
 ## Where new code belongs

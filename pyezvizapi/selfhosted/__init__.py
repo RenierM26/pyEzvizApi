@@ -2,10 +2,12 @@
 
 from pyezvizapi.devices.camera_events import CameraEvent
 
+from ._native_motion import NativeMotionClip, NativeMotionConfig
 from ._picture_http import AlarmPictureListener
 from ._pictures import AlarmPicture
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._settings import DevicePlan, MotionDetectionArea
+from .native_recording import NativeRecordingServer, NativeUploadStatus
 from .server import (
     DEFAULT_DAS_PORT,
     DEFAULT_LBS_PORT,
@@ -35,5 +37,9 @@ __all__ = [
     "DeviceProfile",
     "DeviceState",
     "MotionDetectionArea",
+    "NativeMotionClip",
+    "NativeMotionConfig",
+    "NativeRecordingServer",
+    "NativeUploadStatus",
     "SelfHostedServer",
 ]

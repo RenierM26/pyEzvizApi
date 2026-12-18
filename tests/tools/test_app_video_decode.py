@@ -219,8 +219,9 @@ def encode_paired_file(tmp_path):
     with av.open(str(source), 'w', format='matroska') as output:
         tracks = [output.add_stream('libx265', rate=15) for _ in range(2)]
         for track in tracks:
-            track.width, track.height, track.pix_fmt = 64, 48, 'yuv420p'
-            track.options = {'x265-params': 'pools=none:frame-threads=1:log-level=error',
+            codec = track.codec_context
+            codec.width, codec.height, codec.pix_fmt = 64, 48, 'yuv420p'
+            codec.options = {'x265-params': 'pools=none:frame-threads=1:log-level=error',
                              'preset': 'ultrafast'}
         for i in range(3):
             for lens, track in enumerate(tracks):

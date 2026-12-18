@@ -58,6 +58,87 @@ reported values but sets `connected` to false; treat those values as stale.
 If a device has been removed, `state(serial)` raises `KeyError`; a snapshot
 obtained before removal remains unchanged.
 
+## Experimental cloud recording command
+
+A camera policy (including a report-only policy) and the settings-trial preset
+can receive the C1C `1002/10` JSON `Cloud` report.
+`server.state(serial).cloud_recording` is a read-only mapping of explicit
+channel numbers to booleans. Missing channels are **unknown**, not OFF.
+A complete valid report replaces this mapping; omitted channels are not inferred.
+Invalid reports leave the last valid snapshot unchanged. Disconnect makes it
+stale; a new authenticated connection clears it. This is device-reported
+configuration, not subscription status, upload permission, or proof of a clip.
+
+The captured C1C command writes a flag **and an all-day plan**. To request that
+exact operation, grant `DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY` in a
+camera `DevicePolicy`, then explicitly call:
+
+```python
+# Only after an independently authorized device connection and baseline check:
+await server.set_cloud_recording_all_day(serial, True, timeout=10)
+# Wait for an independent report; acknowledgement alone does not update this.
+reported = server.state(serial).cloud_recording
+```
+
+`False` requests OFF using the same plan. Both operations replace a custom
+schedule with the captured channel-1 `planStatus: 3` / `00:00`–`00:00` plan;
+there is no schedule-preserving toggle or schedule getter here. Use this only
+when that replacement is intended. The method accepts only a boolean. No
+existing preset grants this command, and receiving a report never grants it.
+It sends once on the current authenticated link, with the ordinary queue/deadline
+and reconnect rules. After a timeout, inspect the device rather than blindly
+retrying.
+
+Wire contract: JSON `1002/20288` with `BusiID: 3000`, `Data.Cloud` containing
+channel 1, status, recordPlan and planStatus, plus an empty `Data.TypeList`.
+The request uses `CmdVer: "2.0"`; only a same-sequence `1002/20289` integer
+`result` under the observed V2 reply envelope completes the call. A nonzero
+result raises `DeviceCommandError`. No operation code, compression field,
+subscription API or account action is involved.
+
+**Evidence boundary:** a decrypted C1C cloud/app OFF→ON sequence supplied these
+JSON requests, zero-result replies and subsequent reports for channels 0 and 1.
+Both channels changed despite the request naming channel 1. Transitional reports
+initially held the old values; do not treat the first report as confirmation.
+The cloud flow also sent a separate XML command, whose nonzero replies do not
+qualify it as a working setter; this API does not send that XML command.
+A separate attended C1C request-only test used the JSON-only operation through
+an isolated prototype authentication adapter. A separately opted-in
+[public C1C renewal adapter](native-upload.md#standalone-c1c-authentication-adapter)
+is now available; this historical run was not a test of the packaged API. After
+an independently checked OFF baseline, one local enable received a zero-result
+reply. One authenticated native recording request (`3000/20751`) arrived
+22.643 seconds after the cue marker (22.812 seconds after the reply). No
+independent ON report arrived, and no upload destination was issued: zero media
+objects were admitted or retained. The test receiver and temporary routing were
+removed; original service was independently verified with both cloud flags OFF.
+
+This is evidence of local command acknowledgement followed by request generation,
+**not full hardware qualification**. It does not establish a reported ON state,
+persistent configuration, the request's physical cause, a saved clip, or
+subscription-independent recording. Missing reports remain unknown; neither a
+request nor a successful reply may be substituted for device-reported state.
+Loopback tests validate serialization, permission isolation, reply matching,
+report ordering, timeouts and reconnects. Other models, including Air Husky,
+remain unqualified.
+
+A later separately authorized attended run acknowledged a local enable and
+retained five uploads with exact camera confirmations, including an inclusive
+one-tick last part. It still produced no independent ON report, and playback
+of that new set was not verified. The original service and OFF flags were
+checked after scoped cleanup. This extends the evidence to confirmed uploads,
+not the full OFF → reported ON → playable-new-clip chain.
+
+For repeated capture, [native motion recording](native-motion.md) coordinates
+grants, confirmed uploads, verified conversion and rearming. It does not
+issue this command. The runnable example can request it separately.
+
+This command method does not start a receiver or grant upload admission.
+The optional [native receiver](native-upload.md) needs a separate explicit
+capability, authenticated link and bounded window. The
+[native recording worker](native-recording.md) still needs a closed, confirmed
+set. Verify reported state, uploads and playable media independently.
+
 ## Protocol summary
 
 | Step | Frames |
@@ -212,6 +293,7 @@ server.add_device("Q12345680", "MNOPQR", profile=DevicePolicy(DeviceCategory.CAM
 | Camera motion | `GET_MOTION_SENSITIVITY`, `SET_MOTION_SENSITIVITY`, `GET_MOTION_DETECTION_AREA`, `SET_MOTION_DETECTION_AREA` |
 | Camera picture | `SET_IMAGE_PARAMETERS`, `SET_DAY_NIGHT_SENSITIVITY`, `SET_WIDE_DYNAMIC_RANGE` |
 | Camera alarm | `SET_ALARM_TONE` |
+| Camera recording | `SET_CLOUD_RECORDING_ALL_DAY` — [experimental channel-1 flag and plan replacement](#experimental-cloud-recording-command) |
 | Camera uploads | `RECEIVE_ALARM_PICTURES` **and** an [upload listener and image password](#receiving-original-alarm-pictures) |
 
 A camera policy receives the same passive reports as the settings trial.
@@ -300,6 +382,17 @@ By default the server neither replies to upload requests nor handles media.
 [Diagnostics](#inspecting-camera-captures-offline) remain header-only for these
 routes, even with uploads enabled. The [Channel-99 helper](channel99.md#reading-motion-notifications)
 produces the same event type independently.
+
+For a host-side video buffer triggered by these requests, see
+[local motion clips](motion-clips.md). The optional recorder uses a separate
+local video track, not the camera's picture or cloud recording upload.
+
+If a separate trusted receiver has already confirmed and closed a set of
+native video parts, the [offline converter](native-recording.md) can verify
+that set and optionally save an MP4 with sound. The default server does not
+produce that handoff; the [opt-in native receiver](native-upload.md) is a
+separate API. Neither a motion request nor a confirmed alarm JPEG qualifies
+as a native recording.
 
 ### Motion pictures and fresh local stills
 

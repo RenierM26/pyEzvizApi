@@ -28,7 +28,7 @@ from xml.etree.ElementTree import ParseError
 from pyezvizapi.constants import SoundMode
 from pyezvizapi.devices.camera_events import CameraEvent
 
-from . import _commands, _events, _picture_http, _settings, codec
+from . import _cloud_recording, _commands, _ecdh, _events, _picture_http, _settings, codec
 from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
@@ -49,6 +49,7 @@ from ._session import (
 )
 from ._settings import DevicePlan, MotionDetectionArea
 from ._state import DeviceState, MutableDeviceState
+from ._upload_http import HEADER_LIMIT
 
 __all__ = [
     "COMMAND_TIMEOUT",
@@ -115,10 +116,17 @@ class SelfHostedServer:
     ``on_event`` is a fast synchronous callback on that loop, separate from
     state changes. Select one source for automation: a provisional upload
     request and a subsequent alarm report can describe the same incident.
+    ``on_connection(serial, connected)`` runs on that loop for each accepted
+    DAS connection (including a replacement without an intervening disconnect)
+    and when the current link retires. Keep all callbacks nonblocking.
     ``profiles`` accepts presets or an explicit device policy per serial. For
     cameras with configured switch support, ``switch_routes`` maps additional
     switch IDs to their expected result domains. Original pictures require
     an explicit listener, per-camera receive grant and separate image password.
+    ``ecdh_devices`` separately opts registered, already-provisioned cameras into
+    the legacy EZIoT renewal flow (tested with C1C). It never creates an identity
+    or falls back to classic full authentication for those devices. This is not
+    TLS: isolate the LAN and keep verification codes private.
     """
 
     def __init__(  # noqa: PLR0913 - keep the existing keyword-only options compatible
@@ -137,7 +145,12 @@ class SelfHostedServer:
         clock: Callable[[], float] = time.time,
         alarm_pictures: AlarmPictureListener | None = None,
         image_passwords: Mapping[str, str] | None = None,
+        on_connection: Callable[[str, bool], None] | None = None,
+        ecdh_devices: frozenset[str] = frozenset(),
     ) -> None:
+        self._ecdh_devices = frozenset(ecdh_devices)
+        if self._ecdh_devices - devices.keys():
+            raise ValueError("ECDH requires a configured device")
         profiles = profiles or {}
         if profiles.keys() - devices.keys():
             raise ValueError("Profiles require a configured device")
@@ -165,6 +178,7 @@ class SelfHostedServer:
         self.keepalive = keepalive
         self._on_update = on_update
         self._on_event = on_event
+        self._on_connection = on_connection
         self._clock = clock
         self._servers: list[asyncio.Server] = []
         self._writers: set[asyncio.StreamWriter] = set()
@@ -208,7 +222,7 @@ class SelfHostedServer:
                         self._picture_client,
                         pictures.host,
                         pictures.port,
-                        limit=_picture_http.HEADER_LIMIT,
+                        limit=HEADER_LIMIT,
                         ssl=pictures.ssl_context,
                         ssl_handshake_timeout=_picture_http.HEADER_TIMEOUT
                         if pictures.ssl_context
@@ -300,6 +314,25 @@ class SelfHostedServer:
         elif session.profile is not DeviceProfile.CAMERA_SETTINGS_TRIAL:
             raise ValueError("Requires the camera settings trial profile")
         return session
+
+    async def set_cloud_recording_all_day(
+        self, subserial: str, enabled: bool, *, timeout: float = COMMAND_TIMEOUT
+    ) -> None:
+        """Request the captured C1C channel-1 flag and all-day plan together.
+
+        Requires an explicit SET_CLOUD_RECORDING_ALL_DAY camera policy; no preset
+        grants it. This replaces a custom recording schedule, even when disabling.
+        Acknowledgement is not application, upload permission or recording proof.
+        Inspect independent cloud_recording reports and actual media separately.
+        No automatic retry or subscription/account change is performed.
+        """
+        session = self._sessions[subserial]
+        if not isinstance(session.profile, DevicePolicy):
+            raise ValueError("Requires a set_cloud_recording_all_day camera policy")
+        session.profile.require(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+        await session.exchange(
+            _commands.CLOUD_RECORDING_SET, _cloud_recording.all_day_request(enabled), timeout
+        )
 
     async def get_motion_sensitivity(
         self, subserial: str, *, operation_code: str, timeout: float = COMMAND_TIMEOUT
@@ -479,7 +512,15 @@ class SelfHostedServer:
 
     def _retire(self, session: Session) -> None:
         if session.retire():
-            self._notify(session.state.subserial)
+            self._connection_changed(session.state.subserial, False)
+
+    def _connection_changed(self, subserial: str, connected: bool) -> None:
+        if self._on_connection is not None:
+            try:
+                self._on_connection(subserial, connected)
+            except Exception:
+                _LOGGER.warning("on_connection callback failed")
+        self._notify(subserial)
 
     def _notify(self, subserial: str) -> None:
         if self._on_update is not None:
@@ -507,7 +548,9 @@ class SelfHostedServer:
         while True:
             first, payload = await _read_frame(reader)
             command = first >> 4
-            if command == 1:
+            if first == _ecdh.AUTH_I:
+                authenticated = await self._ecdh_auth(reader, writer, payload)
+            elif command == 1:
                 authenticated = await self._full_auth(reader, writer, payload)
             elif command == 7:
                 authenticated = await self._refresh(reader, writer, payload)
@@ -537,7 +580,11 @@ class SelfHostedServer:
     ) -> tuple[Session, bytes] | None:
         request = codec.parse_full_auth_i(payload)
         session = self._sessions.get(request.subserial)
-        if session is None or not request.verify(session.shared):
+        if (
+            session is None
+            or request.subserial in self._ecdh_devices
+            or not request.verify(session.shared)
+        ):
             self._report_refused(request.subserial, "unknown device or bad signature")
             return None
         subserial = request.subserial
@@ -563,6 +610,34 @@ class SelfHostedServer:
         _LOGGER.info("LBS: %s full authentication complete", subserial)
         return session, session_key
 
+    async def _ecdh_auth(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
+    ) -> tuple[Session, bytes] | None:
+        hello = _ecdh.parse_hello(payload)
+        serial = hello.subserial
+        session = self._sessions.get(serial)
+        if session is None or serial not in self._ecdh_devices:
+            self._report_refused(serial, "ECDH not configured")
+            return None
+        prior = session.master
+        response, master = _ecdh.exchange(hello, session.shared)
+        writer.write(response)
+        await writer.drain()
+        first, body = await _read_frame(reader)
+        device_id = _ecdh.verify_update(first, body, serial, master)
+        if session.device_id is not None and device_id != session.device_id:
+            raise ValueError("ECDH device identity changed")
+        if self._closing or self._sessions.get(serial) is not session or session.master != prior:
+            return None
+        key = codec.new_session_key()
+        writer.write(_ecdh.renewal(serial, master, device_id, key))
+        await writer.drain()
+        if self._closing or self._sessions.get(serial) is not session or session.master != prior:
+            return None
+        session.device_id, session.master = device_id, master
+        session.issue_key(key)
+        return session, key
+
     async def _refresh(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: bytes
     ) -> tuple[Session, bytes] | None:
@@ -575,7 +650,12 @@ class SelfHostedServer:
         random_a = self._refresh_challenge(session, refresh)
         if random_a is None or master is None:
             _LOGGER.info("LBS: %s has unknown keys, requesting full auth", refresh.subserial)
-            writer.write(codec.refresh_reject())
+            status = (
+                _ecdh.MASTER_INVALID
+                if refresh.subserial in self._ecdh_devices
+                else codec.REFRESH_REJECT_UNKNOWN_KEY
+            )
+            writer.write(codec.refresh_reject(status))
             await writer.drain()
             return None
         random_b = os.urandom(1)[0]
@@ -645,7 +725,7 @@ class SelfHostedServer:
                 state.reset_reports()
             state.connected = True
             state.last_seen = self._clock()
-            self._notify(state.subserial)
+            self._connection_changed(state.subserial, True)
             _LOGGER.info("DAS: %s connected from %s", state.subserial, peer)
             await self._das_loop(session, connection, reader)
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
@@ -666,9 +746,13 @@ class SelfHostedServer:
         if (
             self._closing
             or session is None
-            or session.device_id != packet.client_id
+            or session.device_id is None
             or packet.will_payload is None
         ):
+            return None
+        serial = session.state.subserial
+        ecdh = serial in self._ecdh_devices
+        if packet.client_id != session.device_id and not (ecdh and not packet.client_id):
             return None
         for key in reversed(session.pending_keys):
             try:
@@ -677,6 +761,12 @@ class SelfHostedServer:
                 continue
             if not isinstance(info, dict):
                 continue
+            if ecdh:
+                # EZIoT sends an empty MQTT client ID; the encrypted Will carries
+                # both identities instead. Check both even with a populated ID.
+                if not _ecdh.matches_identity(packet.will_topic, info, serial, session.device_id):
+                    continue
+                del info["DeviceID"]
             # One CONNECT per key, and older keys are superseded: replays fail.
             session.pending_keys.clear()
             session.state.info = info
@@ -781,6 +871,34 @@ class SelfHostedServer:
         if session.state.apply_switches(changes, domain=domain):
             self._notify(session.state.subserial)
 
+    def _handle_cloud_recording_publish(
+        self, session: Session, publish: codec.DevicePublish, topic: Topic
+    ) -> bool:
+        """Called only after the exact route, role and sequence envelope checks."""
+        version = publish.metadata.get("CmdVer")
+        role = publish.metadata["MsgType"]
+        if topic == _cloud_recording.REPLY:
+            if isinstance(version, str) and version in _cloud_recording.VERSIONS and role == 2:
+                assert publish.sequence is not None
+                session.accept_reply(topic, publish.sequence, publish.body)
+            return True
+        if (
+            topic != _cloud_recording.REPORT
+            or not isinstance(version, str)
+            or (version not in _cloud_recording.VERSIONS and version != "v1.0.0")
+        ):
+            return False
+        if role != 1:
+            return True
+        channels = _cloud_recording.parse_report(publish.body)
+        if channels is None:
+            return False
+        if session.state.cloud_recording != channels:
+            # Replace, do not invent or retain omitted channel values.
+            session.state.cloud_recording = channels
+            self._notify(session.state.subserial)
+        return True
+
     def _handle_settings_publish(
         self, session: Session, publish: codec.DevicePublish, topic: Topic
     ) -> None:
@@ -788,13 +906,17 @@ class SelfHostedServer:
         if (
             not _commands.uses_settings_reports(session.profile)
             or publish.topic != f"/{topic[0]}/{topic[1]}"
-            or publish.sequence is None
+            or type(publish.sequence) is not int
             or type(msg_type) is not int
-            or publish.metadata.get("CmdVer") != "v1.0.0"
         ):
             return
         state = session.state
         try:
+            version = publish.metadata.get("CmdVer")
+            if self._handle_cloud_recording_publish(session, publish, topic):
+                return
+            if version != "v1.0.0":
+                return
             if topic in _commands.SETTINGS_REPLIES:
                 if msg_type == 2:
                     session.accept_reply(topic, publish.sequence, publish.body)

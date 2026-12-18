@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
 
-from . import _settings, codec
+from . import _cloud_recording, _settings, codec
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 
 type Topic = tuple[int, int]
@@ -35,10 +35,21 @@ AREA_QUERY = Command((2000, 19201), (2000, 19202), _settings.parse_area_reply)
 AREA_SET = Command((2000, 19203), (2000, 19204), _settings.parse_ack)
 TONE_SET = Command((2000, 13331), (2000, 13332), _settings.parse_ack)
 PICTURE_SET = Command((1001, 18829), (3100, 18830), _settings.parse_ack)
+CLOUD_RECORDING_SET = Command(
+    _cloud_recording.REQUEST, _cloud_recording.REPLY, _cloud_recording.parse_reply
+)
 
 SETTINGS_REPLIES = frozenset(
     command.reply
-    for command in (SENSITIVITY_QUERY, SENSITIVITY_SET, AREA_QUERY, AREA_SET, TONE_SET, PICTURE_SET)
+    for command in (
+        SENSITIVITY_QUERY,
+        SENSITIVITY_SET,
+        AREA_QUERY,
+        AREA_SET,
+        TONE_SET,
+        PICTURE_SET,
+        CLOUD_RECORDING_SET,
+    )
 )
 
 

@@ -238,3 +238,31 @@ def test_unrelated_messages_and_malformed_inputs_are_not_events() -> None:
         assert seen == [EVENT]
 
     _run(scenario, on_event=seen.append)
+
+
+def test_link_notifications_include_direct_replacement() -> None:
+    links: list[tuple[str, bool]] = []
+    events: list[CameraEvent] = []
+
+    def changed(serial: str, connected: bool) -> None:
+        links.append((serial, connected))
+        raise RuntimeError("private message")
+
+    async def scenario(server: SelfHostedServer, device: FakePlug, updates: list[str]) -> None:
+        await _connect(server, device)
+        await _send(device, REQUEST, 5, json.dumps(EARLY), 1)
+        replacement = FakePlug(device.lbs_port)
+        try:
+            replacement.auth_i_0102 = True
+            await replacement.authenticate()
+            assert await replacement.connect() == codec.CONNACK_ACCEPTED
+            await _send(replacement, REQUEST, 5, json.dumps(EARLY), 1)
+            await device.close()
+            assert links == [(SERIAL, True), (SERIAL, True)]
+            assert events == [HINT, HINT]
+            server.remove_device(SERIAL)
+        finally:
+            await replacement.close()
+
+    _run(scenario, on_event=events.append, on_connection=changed)
+    assert links == [(SERIAL, True), (SERIAL, True), (SERIAL, False)]

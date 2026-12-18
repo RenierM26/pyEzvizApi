@@ -1,5 +1,6 @@
 """Synthetic lock reports and shareable callback summaries, never live identifiers."""
 
+from collections.abc import Mapping
 import json
 
 import pytest
@@ -19,7 +20,7 @@ def _status(**changes: object) -> dict[str, object]:
     }
 
 
-def _summary(payload: dict[str, object]) -> dict[str, str | int | bool | None]:
+def _summary(payload: Mapping[str, object]) -> dict[str, str | int | bool | None]:
     return push.summarize_notification(payload, target_serial="LOCK", include_structure=True)
 
 
@@ -199,3 +200,57 @@ def test_no_lock_inference_without_version_or_consistent_identity() -> None:
     assert push.normalize_lock_status_event(ambiguous) is None
     del ext["version"]
     assert push.normalize_lock_status_event({"ext": ext}) is None
+
+
+def test_encoded_lock_value_preserves_raw_status_and_only_summarizes_types() -> None:
+    value = '  {"door":"0","signal":7,"private":"do not share"}'
+    payload = {"ext": _status(value=value)}
+    assert push.normalize_lock_status_event(payload) == push.LockStatusEvent(
+        "LOCK", 2, door=0, signal=7
+    )
+    generic = push.normalize_device_status_event(payload)
+    assert generic is not None and generic.value == value
+    assert payload == {"ext": _status(value=value)}
+    assert _summary(payload) == {
+        **_summary({"ext": _status(value={"door": "0", "signal": 7})}),
+        "value_type": "string",
+    }
+    assert _summary({"ext": _status(value=value, deviceSerial="OTHER")}) == {
+        "target": "other_device"
+    }
+    ambiguous = {**payload, "deviceSerial": "OTHER"}
+    assert _summary(ambiguous)["reason"] == "conflicting_identifiers"
+    assert "door_type" not in _summary(ambiguous)
+    assert push.normalize_lock_status_event(ambiguous) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '{"door":0',
+        '{"door":1,"door":0}',
+        '{"door":0} trailing',
+        '[{"door":1}]',
+        json.dumps('{"door":0}'),
+        '{"lock":true,"signal":null}',
+        '{"door":0,"signal":NaN}',
+        pytest.param('{"door":' + "[" * 2000 + "0" + "]" * 2000 + "}", id="deep"),
+        pytest.param('{"door":0}' + " " * 65536, id="oversized-object"),
+    ],
+)
+def test_invalid_encoded_lock_value_does_not_produce_an_event(value: str) -> None:
+    payload = {"ext": _status(value=value)}
+    assert push.normalize_lock_status_event(payload) is None
+    assert _summary(payload)["value_type"] == "string"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"version": "v4"}, {"domain": "Other"}, {"key": "other"}, {"version": None}],
+)
+def test_status_string_is_not_inspected_outside_v3_lock_status(
+    changes: dict[str, str | None],
+) -> None:
+    payload = {"ext": _status(value='{"door":0}', **changes)}
+    assert push.normalize_lock_status_event(payload) is None
+    assert "door_type" not in _summary(payload)

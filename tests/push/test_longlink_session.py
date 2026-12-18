@@ -842,18 +842,22 @@ def test_notification_layout_follows_account_not_wire_fields(brand: str) -> None
 
 
 @pytest.mark.parametrize("mainland", [False, True])
-def test_unattributed_callback_before_lock_report_stays_unattributed(mainland: bool) -> None:
+@pytest.mark.parametrize("encoded_value", [False, True])
+def test_unattributed_callback_before_lock_report_stays_unattributed(
+    mainland: bool, encoded_value: bool
+) -> None:
     """A nearby report must not lend its identity to an opaque frame."""
     token = {"username": "test"}
     if mainland:
         token.update(brand="ezviz-cn", api_url="api.ys7.com")
+    value = {"door": "0", "signal": 7}
     ext = {
         "x-type": "devStatus",
         "version": "v3",
         "deviceSerial": "LOCK",
         "localIndex": "0",
         "key": "lock_status",
-        "value": {"door": "0", "signal": 7},
+        "value": json.dumps(value) if encoded_value else value,
     }
     received: list[dict[str, object]] = []
     broker = Mock()
@@ -933,4 +937,31 @@ def test_system_message_identity_and_following_status(mainland: bool) -> None:
         assert len(received) == 5
         assert normalize_lock_status_event(received[-1]) == LockStatusEvent("LOCK", 0, door=0)
         assert sdk.messages_by_device == {"LOCK": {"ext": report}}
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("mainland", [False, True])
+@pytest.mark.parametrize("raw", ["2,time,LOCK,1,2701,id,0", "3,20,time,LOCK,1,0"])
+def test_leave_and_device_updates_cannot_overwrite_a_conflicting_device(
+    mainland: bool, raw: str
+) -> None:
+    token = {"username": "test"}
+    if mainland:
+        token.update(brand="ezviz-cn", api_url="api.ys7.com")
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        for seq, outer in enumerate(("LOCK", "OTHER"), 1):
+            frame = _notification_message(seq, {"deviceSerial": outer, "ext": raw})
+            conn._receive(broker, frame, KEY)
+            assert sdk.messages_by_device == {"LOCK": received[0]}
+    valid, conflict = received
+    assert summarize_notification(valid, target_serial="LOCK")["target"] == "match"
+    assert (
+        summarize_notification(conflict, target_serial="LOCK", include_structure=True)["reason"]
+        == "conflicting_identifiers"
+    )
+    assert normalize_intercom_call(valid) is None and normalize_intercom_event(valid) is None
     broker.publish.assert_not_called()

@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Attribute [Channel-99 leave messages](docs/channel99.md#notification-decoding)
+  separately from calls and alarms. Accept JSON strings as well as objects
+  for v3 lock reports without changing the original property value.
 - Compare [Channel-99 delivery counts](docs/channel99.md#counting-delivery-stages)
   with `get_push_diagnostics(include_delivery=True)`. Trace receipt, rejection,
   routing, decoding and callback attempts without enabling debug logs or
@@ -113,6 +116,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Keep conflicting leave and device update serials out of the latest-message
+  cache without suppressing callbacks.
 - Reject device status reports with a conflicting outer device serial when
   normalizing properties, without dropping the raw callback.
 - Stop CLI account commands before login when their token file cannot be read

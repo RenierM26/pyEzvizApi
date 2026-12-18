@@ -118,7 +118,7 @@ the limits of the door and lock evidence.
 To check individual events on a lock you own:
 
 1. Press the doorbell once without answering or unlocking. Test package
-   detection separately. Compare each action with the app's notifications
+   detection separately after checking the [package watch area](channel99-evidence.md#package-watch). Compare each action with the app's notifications
    and the [SDK callbacks before filtering](#summarizing-a-test-callback). Record relative timing and
    numeric event codes, including zero. Repeat with the app in the foreground
    and in the background.
@@ -401,6 +401,7 @@ from `pyezvizapi.constants` and pass `profile=MAINLAND_CHANNEL99_PROFILE`.
 | `ext` family (zero-based slots) | International EZVIZ | Mainland EZVIZ |
 | --- | --- | --- |
 | 1: alarm | Existing alarm keys, `customerType` (8) and `subType` (19) | Same, plus `alarmId` (10), `analysisType` (13), `analysisResult` (14) and `alarmFileId` (15) |
+| 2: leave message | Time (1), serial (2), channel (3), code (4), ID (5), optional length (6) and subtype (11) | Same |
 | 3: device update | Code (1), time (2), serial (3), channel (4, see below), numeric `subType` (6) | Same first four fields, numeric `subType` (5) and `calling_type` (7) |
 | 4: system message | Type (1), subtype (13), named `dev` and `type` in metadata (14) | Same type and subtype slots; positional `dev` and `smartType` in metadata (14) |
 | 14: call | `calling_type` (4), `calling_id` (5), `calling_status` (6), `analysis_type` (10), `custom_info` (15) | Same call fields, but `custom_info` is at 14 |
@@ -410,6 +411,14 @@ from `pyezvizapi.constants` and pass `profile=MAINLAND_CHANNEL99_PROFILE`.
 an existing ID takes precedence. If it is missing or empty, the mainland
 `alarmId` can supply the ID. A `file_id` alone is never an alarm ID.
 
+**Leave messages.** Family 2 retains `channel_type="2"` and `raw_fields`.
+With a serial of 1–32 ASCII letters or digits, a nonblank ID, a valid
+channel and a numeric code, it adds `time`, `device_serial`, `channel_no`,
+`leave_event_code` and `leave_id`. Empty or `-1` channels mean unknown
+(`-1`). Numeric `leave_length` and `subType` are optional. This is a
+message left on the device, not evidence of someone leaving, a doorbell
+press or a package delivery. The SDK does not fetch any media.
+
 **Device updates.** The serial is one slot later than in an alarm. Both
 layouts retain `channel_type="3"` and `raw_fields` and add `device_event_code`,
 `time`, `device_serial` and `channel_no` for valid messages. International
@@ -417,14 +426,16 @@ Android accepts four fields and uses channel `-1` unless more than five
 fields remain after dropping trailing empty fields. The mainland layout
 requires a channel slot. Slot 5 can contain private customer or entrance
 data; never share it. It is not an international subtype, even if numeric.
-A decoded update can replace the latest cached message for that device.
+Valid families 2, 3 and 4 can replace the latest cached message for their
+device. If an outer `deviceSerial` disagrees, the callback still runs but
+the cache does not change.
 
 **Calls.** Use [`normalize_intercom_call`](intercom.md#call-updates) for
 family 14. Call IDs and statuses are not alarm IDs and codes. Neither a
 call nor a device update automatically creates a ring event.
 
 JSON objects and JSON-encoded objects stay objects. Unsupported CSV families,
-unrecognized device layouts and Beans View families 3 and 4 retain only
+unrecognized device layouts and Beans View families 2, 3 and 4 retain only
 `channel_type` and `raw_fields`.
 
 Offline synthetic encrypted `/9000/1` frames exercise framing, decryption,
@@ -511,6 +522,10 @@ summary = summarize_notification(payload, target_serial=target_serial, include_s
   message family or `x-type` may be shown (otherwise `other`), along with
   `opaque_tail_length` for raw fields (32 means 32 or more). No event codes
   or property details are included. Never infer a device from timing.
+- **Families 1 and 2:** For a match, `include_structure=True` adds
+  `analysis_type` when the mainland alarm alias `analysisType` is present,
+  or `leave_event_code` and `subType` for a leave message. It omits the
+  analysis result, leave ID and length.
 - **Family 4:** For a match, `include_structure=True` adds
   `system_event_code`, `subType`, `smart_type` and `metadata_type`.
   Missing or out-of-range codes appear as `None`. For an unattributed
@@ -522,6 +537,8 @@ summary = summarize_notification(payload, target_serial=target_serial, include_s
   `DoorLockCtrl/DoorLockStatus`). These are hints, not a property identity.
   `value_type` and, on objects, `door_type`, `lock_type` and `signal_type`
   describe JSON types, not values. `missing` and `null` are distinct.
+  For a [v3 lock status](#lock-status-reports) encoded as a JSON string,
+  `value_type` stays `string` while the member types describe its contents.
 - **Other device:** Still only `{"target": "other_device"}`.
 
 Share only summaries and relative order. Keep identifiers, exact times,
@@ -632,8 +649,11 @@ for another or assume they identify the instant a setting took effect.
 
 Use `normalize_lock_status_event` from `pyezvizapi.push.notifications` on
 a decoded callback. It requires a [valid property](#reading-any-device-status-report)
-with explicit `version="v3"`, no domain, `key="lock_status"` and an object
-value. It returns a `LockStatusEvent` with `serial`, `channel` and three
+with explicit `version="v3"`, no domain, `key="lock_status"` and a value
+that is an object or a string encoding one JSON object. For string values
+the helper decodes one layer only, rejecting malformed JSON, duplicate
+keys and strings longer than 65,536 characters. The callback, cache and
+generic status event retain the original string. The helper returns a `LockStatusEvent` with `serial`, `channel` and three
 independent numeric codes: `door`, `lock` and `signal`.
 
 For example, a synthetic `value` of `{"door": "0", "signal": 7}` gives
@@ -711,7 +731,9 @@ only the phone notified. Allow delayed traffic to settle between windows.
 Count entry to your own callback **before** any queue or device filter.
 Share just the differences, whether the connection stayed ready and whether
 the app notified. The counts cover **all devices** on this listener and can
-include duplicates. Timing alone does not identify the sender.
+include duplicates. Timing alone does not identify the sender. Note whether
+the phone showed a system notification, an in-app alert or only a history
+entry: [Android has separate delivery paths](channel99-evidence.md#phone-delivery-versus-channel-99).
 
 - `received` counts PUBLISH deliveries to Paho's message callback before
   the SDK checks the session, size or envelope. Zero means no such delivery

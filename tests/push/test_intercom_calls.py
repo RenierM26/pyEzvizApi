@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from pyezvizapi.constants import MAINLAND_CHANNEL99_PROFILE
 from pyezvizapi.devices.intercom_events import normalize_intercom_call, normalize_intercom_event
 from pyezvizapi.push.notifications import decode_notification, summarize_notification
 
@@ -136,3 +137,19 @@ def test_call_needs_no_alarm_metadata_or_guessed_zone() -> None:
 def test_summary_projects_only_target_codes(ext: object, summary: dict[str, object]) -> None:
     payload = {"ext": ext, "alert": "private", "pushTime": 1234567890}
     assert summarize_notification(payload, target_serial="LOCK") == summary
+
+
+def test_mainland_lock_alarm_analysis_is_opt_in_and_not_a_physical_state() -> None:
+    raw = "1,time,LOCK,1,10069,,,,,0,id,0,,0,private-result,file"
+    frame = json.dumps({"ext": raw}).encode()
+    payload = decode_notification(frame, profile=MAINLAND_CHANNEL99_PROFILE)
+    assert normalize_intercom_event(payload) is None
+    summary = summarize_notification(payload, target_serial="LOCK")
+    assert "analysis_type" not in summary and summary["alert_type_code"] == 10069
+    assert summarize_notification(payload, target_serial="LOCK", include_structure=True) == {
+        **summary,
+        "analysis_type": 0,
+    }
+    assert "analysis_type" not in summarize_notification(
+        decode_notification(frame), target_serial="LOCK", include_structure=True
+    )

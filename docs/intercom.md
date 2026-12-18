@@ -164,6 +164,17 @@ with type **0**, not a missing type. Other statuses stay numeric and are
 not incoming calls. Correlate updates locally by serial and call ID;
 repeated incoming messages need not be new calls.
 
+Both Android builds special-case **type 4** statuses 2 and 3: they remove
+queued calls for that device. For the current device, 3 closes the call
+screen; 2 leaves it open if already in a call. Do not generalize these UI
+rules to the type-0 doorbell capture.
+
+Separately, mainland `AndroidpnReceiver.handleNotification` and international
+`PushProcessorImpl` check **family 3** device codes 20 and 21. In the
+door-video path, 20 closes the current screen and 21 checks the in-call
+flag first. These updates identify a device, not a family-14 call ID.
+Neither they nor family-2 leave messages create incoming calls or alarms.
+
 A [mainland Y3000FVX test](channel99-evidence.md#y3000fvx-videolock)
 confirmed this pattern after one unanswered doorbell press. An incoming
 call alone does not prove a physical button press on every device or

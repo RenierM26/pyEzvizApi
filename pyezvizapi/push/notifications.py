@@ -1,7 +1,7 @@
 """Pure EZVIZ notification decoding, independent of MQTT lifecycle and credentials.
 
 Android AnalyzePushMessageManager dispatches JSON ext, CSV alarms (1),
-device messages (3), system messages (4) and calls (14) separately. Historical
+leave messages (2), device messages (3), system messages (4) and calls (14). Historical
 alarm names remain compatibility aliases, not a shared positional schema.
 """
 
@@ -141,6 +141,30 @@ def _unsigned_code(value: object) -> int | None:
     return value if type(value) is int and 0 <= value < 2**31 else None
 
 
+def _leave_message(parts: list[str]) -> dict[str, Any]:
+    """Read the common Android family-2 fields without promoting a leave ID to msgId."""
+    result: dict[str, Any] = {"channel_type": parts[0], "raw_fields": parts[1:]}
+    # Both parsers read slot 5 after checking only five fields. Require the
+    # ID itself, including when the final field would vanish in Java split.
+    if len(parts) < 6 or not parts[5].strip() or not re.fullmatch(r"[A-Za-z0-9]{1,32}", parts[2]):
+        return result
+    channel = -1 if parts[3] in ("", "-1") else _unsigned_code(parts[3])
+    code = _unsigned_code(parts[4])
+    if channel is None or code is None:
+        return result
+    result.update(
+        time=parts[1],
+        device_serial=parts[2],
+        channel_no=channel,
+        leave_event_code=code,
+        leave_id=parts[5],
+    )
+    for index, name in ((6, "leave_length"), (11, "subType")):
+        if len(parts) > index and (value := _unsigned_code(parts[index])) is not None:
+            result[name] = value
+    return result
+
+
 def _metadata_value(fields: list[str], name: str, *, position: int | None = None) -> str | None:
     """Read a unique key, requiring exact case and position on mainland."""
     result = None
@@ -186,12 +210,15 @@ def _decode_ext(value: str, profile: Channel99Profile) -> dict[str, Any]:
         # The app also dispatches JSON control/event ext objects; never split
         # them into CSV alarm slots or infer an alarm from an x-type/title.
         return json.loads(value)
+    return _decode_csv(value.split(","), profile)
+
+
+def _decode_csv(parts: list[str], profile: Channel99Profile) -> dict[str, Any]:
     mainland = profile is MAINLAND_CHANNEL99_PROFILE
-    parts = value.split(",")
     if parts[0] == "1":
         result = _fields(parts, EXT_FIELD_NAMES, EXT_INT_FIELDS)
-        # App AlarmLogInfo.Z is customerType (slot 8), BaseMessageInfo.y is
-        # subType (slot 19). Keep the old resource_type/sequence_number aliases.
+        # International Android reads customerType at 8 and subType at 19.
+        # Keep the old resource_type/sequence_number aliases.
         if len(parts) > 8:
             result["customerType"] = parts[8]
         if len(parts) > 19:
@@ -207,6 +234,8 @@ def _decode_ext(value: str, profile: Channel99Profile) -> dict[str, Any]:
                 if len(parts) > index:
                     result[alias] = result[EXT_FIELD_NAMES[index]]
         return result
+    if parts[0] == "2" and (mainland or profile is ANDROID_PROFILE):
+        return _leave_message(parts)
     if parts[0] == "3" and (mainland or profile is ANDROID_PROFILE):
         return _device_message(parts, mainland=mainland)
     if parts[0] == "4" and (mainland or profile is ANDROID_PROFILE):
@@ -295,6 +324,31 @@ def _unattributed_structure(ext: Mapping[str, Any]) -> _Summary:
     return result
 
 
+def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Ambiguous status object")
+    return result
+
+
+def _invalid_constant(_: str) -> None:
+    raise ValueError("Nonstandard JSON constant")
+
+
+def _lock_members(value: object) -> Mapping[str, Any] | None:
+    """Android reads optString("value") then parses that text as one object."""
+    if isinstance(value, str):
+        if len(value) > 65536 or not value.lstrip().startswith("{"):
+            return None
+        try:
+            value = json.loads(
+                value, object_pairs_hook=_unique_members, parse_constant=_invalid_constant
+            )
+        except (ValueError, RecursionError):
+            return None
+    return value if isinstance(value, Mapping) else None
+
+
 def _status_structure(ext: Mapping[str, Any]) -> _Summary:
     """Describe candidate properties on a matched device without naming arbitrary keys."""
     version = ext.get("version")
@@ -307,6 +361,8 @@ def _status_structure(ext: Mapping[str, Any]) -> _Summary:
         "value_type": value_type(ext, "value"),
     }
     value = ext.get("value")
+    if result["lock_status_key"] and version == "v3" and "domain" not in ext:
+        value = _lock_members(value)
     if isinstance(value, Mapping):
         for member in _LOCK_MEMBERS:
             result[f"{member}_type"] = value_type(value, member)
@@ -359,6 +415,11 @@ def _csv_summary(ext: Mapping[str, Any], *, include_structure: bool) -> _Summary
         result["subType"] = _diagnostic_code(ext.get("subType"))
         result["has_msg_id"] = bool(ext.get("msgId"))
         result["has_file_id"] = bool(ext.get("file_id"))
+        if include_structure and "analysisType" in ext:
+            result["analysis_type"] = _diagnostic_code(ext["analysisType"])
+    elif family == 2 and include_structure:
+        result["leave_event_code"] = _diagnostic_code(ext.get("leave_event_code"))
+        result["subType"] = _diagnostic_code(ext.get("subType"))
     elif family == 3:
         result["device_event_code"] = _diagnostic_code(ext.get("device_event_code"))
         result["calling_type"] = _diagnostic_code(ext.get("calling_type"))
@@ -486,10 +547,12 @@ def normalize_lock_status_event(payload: Mapping[str, Any]) -> LockStatusEvent |
         or event.version != "v3"
         or event.domain is not None
         or event.key != "lock_status"
-        or not isinstance(event.value, Mapping)
     ):
         return None
-    door, lock, signal = (_unsigned_code(event.value.get(key)) for key in _LOCK_MEMBERS)
+    members = _lock_members(event.value)
+    if members is None:
+        return None
+    door, lock, signal = (_unsigned_code(members.get(key)) for key in _LOCK_MEMBERS)
     if door is None and lock is None and signal is None:
         return None
     return LockStatusEvent(event.serial, event.channel, door, lock, signal)

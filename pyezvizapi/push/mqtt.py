@@ -598,11 +598,11 @@ class MQTTClient:
         trace_notification(decoded)
         ext: dict[str, Any] = decoded.get("ext", {}) if isinstance(decoded.get("ext"), dict) else {}
         device_serial = ext.get("device_serial") or ext.get("deviceSerial")
-        # A newly decoded system message must not replace either device's
+        # Newly attributed CSV families must not replace either device's
         # cached report if the envelope contradicts the embedded identity.
-        if (
-            ext.get("channel_type") == "4"
-            and decoded.get("deviceSerial", device_serial) != device_serial
+        if ext.get("channel_type") in ("2", "3", "4") and (
+            decoded.get("deviceSerial", device_serial) != device_serial
+            or ext.get("deviceSerial", device_serial) != device_serial
         ):
             device_serial = None
         if isinstance(device_serial, str) and device_serial:

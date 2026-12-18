@@ -102,10 +102,23 @@ Both channels changed despite the request naming channel 1. Transitional reports
 initially held the old values; do not treat the first report as confirmation.
 The cloud flow also sent a separate XML command, whose nonzero replies do not
 qualify it as a working setter; this API does not send that XML command.
-The JSON-only local operation is **not yet hardware-qualified**.
+A separate attended C1C request-only test used the JSON-only operation through
+an isolated private authentication adapter, which is not shipped here. After
+an independently checked OFF baseline, one local enable received a zero-result
+reply. One authenticated native recording request (`3000/20751`) arrived
+22.643 seconds after the cue marker (22.812 seconds after the reply). No
+independent ON report arrived, and no upload destination was issued: zero media
+objects were admitted or retained. The test receiver and temporary routing were
+removed; original service was independently verified with both cloud flags OFF.
+
+This is evidence of local command acknowledgement followed by request generation,
+**not full hardware qualification**. It does not establish a reported ON state,
+persistent configuration, the request's physical cause, a saved clip, or
+subscription-independent recording. Missing reports remain unknown; neither a
+request nor a successful reply may be substituted for device-reported state.
 Loopback tests validate serialization, permission isolation, reply matching,
-report ordering, timeouts and reconnects, not recording or subscription
-independence. Other models, including Air Husky, remain unqualified.
+report ordering, timeouts and reconnects. Other models, including Air Husky,
+remain unqualified.
 
 This method does not start a receiver or permit native video uploads.
 The [native recording worker](native-recording.md) still requires a separately

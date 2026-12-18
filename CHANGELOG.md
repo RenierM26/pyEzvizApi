@@ -7,6 +7,33 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Automatically save verified HEVC/AAC MP4s with opt-in [native motion recording](docs/native-motion.md).
+  Match motion before or after the video request or explicitly choose request-only
+  capture. Add private count-based retention, completion callbacks, automatic
+  rearming and a runnable Linux example. Verified segments can close on idle
+  or at the fixed time limit; callbacks distinguish both. Inspect bounded
+  `native_failure_counts()` to distinguish upload, sealing and media failures
+  without exposing payloads or keys. Opt in with `--retain-media` or
+  `retain_media=True` to keep one private input set for offline diagnosis,
+  separate from verified MP4s. No implicit camera commands.
+- Add an opt-in [native upload receiver and C1C authentication adapter](docs/native-upload.md).
+  Direct TLS, an explicit per-camera receive grant and a single authenticated,
+  bounded window are required. Only exactly confirmed private sets may be retained;
+  no automatic command, routing, subscription or decoding changes are made.
+- Accept inclusive native-recording edge labels: a 1–5-second second offset
+  and a 0–4-second final label span. Keep media clocks, hashes, exact confirmations
+  and decoded verification independent of those labels.
+- Add an explicitly permitted [C1C cloud-recording command](docs/selfhosted.md#experimental-cloud-recording-command)
+  and read-only per-channel reports to the self-hosted server. The experimental
+  command replaces the channel-1 flag and all-day plan; acknowledgement does not
+  prove application or recording. The command itself grants no uploads or subscription changes; presets stay unchanged.
+- Record [local motion clips](docs/motion-clips.md) using a self-hosted
+  camera trigger and a separate LAN feed. Opt in to startup filtering,
+  configurable pre/post-roll and count-based retention. Add an optional
+  connection callback for authenticated link changes, including replacements.
+- Inspect and convert [confirmed native recordings](docs/native-recording.md)
+  on Linux. Verify an existing HEVC/AAC set in memory, or explicitly save a
+  private MP4 without overwriting another file. Reception remains a separate, explicit API.
 - Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
   and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
   Distinguish provisional picture requests from alarm reports without

@@ -34,6 +34,7 @@ class DeviceState:
     info: Mapping[str, Any] = field(default_factory=dict)
     network: Mapping[str, str] = field(default_factory=dict)
     last_seen: float | None = None
+    cloud_recording: Mapping[int, bool] = field(default_factory=dict, kw_only=True)
     motion_sensitivity: int | None = None
     alarm_tone: SoundMode | None = None
     switches_by_domain: Mapping[tuple[int, int], bool] = field(default_factory=dict, repr=False)
@@ -45,6 +46,7 @@ class DeviceState:
     )
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "cloud_recording", MappingProxyType(dict(self.cloud_recording)))
         object.__setattr__(self, "switches", MappingProxyType(dict(self.switches)))
         object.__setattr__(self, "info", _freeze_json(self.info))
         object.__setattr__(self, "network", MappingProxyType(dict(self.network)))
@@ -65,6 +67,7 @@ class MutableDeviceState:
     info: dict[str, Any] = field(default_factory=dict)
     network: dict[str, str] = field(default_factory=dict)
     last_seen: float | None = None
+    cloud_recording: dict[int, bool] = field(default_factory=dict, kw_only=True)
     motion_sensitivity: int | None = None
     alarm_tone: SoundMode | None = None
     switches_by_domain: dict[tuple[int, int], bool] = field(default_factory=dict)
@@ -89,6 +92,7 @@ class MutableDeviceState:
             info=self.info,
             network=self.network,
             last_seen=self.last_seen,
+            cloud_recording=self.cloud_recording,
             motion_sensitivity=self.motion_sensitivity,
             alarm_tone=self.alarm_tone,
             switches_by_domain=self.switches_by_domain,
@@ -99,6 +103,7 @@ class MutableDeviceState:
     def reset_reports(self) -> None:
         # Never present a previous connection's reports as fresh state.
         self.switches.clear()
+        self.cloud_recording.clear()
         self.switches_by_domain.clear()
         self.reported_settings.clear()
         self.wdr_switch_seen = False

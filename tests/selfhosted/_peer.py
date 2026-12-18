@@ -194,6 +194,7 @@ def _run(
     scenario: Callable[[SelfHostedServer, FakePlug, list[str]], Awaitable[None]],
     *,
     on_event: Callable[[CameraEvent], None] | None = None,
+    on_connection: Callable[[str, bool], None] | None = None,
 ) -> None:
     async def main() -> None:
         updates: list[str] = []
@@ -205,6 +206,7 @@ def _run(
             das_port=0,
             on_update=updates.append,
             on_event=on_event,
+            on_connection=on_connection,
             clock=lambda: 1_700_000_000.0,
         )
         await _start_server(server)

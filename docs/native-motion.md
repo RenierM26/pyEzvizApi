@@ -1,0 +1,212 @@
+# Automatic native motion recording
+
+Use this experimental Linux recorder on an **isolated, trusted LAN** to save
+verified HEVC video and mono 16 kHz AAC audio from one provisioned camera.
+It requires no continuous RTSP stream. The camera must actually request native
+upload destinations. A motion indication alone cannot supply video.
+
+For video-only recording from a separate feed, see [local motion clips](motion-clips.md).
+For encrypted parts instead of clear MP4s, use the [manual receiver](native-upload.md).
+Without `motion=NativeMotionConfig(...)`, that receiver still defaults to no
+admission, automatic capture, conversion or deletion.
+
+## Run the example
+
+Use the [source example](../examples/native_motion.py) from a matching checkout.
+Install the SDK's `streaming` extra and system FFmpeg with HEVC/AAC support.
+Use a dedicated, unprivileged and resource-limited service account. Provide
+the [receiver prerequisites](native-upload.md#before-starting), including
+camera-specific routing to the local LBS/DAS service, direct HTTPS with a
+trusted server certificate and the actual pinned peer address. This example
+uses C1C renewal, not initial provisioning. It does not configure networking,
+forward proxy headers, fetch credentials or change a cloud subscription.
+
+Create an empty **0700** absolute local directory dedicated to this camera.
+Keep a private **0600** TOML file outside the checkout and recording directory.
+Use trusted parent directories. Replace every placeholder privately:
+
+```toml
+serial = "<camera serial>"
+verification_code = "<label verification code for authentication>"
+media_key = "<configured recording-time encryption password>"
+listen_address = "<specific private server IP>"
+camera_address = "<camera IP>"
+upload_origin = "https://recorder.example.invalid:8443"
+certificate = "/path/to/server-chain.pem"
+private_key = "/path/to/private-server-key.pem"
+directory = "/path/to/private-clips"
+keep = 20
+trigger = "motion"
+match_seconds = 30
+idle_seconds = 10
+```
+
+The example requires a private owner-only TLS key file. The HTTPS listener
+uses the origin's port (443 if omitted); the camera must support that port.
+The label code authenticates the camera. The independently supplied media key
+decrypts **both** tracks. Never put either value on the command line, in logs,
+in an issue or in Git. Protect the configuration, keys, recordings, backups,
+swap and crash dumps. The result is **decrypted** audio and video.
+
+From the source root, first validate settings, TLS material, directory and
+dependency presence without starting listeners or changing camera settings.
+This does not test reachability, port permissions, codecs or the media key.
+
+```sh
+python examples/native_motion.py --check /path/to/private.toml
+```
+
+For a camera already sending native requests, run in receive-only mode:
+
+```sh
+python examples/native_motion.py /path/to/private.toml
+```
+
+Only if you explicitly intend to **replace the channel-1 schedule** with the
+[captured all-day plan](selfhosted.md#experimental-cloud-recording-command),
+the example supports the separate flag `--enable-all-day-once`. It grants the
+additional permission and sends one command after authenticated connection,
+not once per motion or reconnect. A new invocation with the flag requests it
+again: **do not leave the flag in an auto-restarting service**. If it times
+out, check the camera independently before retrying. An acknowledgement does
+not prove that the setting changed. Stopping does not send OFF or restore a
+prior schedule. Ctrl-C or SIGTERM closes pending admission and drains work
+already being finalized.
+
+## Retain one input set for diagnosis
+
+The default removes temporary uploads, even if conversion fails. To keep
+**one** private copy of the original audio/video parts for offline inspection,
+use the separate `--retain-media` switch (SDK: `NativeMotionConfig(retain_media=True, ...)`):
+
+```sh
+python examples/native_motion.py --retain-media /path/to/private.toml
+```
+
+This does **not** enable recording on the camera or relax motion matching.
+It can be combined with `--check` (no writes) or, separately, with the explicit
+all-day command. Retention cannot be turned on via TOML in this example.
+
+- The first qualifying set is copied **before conversion** under
+  `diagnostic-media/` in the recording directory. It survives success,
+  a wrong key or a failed decode. It is limited to 20 parts and 16 MiB of
+  media, independent of MP4 pruning. Later sets cannot replace it. Starting
+  with retention enabled refuses an existing destination, including a symlink.
+- The set needs the configured trigger, a timely close, no outstanding writes,
+  at least two uploaded parts, exact confirmations for all of them and valid
+  file, hash and header checks. Unmatched, incomplete or tampered inputs are
+  not saved. A discontinuity is the one exception to normal set acceptance:
+  the copy has a **diagnostic.json** index marked `diagnostic-only`, not a
+  playable manifest. No MP4 is produced for it. Never relabel it as valid.
+- After stopping, use the [offline worker](native-recording.md) on a set with
+  **manifest.json** to inspect or retry verification with the correct key.
+  The index uses relative slot names and millisecond offsets; it contains no
+  key, device identifier, URL or ticket. The original bytes are **sensitive**:
+  do not assume the camera encrypted all content. No extra clear MP4 is saved.
+- Only the owner should access the directory (`0700`) and files (`0600`).
+  Keep them outside source control, sync, backups and support bundles. Inspect
+  privately after shutdown and remove the entire diagnostic directory when
+  finished. The recorder never prunes it. After a crash, treat files without
+  a completed index as incomplete.
+
+## How the recorder decides to save
+
+- **Motion mode (default):** the same authenticated link must deliver a valid
+  channel-1 motion indication within `match_seconds` on either side of the
+  first accepted native request. This can be a provisional picture request
+  (`2000/4103`) or an alarm report (`2000/4101`). The recorder may stage
+  private uploads **before** the indication arrives; it discards unmatched
+  sets rather than decrypting them. A hint is consumed by one set. Additional
+  observations during it coalesce. Matching is by local arrival time, not an
+  alarm ID, proof of physical motion or a guarantee of full event coverage.
+- **Request-only mode:** some sessions, including the observed C1C trial,
+  may issue a video request without a recognized motion indication. Explicit
+  `trigger = "native_request"` saves eligible camera-requested sets even if
+  unrelated to motion. Do not use it as a motion detector.
+- An authenticated `3000/20751` requests destinations. The server answers
+  with ticketed `3000/20752` grants, receives HTTPS parts and checks exact
+  independent `3000/20753` confirmations. The same [receiver bounds](native-upload.md#admission-and-retention-contract)
+  apply. HTTP success alone never produces a clip. Invalid requests do not arm
+  a capture. On a given link the last 32 grant fingerprints guard against
+  starting another set from a retransmission.
+- After at least two consecutive matched parts and `idle_seconds` without
+  new grant, part or confirmation activity, the server closes the window.
+  There is **no** camera end marker. Choose an idle interval longer than the
+  expected gap between five-second parts. A late part can be missed; nearby
+  events may share a set. Both timing options must be positive and less than
+  55 seconds.
+- At **55 seconds** the recorder closes admission even if uploads have not
+  gone quiet. A ready set can be saved as a bounded segment, not proof that
+  the event ended. Unused destinations are not missing confirmations. The
+  recorder never publishes MP4s with a pending upload or write, a missing
+  confirmation, a gap, fewer than two parts or a missing required motion hint.
+  Integrity and decoded-media checks still apply. This does not extend the
+  60-second ticket lifetime or guarantee gapless recording across windows.
+- Replacing or losing the authenticated connection discards unsealed work,
+  clears pending observations and requires fresh authentication. The next
+  eligible request automatically opens a new window. No command is replayed.
+  Only one set can be active or finalizing: grants during conversion are
+  refused, not queued. Already closing work can finish after disconnect or stop.
+- Conversion runs off the server loop and uses the [offline worker's](native-recording.md)
+  decoded picture, sample and timing checks before publishing. It preserves
+  gaps without re-encoding. H.264, other audio profiles and recordings without
+  a usable starting keyframe cannot be converted by this path.
+
+## SDK and storage
+
+Pass a `NativeMotionConfig` as `motion=` to `NativeRecordingServer` together
+with the explicit `RECEIVE_NATIVE_RECORDINGS` policy. The server owns automatic
+windows from `await server.start()` through `await server.stop()`. Manual
+open/finish methods reject mixed use. The constructor also forwards the base
+server's `on_event`, `on_update` and `on_connection` hooks. Keep callbacks
+synchronous and fast. For example:
+
+```python
+from pyezvizapi.selfhosted import NativeMotionClip, NativeMotionConfig
+
+
+def completed(clip: NativeMotionClip) -> None:
+    # clip.path is private. Never include it in a shared diagnostic.
+    print(clip.source, clip.end_reason, clip.info.parts, clip.info.verified_size)
+
+
+def recorder_options(private_directory, media_key):
+    return NativeMotionConfig(
+        directory=private_directory, media_key=media_key, keep=20, on_clip=completed
+    )
+```
+
+`on_clip` receives the path, first-grant receipt time in UTC (`requested_at`),
+source (`upload_request`, `alarm_report` or `native_request`) and verified
+`NativeRecordingInfo`. Its `end_reason` is `"idle"` after the configured quiet
+interval or `"limit"` when the hard cutoff came first. Either may cover only
+part of the event. `on_error` receives a fixed reason: `incomplete`,
+`rejected` (for example unsupported media or failed verification), or
+`stopped` (admission halted; inspect storage privately before restarting).
+The callback strings are unchanged. Read
+[`server.native_failure_counts()`](native-upload.md#diagnosing-failed-recordings)
+for fixed categories. For example, if a ready set returns `rejected`, compare
+the `continuity` and `seal` counts with the media-stage counts before
+investigating the key. Read again after pending HTTPS handlers finish to
+include the request that caused an `incomplete` callback.
+A storage error after linking can leave a valid file even without a callback.
+For original inputs see [diagnostic retention](#retain-one-input-set-for-diagnosis).
+
+The directory is locked to one cooperating writer. Automatic mode removes
+its own staging files after success or failure. It creates a private marker
+and names MP4s with a random namespace, persistent sequence, UTC timestamp
+and random suffix, never a serial or alarm ID. After successful publication
+it keeps the newest `keep` matching private clips (1–10,000) across restarts,
+using sequence rather than filesystem times. Never share this directory
+between cameras, move its marker, edit active files or rely on name matching
+as protection against a hostile local writer. Unrelated files and LAN clips
+are not pruned. Use quotas and investigate crash leftovers privately.
+
+## Evidence
+
+The combined tests use generated credentials, TLS certificates and HEVC/AAC
+media on loopback. They exercise the command and independent state reports,
+both motion/request orderings, verified publication and rearming. See the
+[separate hardware evidence](native-upload.md#evidence-and-limits) for what
+was observed with a prototype. These tests are not an unattended hardware or
+subscription-independence claim.

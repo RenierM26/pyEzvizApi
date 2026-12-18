@@ -1,0 +1,119 @@
+# Save a confirmed native recording offline
+
+Use this experimental Linux worker if a trusted receiver has **already saved
+and confirmed** a set of HEVC video and AAC audio parts. It can check the
+parts without a key, verify conversion in memory, or write a private MP4.
+
+If you have a motion event and an authorized LAN feed instead, use
+[local motion clips](motion-clips.md). That recorder saves video only.
+The motion callback and default [self-hosted server](selfhosted.md) do not
+produce this set. The separately opted-in [native receiver](native-upload.md)
+can create the closed handoff. To join reception, verification and private
+MP4 retention automatically, use the [native motion recorder](native-motion.md).
+
+## Check a recording before saving it
+
+Install the SDK's `streaming` extra (PyAV 19) for conversion. Use Linux with
+memfd, `/proc` and system FFmpeg with HEVC and AAC support in the default OS
+executable path. Inspection alone requires neither PyAV nor FFmpeg.
+
+Run the synchronous worker **after the set is closed**, outside the receiver's
+event loop. Use trusted parent directories and a resource-limited process.
+Keep the configured recording-time media key private. Do not put it on a
+command line or assume the label code still applies after a password change.
+
+```python
+from pathlib import Path
+
+from pyezvizapi.streaming.native_recording import (
+    inspect_native_recording,
+    record_native_clip,
+)
+
+
+def process_event(closed_set: Path, media_key: bytes, output: Path | None = None):
+    # No credential or player is needed for this first check.
+    counts = inspect_native_recording(closed_set)
+    # Only a non-None output requests a decrypted file on disk.
+    checked = record_native_clip(closed_set, media_key=media_key, destination=output)
+    return counts, checked
+```
+
+Both calls return `NativeRecordingInfo`. Inspection counts timestamps; it does
+not decode pictures. Its `verified_size` is `None` and `mp4_bytes` is zero.
+Successful conversion reports the verified dimensions and byte count, even
+when no file was requested. `video_span_seconds` is the first-to-last picture
+timestamp difference, not the playback duration. `audio_offset_seconds` uses
+the first picture as zero. `audio_gaps_seconds` lists excess intervals beyond
+a one-sample tolerance. No padding or gap repair is applied.
+
+The worker rechecks the input during conversion. It copies compressed tracks
+without re-encoding and places the MP4 index at the front. Before publishing,
+it compares decoded pixels, mono samples, dimensions and keyframe positions.
+Relative video timing must match exactly; audio timing may round by at most
+one sample, relative to the same first picture.
+
+## Private output and errors
+
+Leave `destination` unset to discard the MP4 after verification. Conversion
+uses memory, including an anonymous seekable file; protect swap and crash
+dumps. To retain **decrypted** media, specify a new `.mp4` name in a separate
+`0700` directory owned by the worker. The filesystem must support hard links
+and directory sync. Publication links a fully written private file without
+replacing any existing name. No retention or automatic deletion is applied.
+
+On `PyEzvizError`, check the format and handoff first. A failure does not
+identify a bad password. Do not retry with other devices' keys. If publication
+reports an I/O error, check for the target before retrying: a directory sync
+can fail after the name becomes visible. The owner manages crash cleanup.
+
+## Receiver handoff
+
+The receiver, not this worker, must authenticate the source, match the camera
+reports and close the set. Checksums protect against accidental changes; they
+do not authenticate a manifest supplied by an arbitrary sender. Do not move
+or change the set while it is being read.
+
+- A private directory (`0700`) contains only `manifest.json` (up to 32 KiB)
+  and the listed files. All are regular, owner-only files (`0600`, one link).
+- The manifest has `schema: 1`, `status: "matched-objects"`,
+  `layout: "inline-imkh"`, `complete_clip: false`, `tick_delta_ms: 1000`,
+  `span_ms` and an ordered `objects` array. A matched set does **not** promise
+  full event coverage.
+- Each object has `file`, `size`, lowercase `sha256`, `report: true` and
+  `offset_ms`. Use 2–20 consecutive `part-NNNNNNNNNNNN.bin` names (12 decimal
+  digits), up to 4 MiB each and 16 MiB in total. Offsets start at zero.
+  The second offset is 1–5 whole seconds; subsequent steps are five seconds.
+  The span ends 0–4 whole seconds after the last offset. A zero final span
+  represents one inclusive time label, not empty media. These labels do not
+  set the playback clock or prove decoded duration.
+- Each part has the same parsed 40-byte IMKH media description followed by
+  complete length-delimited MPEG program-stream packets. The supported profile
+  is HEVC up to 1920 × 1080 and mono 16 kHz AAC-LC: a timed picture with
+  optional untimed continuations and one ADTS frame with a seven-byte header
+  per audio packet. The first picture of the **set** must be a keyframe.
+- Track timestamps must increase within 101 seconds, up to 3,200 points per
+  track and 40,000 packet records. No wraparound or reordering is supported.
+
+## Evidence and camera compatibility
+
+A separate attended C1C experiment obtained five confirmed parts without a
+running RTSP feed. The original offline comparison decoded 323 full-HD
+pictures and 293 mono AAC frames. The 320 ms audio gap inside part two was
+also present in the source timestamps. The packaged worker's inspection
+matched those counts. Its end-to-end tests use generated media, including
+five parts and a timing gap, not private footage. Inclusive first/last-label
+regressions include a one-second second offset and a zero final label span.
+A later attended run independently obtained five newly confirmed uploads,
+but playback of that new set was not verified; see the [receiver evidence](native-upload.md#evidence-and-limits).
+
+**Air Husky:** the earlier [H.264 LAN recording](motion-clips.md#evidence)
+and [alarm JPEG tests](selfhosted.md#original-alarm-picture-air-husky-hardware-test)
+do not establish native recording support. For a new device, check the
+confirmed input's actual codec and framing before conversion. H.264 native
+parts and other audio layouts are not accepted by this worker.
+
+No camera connection, cloud account, RTSP stream or plan lookup is needed
+to convert existing parts. This is not an upload listener, a subscription
+test, an unattended capture service or a physical listening test. See
+[media paths](media.md) for other sources.

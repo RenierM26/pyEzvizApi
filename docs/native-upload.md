@@ -199,6 +199,19 @@ Process a retained set **outside the receiver event loop**, using the
 supply the recording-time media key privately if conversion is authorized.
 No key is inferred from a label or saved beside the recording.
 
+## Combined original pictures and native uploads
+
+`NativeRecordingServer` also accepts `alarm_pictures` and an independent
+`image_password`. Add `RECEIVE_ALARM_PICTURES` to the explicit native camera
+policy and configure the existing `AlarmPictureListener`; its callback, event
+selection, TLS/proxy rules and exact JPEG confirmation are unchanged. The two
+upload paths share one authenticated device connection, not tickets, credentials
+or permission grants. Closing or replacing the connection retires both paths.
+Omitting these options preserves the native-only defaults.
+
+See [combined configuration and example](native-motion.md#pictures-and-video-on-one-connection).
+No recording enable, account operation or network configuration is implicit.
+
 ## Standalone C1C authentication adapter
 
 For authentication without the upload listener, opt individual registered

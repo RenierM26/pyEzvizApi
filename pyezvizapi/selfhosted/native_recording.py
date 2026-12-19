@@ -35,6 +35,7 @@ from ._native_upload import (
     check,
     validate_origin,
 )
+from ._picture_http import AlarmPictureListener
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._session import Connection, Session
 from ._upload_http import HEADER_LIMIT, multipart_headers
@@ -105,7 +106,10 @@ class NativeRecordingServer(SelfHostedServer):
     the 60-second expiry.
     Each call opens at most one 16 MiB set. For automatic capture and private
     MP4 publication instead, explicitly supply a NativeMotionConfig.
-    C1C ECDH compatibility is a separate explicit opt-in.
+    C1C ECDH compatibility is a separate explicit opt-in. Original alarm pictures
+    on the same authenticated link additionally require alarm_pictures, a separate
+    image_password and the RECEIVE_ALARM_PICTURES capability. The picture listener
+    keeps its own TLS/proxy, event-selection, ticket and receipt contracts.
     """
 
     def __init__(  # noqa: PLR0913 - explicit keyword-only security boundaries
@@ -126,6 +130,8 @@ class NativeRecordingServer(SelfHostedServer):
         on_event: Callable[[CameraEvent], None] | None = None,
         on_update: Callable[[str], None] | None = None,
         motion: NativeMotionConfig | None = None,
+        alarm_pictures: AlarmPictureListener | None = None,
+        image_password: str | None = None,
     ) -> None:
         if not sys.platform.startswith("linux"):
             raise ValueError("Native recording reception currently requires Linux")
@@ -144,6 +150,10 @@ class NativeRecordingServer(SelfHostedServer):
         if not isinstance(policy, DevicePolicy) or policy.category is not DeviceCategory.CAMERA:
             raise ValueError("Native reception requires an explicit camera policy")
         policy.require(DeviceCapability.RECEIVE_NATIVE_RECORDINGS)
+        if alarm_pictures is not None:
+            if not isinstance(alarm_pictures, AlarmPictureListener):
+                raise ValueError("Expected an alarm picture listener")
+            policy.require(DeviceCapability.RECEIVE_ALARM_PICTURES)
         # Validate the origin before binding or creating any storage.
         validate_origin(upload_origin)
         self._serial = subserial
@@ -182,6 +192,8 @@ class NativeRecordingServer(SelfHostedServer):
             on_connection=on_connection,
             on_event=observe if self._motion else on_event,
             on_update=on_update,
+            alarm_pictures=alarm_pictures,
+            image_passwords={subserial: image_password} if image_password is not None else None,
         )
 
     async def start(self) -> None:

@@ -439,6 +439,13 @@ has not been redeployed to the camera; this is not another hardware callback tes
 [Retained native A/V playback](native-recording.md#evidence-and-camera-compatibility)
 is verified separately; neither result proves automatic person-to-clip matching.
 
+To use pictures alongside native video, the
+[combined public receiver](native-motion.md#pictures-and-video-on-one-connection)
+accepts an explicit picture listener and independent image credential on
+`NativeRecordingServer`. The picture permission and person selection must
+still be granted separately. Its generated combined tests do not replace the
+pending physical H80x callback qualification above.
+
 ### Local motion and notification cooldown
 
 In a 140-second session with a report-only policy, one Air Husky sent

@@ -7,6 +7,13 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Allow explicit original-picture reception on `NativeRecordingServer` through
+  the existing `AlarmPictureListener`, an independent image credential and the
+  separate picture capability. The recorder example accepts an opt-in picture
+  table, with independent event selection and no implicit recording command.
+  Generated peers verify both media paths on one authenticated connection,
+  connection retirement and partial-start cleanup. See
+  [combined configuration](docs/native-motion.md#pictures-and-video-on-one-connection).
 - Confirm an already validated full-profile H80x person JPEG using its exact
   authenticated `IntelligentTag` receipt. Bind the current file ID and image
   checksum, preserve existing deadlines, reject unsolicited or stale reports,

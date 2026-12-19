@@ -74,6 +74,55 @@ not prove that the setting changed. Stopping does not send OFF or restore a
 prior schedule. Ctrl-C or SIGTERM closes pending admission and drains work
 already being finalized.
 
+## Pictures and video on one connection
+
+The same `NativeRecordingServer` can also receive original alarm pictures.
+Explicitly pass `alarm_pictures=AlarmPictureListener(...)`, a separate
+`image_password=...`, and add `RECEIVE_ALARM_PICTURES` to its camera policy.
+The original picture and native-upload paths share the authenticated LBS/DAS
+connection, but keep separate credentials, receive permissions, event selections,
+HTTPS listeners, tickets and confirmations. One rejected picture does not
+invalidate an otherwise valid video set. Retiring the connection revokes both.
+
+The example supports this through an optional `[pictures]` table. Append it
+**after all root settings** in the private TOML file:
+
+```toml
+[pictures]
+hostname = "recorder.example.invalid"
+image_password = "<explicitly configured image encryption credential>"
+port = 443
+event_types = ["person"]
+```
+
+The root `event_types` still selects video triggers independently; set it to
+`["person"]` too if that is the intended H80x selection. Omitting the table
+keeps video-only behavior. Omitting either event selection keeps its motion-only
+default. No recording-write permission is added by enabling picture reception.
+
+The picture URL advertises HTTPS on **443**; `port` selects only the local
+picture bind port, not the advertised URL. Its hostname must resolve to that
+listener and be covered by the configured certificate. The example uses the
+same TLS context for both listeners. On one listen address, use distinct local
+ports (for example native 8443 and pictures 443), or provide an explicit trusted
+port mapping. It cannot bind two services to the same address/port. The native
+listener keeps its direct TLS and pinned-camera requirements; the picture API
+retains its documented [TLS or loopback-proxy contract](selfhosted.md#receiving-original-alarm-pictures).
+
+`--check` validates both configurations without opening listeners. The example
+prints only dimensions and byte counts for a confirmed picture; it does **not**
+save JPEGs. Supply a bounded, nonblocking `on_picture` consumer if the application
+needs private JPEG storage. The native recorder's retention settings apply only
+to native parts and MP4s, not pictures. Neither path changes camera settings on
+reconnect or automatically retries an enable command.
+
+**Qualification:** generated authenticated peers deliver a confirmed full-profile
+person JPEG and a verified HEVC/AAC clip on the same connection in either order,
+over TLS 1.2 and 1.3. Tests cover independent credentials, partial bind rollback
+and connection retirement. This combined public configuration has not yet had a
+physical H80x callback test; the earlier separate hardware/replay evidence and
+its limits remain unchanged.
+
 ## Retain one input set for diagnosis
 
 The default removes temporary uploads, even if conversion fails. To keep

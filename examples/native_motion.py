@@ -1,4 +1,7 @@
-"""Run the opt-in Linux C1C recorder. See docs/native-motion.md before use."""
+"""Run the opt-in Linux native recorder, optionally with confirmed alarm pictures.
+
+See docs/native-motion.md before use. No network configuration is performed.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +20,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from pyezvizapi.selfhosted import (
+    AlarmPicture,
+    AlarmPictureListener,
     DeviceCapability,
     DeviceCategory,
     DevicePolicy,
@@ -55,7 +60,7 @@ def read_config(path: Path) -> dict[str, Any]:
         "private_key",
         "directory",
     }
-    optional = {"keep", "trigger", "idle_seconds", "match_seconds", "event_types"}
+    optional = {"keep", "trigger", "idle_seconds", "match_seconds", "event_types", "pictures"}
     if not required <= data.keys() <= required | optional or not all(
         isinstance(data[k], str) and data[k] for k in required
     ):
@@ -72,6 +77,48 @@ def completed(clip: NativeMotionClip) -> None:
     )
 
 
+def completed_picture(picture: AlarmPicture) -> None:
+    # Runs on the DAS loop: only report counts here; never block on a consumer.
+    print(
+        f"Confirmed {picture.event.event_type} JPEG: "
+        f"{picture.width} x {picture.height}, {len(picture.jpeg)} bytes",
+        flush=True,
+    )
+
+
+def picture_options(
+    data: dict[str, Any], tls: ssl.SSLContext
+) -> tuple[AlarmPictureListener | None, str | None]:
+    """Parse the explicit optional picture configuration, without binding or saving."""
+    if "pictures" not in data:
+        return None, None
+    raw = data["pictures"]
+    required = {"hostname", "image_password"}
+    if (
+        not isinstance(raw, dict)
+        or not required <= raw.keys() <= required | {"port", "event_types"}
+        or not all(isinstance(raw[k], str) and raw[k] for k in required)
+    ):
+        raise ValueError("Expected explicit picture hostname and credential")
+    event_types = raw.get("event_types", ["motion"])
+    if not isinstance(event_types, list) or any(type(kind) is not str for kind in event_types):
+        raise ValueError("Expected picture event_types array")
+    port = raw.get("port", 443)
+    if type(port) is not int:
+        raise ValueError("Expected an integer picture port")
+    return (
+        AlarmPictureListener(
+            hostname=raw["hostname"],
+            host=data["listen_address"],
+            port=port,
+            ssl_context=tls,
+            event_types=frozenset(event_types),
+            on_picture=completed_picture,
+        ),
+        raw["image_password"],
+    )
+
+
 def make_server(
     data: dict[str, Any],
     *,
@@ -83,7 +130,10 @@ def make_server(
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(data["certificate"], data["private_key"], password=b"")
+    pictures, image_password = picture_options(data, tls)
     grants = {DeviceCapability.RECEIVE_NATIVE_RECORDINGS}
+    if pictures is not None:
+        grants.add(DeviceCapability.RECEIVE_ALARM_PICTURES)
     if enable:
         grants.add(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
     event_types = data.get("event_types", ["motion"])
@@ -114,6 +164,8 @@ def make_server(
         c1c_ecdh=True,
         on_connection=connected,
         motion=motion,
+        alarm_pictures=pictures,
+        image_password=image_password,
     )
 
 

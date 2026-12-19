@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pyezvizapi.devices.camera_events import (
     CameraEvent,
+    CameraEventType,
     event_channel,
     event_time,
     motion_reference,
@@ -28,10 +29,8 @@ def camera_event(publish: DevicePublish, serial: str) -> CameraEvent | None:
     return parsed[0] if parsed else None
 
 
-def parse_event(
-    publish: DevicePublish, serial: str
-) -> tuple[CameraEvent, dict[str, object]] | None:
-    """Recognize only the observed motion forms on this camera's current connection."""
+def event_payload(publish: DevicePublish) -> dict[str, object] | None:
+    """Apply the same request-envelope and bounded JSON checks to every event."""
     if (
         publish.topic not in EVENT_TOPICS
         or type(publish.sequence) is not int
@@ -43,41 +42,73 @@ def parse_event(
         data = parse_camera_json(publish.body.decode("utf-8"))
     except ValueError:
         return None
-    if not isinstance(data, dict):
+    return data if isinstance(data, dict) else None
+
+
+def parse_event(
+    publish: DevicePublish, serial: str
+) -> tuple[CameraEvent, dict[str, object]] | None:
+    """Recognize observed requests; do not infer unsolicited person-report layouts."""
+    data = event_payload(publish)
+    if data is None:
         return None
     if publish.topic == UPLOAD_REQUEST:
-        if (
-            data.get("devSerial") != serial
-            or (channel := event_channel(data.get("channel"))) is None
-            or data.keys()
-            != {"devSerial", "channel", "businessType", "eventType", "picNum", "returnMode"}
-            or data["eventType"] != "motiondetect"
-            or not all(_one(data[key]) for key in ("businessType", "picNum", "returnMode"))
-        ):
-            return None
-        return CameraEvent(serial, channel, "motion", "upload_request"), data
-
-    event = (
-        _picture_request(data, serial)
-        if publish.topic == PICTURE_REQUEST
-        else alarm_report(data, serial)
-    )
+        event = _upload_request(data, serial)
+    elif publish.topic == PICTURE_REQUEST:
+        event = _picture_request(data, serial)
+    else:
+        event = alarm_report(data, serial)
     return (event, data) if event else None
 
 
-def _picture_request(data: dict[str, object], serial: str) -> CameraEvent | None:
-    """Recognize the observed C1C channel-1 form without inferring recording state."""
+def _request_kind(data: dict[str, object], fields: set[str], label: str) -> CameraEventType | None:
+    if data.keys() == fields and data[label] == "motiondetect":
+        return "motion"
     if (
-        data.keys() != {"devSerial", "channel", "alarmType", "cloudEnable", "alarmEnable"}
+        data.keys() == fields | {"feature"}
+        and data[label] == "SmartHumanDet"
+        and type(data["feature"]) is int
+        and data["feature"] == 0
+        and _one(data["channel"])
+    ):
+        return "person"
+    return None
+
+
+def _upload_request(data: dict[str, object], serial: str) -> CameraEvent | None:
+    fields = {"devSerial", "channel", "businessType", "eventType", "picNum", "returnMode"}
+    kind = _request_kind(data, fields, "eventType")
+    if (
+        kind is None
+        or data["devSerial"] != serial
+        or (channel := event_channel(data["channel"])) is None
+        or not all(_one(data[key]) for key in ("businessType", "picNum", "returnMode"))
+    ):
+        return None
+    return CameraEvent(serial, channel, kind, "upload_request")
+
+
+def _picture_request(data: dict[str, object], serial: str) -> CameraEvent | None:
+    fields = {"devSerial", "channel", "alarmType", "cloudEnable", "alarmEnable"}
+    kind = _request_kind(data, fields, "alarmType")
+    if (
+        kind is None
         or data["devSerial"] != serial
         or not _one(data["channel"])
-        or data["alarmType"] != "motiondetect"
         or not _one(data["alarmEnable"])
         # This field is opaque, not a boolean recording-state report.
         or type(data["cloudEnable"]) is not int
     ):
         return None
-    return CameraEvent(serial, 1, "motion", "picture_request")
+    return CameraEvent(serial, 1, kind, "picture_request")
+
+
+def wire_event_type(kind: CameraEventType) -> str:
+    if kind == "motion":
+        return "motiondetect"
+    if kind == "person":
+        return "SmartHumanDet"
+    raise ValueError("Unsupported picture event type")
 
 
 def alarm_report(data: dict[str, object], serial: str) -> CameraEvent | None:

@@ -37,6 +37,7 @@ private_key = "/path/to/private-server-key.pem"
 directory = "/path/to/private-clips"
 keep = 20
 trigger = "motion"
+event_types = ["motion"]
 match_seconds = 30
 idle_seconds = 10
 ```
@@ -72,6 +73,77 @@ out, check the camera independently before retrying. An acknowledgement does
 not prove that the setting changed. Stopping does not send OFF or restore a
 prior schedule. Ctrl-C or SIGTERM closes pending admission and drains work
 already being finalized.
+
+## Pictures and video on one connection
+
+The same `NativeRecordingServer` can also receive original alarm pictures.
+Explicitly pass `alarm_pictures=AlarmPictureListener(...)`, a separate
+`image_password=...`, and add `RECEIVE_ALARM_PICTURES` to its camera policy.
+The original picture and native-upload paths share the authenticated LBS/DAS
+connection, but keep separate credentials, receive permissions, event selections,
+HTTPS listeners, tickets and confirmations. One rejected picture does not
+invalidate an otherwise valid video set. Retiring the connection revokes both.
+
+The example supports this through an optional `[pictures]` table. Append it
+**after all root settings** in the private TOML file:
+
+```toml
+[pictures]
+hostname = "recorder.example.invalid"
+image_password = "<explicitly configured image encryption credential>"
+port = 443
+event_types = ["person"]
+```
+
+The root `event_types` still selects video triggers independently; set it to
+`["person"]` too if that is the intended H80x selection. Omitting the table
+keeps video-only behavior. Omitting either event selection keeps its motion-only
+default. No recording-write permission is added by enabling picture reception.
+
+The picture URL advertises HTTPS on **443**; `port` selects only the local
+picture bind port, not the advertised URL. Its hostname must resolve to that
+listener and be covered by the configured certificate. The example uses the
+same TLS context for both listeners. On one listen address, use distinct local
+ports (for example native 8443 and pictures 443), or provide an explicit trusted
+port mapping. It cannot bind two services to the same address/port. The native
+listener keeps its direct TLS and pinned-camera requirements; the picture API
+retains its documented [TLS or loopback-proxy contract](selfhosted.md#receiving-original-alarm-pictures).
+
+`--check` validates both configurations without opening listeners. The example
+prints only dimensions and byte counts for a confirmed picture; it does **not**
+save JPEGs. Supply a bounded, nonblocking `on_picture` consumer if the application
+needs private JPEG storage. The native recorder's retention settings apply only
+to native parts and MP4s, not pictures. Neither path changes camera settings on
+reconnect or automatically retries an enable command.
+
+**Qualification:** generated authenticated peers deliver a confirmed full-profile
+person JPEG and a verified HEVC/AAC clip on the same connection in either order,
+over TLS 1.2 and 1.3. Tests cover independent credentials, partial bind rollback
+and connection retirement.
+
+A subsequent attended H80x run on one authenticated connection verified the
+public picture callback using a real named receipt and an independently decoded
+1280 × 720 JPEG (282,667 bytes). Four native parts (10,880,572 bytes) were
+accepted and exactly confirmed, but **no verified native clip callback completed**
+before the bounded run stopped. The first person indication arrived 996 ms after
+the native query, within the configured 30-second matching window. A late hint
+does not explain this result. One HTTP-stage refusal was counted, without enough
+transport detail to assign its cause or blame playback.
+
+The private controller exported A/V only after a completed clip callback, so no
+A/V input files from this run were retained for offline replay. That diagnostic
+export gap must be addressed before a new physical attempt; it does not qualify
+these uploads as a playable set. The confirmed JPEG remains retained privately.
+The earlier separate six-part playback evidence is unchanged.
+
+One explicitly authorized local enable was acknowledged; no independent local ON
+report arrived. Immediate return readings were OFF, while a later read was ON.
+Neither establishes persistent state after re-authentication. Temporary routing
+and the receiver were removed and the camera was online. An initial full-settings
+read timed out; a separate later read-only comparison matched switches, plan
+flags, tone, sensitivity and grid. The original timeout remains recorded, and no
+compensating setting command was sent. Automatic H80x person-to-clip capture,
+unattended rearming and full recording-state restoration remain unqualified.
 
 ## Retain one input set for diagnosis
 
@@ -121,6 +193,16 @@ all-day command. Retention cannot be turned on via TOML in this example.
   sets rather than decrypting them. A hint is consumed by one set. Additional
   observations during it coalesce. Matching is by local arrival time, not an
   alarm ID, proof of physical motion or a guarantee of full event coverage.
+- **Person-event matching (opt-in):** set `event_types = ["person"]` in the
+  example TOML, or `NativeMotionConfig(event_types=frozenset({"person"}), ...)`.
+  Both types can be selected explicitly. This matches the observed channel-1
+  `SmartHumanDet` requests as **person** hints; it does not relabel them as
+  generic motion. The trigger remains `"motion"` for backward compatibility,
+  but the selected event type is retained on `NativeMotionClip.event_type`.
+  The same time, connection, receipt, media and resource checks apply. An empty
+  selection cannot match any event. This flow is software-qualified with
+  generated media. [Retained H80x playback](native-recording.md#evidence-and-camera-compatibility)
+  is verified offline, not physical automatic person-to-clip matching.
 - **Request-only mode:** some sessions may issue a video request without a
   recognized motion indication (including C1C trials on earlier software). Explicit
   `trigger = "native_request"` saves eligible camera-requested sets even if
@@ -180,7 +262,9 @@ def recorder_options(private_directory, media_key):
 
 `on_clip` receives the path, first-grant receipt time in UTC (`requested_at`),
 source (`upload_request`, `picture_request`, `alarm_report` or `native_request`) and verified
-`NativeRecordingInfo`. Its `end_reason` is `"idle"` after the configured quiet
+`NativeRecordingInfo`. Its keyword-only `event_type` is `"motion"` or `"person"`
+for the matched indication, and `None` in request-only mode; a video request alone
+does not establish an event type. Its `end_reason` is `"idle"` after the configured quiet
 interval or `"limit"` when the hard cutoff came first. Either may cover only
 part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or

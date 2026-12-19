@@ -7,6 +7,47 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Allow explicit original-picture reception on `NativeRecordingServer` through
+  the existing `AlarmPictureListener`, an independent image credential and the
+  separate picture capability. The recorder example accepts an opt-in picture
+  table, with independent event selection and no implicit recording command.
+  Generated peers verify both media paths on one authenticated connection,
+  connection retirement and partial-start cleanup. A later H80x test verified
+  the actual picture callback; its native video callback remained unqualified.
+  See [combined configuration](docs/native-motion.md#pictures-and-video-on-one-connection).
+- Confirm an already validated full-profile H80x person JPEG using its exact
+  authenticated `IntelligentTag` receipt. Bind the current file ID and image
+  checksum, preserve existing deadlines, reject unsolicited or stale reports,
+  and consume each pending picture once. A real HTTP-accepted image/receipt
+  pair is verified by offline replay; generated TLS peers cover callbacks.
+- Accept complete supported PES boundaries after the first native program-stream
+  part and validate up to 4K HEVC while retaining the previous aggregate decoded
+  pixel-work budget. Copy every timed access unit from strict PES boundaries
+  instead of relying on generic program-stream demuxing, preserving three
+  previously omitted units in a retained H80x set. All 449 4K video frames and
+  467 AAC frames now verify against the source without re-encoding. See
+  [native recording limits](docs/native-recording.md#receiver-handoff).
+- Accept the observed complete neutral person-picture metadata profile only
+  when it binds the current issued reference and file ID. Preserve one-use
+  tickets, explicit image credentials and matching DAS confirmation. The
+  retained H80x JPEG decoded independently; later HTTP acceptance and its
+  named receipt are verified separately without relabeling the initial rejection.
+- Recognize the exact H80x `SmartHumanDet` request forms as distinct provisional
+  `person` events. Person pictures and native matching require explicit
+  `event_types` selection; existing motion-only defaults remain unchanged.
+  Picture confirmation stays bound to a validated pending JPEG and its issued
+  reference, not an assumed vendor alarm-ID format. Native clips expose the
+  matched event type. See [person detection](docs/selfhosted.md#person-detection).
+- Bind the observed zero-mode native receipt extension to the corresponding
+  query profile. Preserve exact metadata matching and reject profile changes,
+  unknown fields and Boolean/nonzero extension values. Retained H80x playback
+  is verified offline; the person-picture named receipt has separate qualification.
+- Accept the observed zero-valued `requestMode`/`feature` extension to native
+  upload queries without changing identity, replay, upload or media checks.
+  H80x confirmed native uploads and verified retained playback are separate
+  from person-picture receipt qualification; see
+  [the receiver evidence](docs/native-upload.md#evidence-and-limits).
+
 - Recognize the observed C1C `2000/20747` channel-1 motion format as a distinct
   provisional `picture_request` source in [camera events](docs/selfhosted.md#passive-camera-events).
   Existing opt-in native/LAN recorders and the still example accept it. Keep

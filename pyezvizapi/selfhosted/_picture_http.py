@@ -11,6 +11,8 @@ from ipaddress import ip_address
 import re
 import ssl
 
+from pyezvizapi.devices.camera_events import CameraEventType, validate_event_types
+
 from ._pictures import MAX_FORM_BYTES, AlarmPicture, PictureUpload
 from ._upload_http import multipart_headers
 
@@ -32,8 +34,10 @@ class AlarmPictureListener:
     port: int = 8443
     ssl_context: ssl.SSLContext | None = field(default=None, repr=False)
     timezone: tzinfo = UTC
+    event_types: frozenset[CameraEventType] = frozenset({"motion"})
 
     def __post_init__(self) -> None:
+        validate_event_types(self.event_types)
         # The observed picture workers store the authority in a 128-byte field.
         if len(self.hostname) > 127 or not all(
             re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)

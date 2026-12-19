@@ -14,8 +14,9 @@ MP4 retention automatically, use the [native motion recorder](native-motion.md).
 ## Check a recording before saving it
 
 Install the SDK's `streaming` extra (PyAV 19) for conversion. Use Linux with
-memfd, `/proc` and system FFmpeg with HEVC and AAC support in the default OS
-executable path. Inspection alone requires neither PyAV nor FFmpeg.
+memfd and `/proc`. PyAV's linked FFmpeg libraries must support HEVC and AAC;
+conversion does not launch a system FFmpeg executable. Inspection alone
+requires neither PyAV nor FFmpeg.
 
 Run the synchronous worker **after the set is closed**, outside the receiver's
 event loop. Use trusted parent directories and a resource-limited process.
@@ -50,6 +51,10 @@ a one-sample tolerance. No padding or gap repair is applied.
 The worker rechecks the input during conversion. It copies compressed tracks
 without re-encoding and places the MP4 index at the front. Before publishing,
 it compares decoded pixels, mono samples, dimensions and keyframe positions.
+Every source access unit comes from complete, length-delimited PES packets;
+untimed video continuations remain attached to their original timed unit.
+The generic program-stream reader supplies codec parameters, not source
+packet admission. A packet cannot silently disappear during stream copy.
 Relative video timing must match exactly; audio timing may round by at most
 one sample, relative to the same first picture.
 
@@ -89,11 +94,16 @@ or change the set while it is being read.
   set the playback clock or prove decoded duration.
 - Each part has the same parsed 40-byte IMKH media description followed by
   complete length-delimited MPEG program-stream packets. The supported profile
-  is HEVC up to 1920 × 1080 and mono 16 kHz AAC-LC: a timed picture with
+  is HEVC up to 3840 × 2160 and mono 16 kHz AAC-LC: a timed picture with
   optional untimed continuations and one ADTS frame with a seven-byte header
-  per audio packet. The first picture of the **set** must be a keyframe.
+  per audio packet. The set begins with a program-stream pack; later parts may
+  begin on a complete supported audio or video PES packet boundary. No prefix
+  scanning, byte skipping or packet repair is performed. The first picture of
+  the **set** must be a keyframe.
 - Track timestamps must increase within 101 seconds, up to 3,200 points per
-  track and 40,000 packet records. No wraparound or reordering is supported.
+  track and 40,000 packet records. Each decode also has the previous aggregate
+  video-work limit of 3,200 full-HD frames: at 4K this permits at most 800 frames.
+  No wraparound or reordering is supported.
 
 ## Evidence and camera compatibility
 
@@ -106,6 +116,24 @@ five parts and a timing gap, not private footage. Inclusive first/last-label
 regressions include a one-second second offset and a zero final label span.
 A later attended run independently obtained five newly confirmed uploads,
 but playback of that new set was not verified; see the [receiver evidence](native-upload.md#evidence-and-limits).
+
+The 4K and PES-boundary extensions have generated-media regressions. A retained
+H80x set contains six exactly confirmed objects, 449 video pictures and 467
+mono AAC frames over a 29.88-second first-to-last video timestamp span. The
+initial generic program-stream conversion omitted three complete video units
+and failed strict reference-frame decoding. The packet-preserving reader
+verified every source and output frame, pixel, sample, timestamp and keyframe
+position at 3840 × 2160, without re-encoding or changing crypto. The 68 ms
+audio offset was preserved. This is offline playback of that receiver-confirmed
+set, not a fresh trial or proof of automatic person-triggered recording.
+
+The original picture rejection is preserved separately. A later picture-only
+run accepted a real JPEG with HTTP 200 and captured its matching named receipt.
+The [person-picture handler](selfhosted.md#person-detection) verifies that sealed
+pair offline and has generated callback tests; its new named-receipt dispatch
+has not been redeployed for another physical callback test. A remuxed candidate
+remains unverified when either track fails; the worker never drops a failing
+track or repairs missing references to publish it.
 
 **Air Husky:** the earlier [H.264 LAN recording](motion-clips.md#evidence)
 and [alarm JPEG tests](selfhosted.md#original-alarm-picture-air-husky-hardware-test)

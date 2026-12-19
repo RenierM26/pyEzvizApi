@@ -26,9 +26,18 @@ import time
 from xml.etree.ElementTree import ParseError
 
 from pyezvizapi.constants import SoundMode
-from pyezvizapi.devices.camera_events import CameraEvent
+from pyezvizapi.devices.camera_events import CameraEvent, CameraEventType
 
-from . import _cloud_recording, _commands, _ecdh, _events, _picture_http, _settings, codec
+from . import (
+    _cloud_recording,
+    _commands,
+    _ecdh,
+    _events,
+    _picture_http,
+    _picture_tags,
+    _settings,
+    codec,
+)
 from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
@@ -37,7 +46,7 @@ from ._commands import (
     Topic,
 )
 from ._picture_http import AlarmPictureListener
-from ._pictures import PictureUpload
+from ._pictures import AlarmPicture, PictureUpload
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._session import (
     MAX_PENDING_KEYS,
@@ -967,9 +976,15 @@ class SelfHostedServer:
             self._writers.discard(writer)
             close_writer(writer)
 
-    def _offer_picture(self, session: Session, link: Connection, sequence: int) -> None:
+    def _offer_picture(
+        self, session: Session, link: Connection, sequence: int, event_type: CameraEventType
+    ) -> None:
         config = self._alarm_pictures
-        if config is None or (link.upload and link.upload.active):
+        if (
+            config is None
+            or event_type not in config.event_types
+            or (link.upload and link.upload.active)
+        ):
             return
         serial = session.state.subserial
         stamp = datetime.fromtimestamp(self._clock(), config.timezone).strftime("%Y%m%d%H%M%S")
@@ -978,8 +993,21 @@ class SelfHostedServer:
         if session.last_picture_id == event_id:
             return
         session.last_picture_id = event_id
-        link.upload = PictureUpload(serial, event_id)
+        # This receiver-owned reference is not a vendor person-alarm ID decoder.
+        link.upload = PictureUpload(serial, event_id, event_type=event_type)
         link.writer.write(link.upload.reply(config.hostname, link.key, sequence))
+
+    @staticmethod
+    def _pending_picture_report(
+        link: Connection, publish: codec.DevicePublish
+    ) -> tuple[CameraEvent, dict[str, object]] | None:
+        if publish.topic != _events.ALARM_REPORT or link.upload is None:
+            return None
+        data = _events.event_payload(publish)
+        if data is None:
+            return None
+        event = link.upload.report_event(data)
+        return (event, data) if event else None
 
     def _handle_event(self, session: Session, publish: codec.DevicePublish) -> None:
         connection = session.connection
@@ -991,29 +1019,58 @@ class SelfHostedServer:
             or self._closing
         ):
             return
-        parsed = _events.parse_event(publish, session.state.subserial)
+        parsed = _events.parse_event(
+            publish, session.state.subserial
+        ) or self._pending_picture_report(connection, publish)
         if parsed is None:
             return
         event, data = parsed
         first = connection.first_observation(event, publish.sequence)
         if session.image_password and event.channel == 1:
             if first and event.source == "upload_request" and publish.sequence is not None:
-                self._offer_picture(session, connection, publish.sequence)
+                self._offer_picture(session, connection, publish.sequence, event.event_type)
             elif event.source == "alarm_report" and connection.upload and self._alarm_pictures:
                 # Passive deduplication excludes file metadata. A corrected report
                 # can still match the pending image, but only once.
                 picture = connection.upload.confirm(event, data)
                 if picture is not None:
-                    try:
-                        self._alarm_pictures.on_picture(picture)
-                    except Exception:
-                        _LOGGER.warning("on_picture callback failed")
-        if first and self._on_event is not None:
+                    self._deliver_picture(picture)
+        if first:
+            self._notify_camera_event(event)
+
+    def _deliver_picture(self, picture: AlarmPicture) -> None:
+        if self._alarm_pictures is not None:
+            try:
+                self._alarm_pictures.on_picture(picture)
+            except Exception:
+                _LOGGER.warning("on_picture callback failed")
+
+    def _notify_camera_event(self, event: CameraEvent) -> None:
+        if self._on_event is not None:
             try:
                 self._on_event(event)
             except Exception:
                 # A callback exception can include private event fields.
                 _LOGGER.warning("on_event callback failed")
+
+    def _handle_picture_tag(self, session: Session, publish: codec.DevicePublish) -> None:
+        connection = session.connection
+        if (
+            session.profile.category is not DeviceCategory.CAMERA
+            or session.image_password is None
+            or self._alarm_pictures is None
+            or connection is None
+            or connection.writer.is_closing()
+            or self._closing
+            or connection.upload is None
+        ):
+            return
+        picture = connection.upload.confirm_tag(publish)
+        if picture is not None:
+            first = connection.first_observation(picture.event, publish.sequence)
+            self._deliver_picture(picture)
+            if first:
+                self._notify_camera_event(picture.event)
 
     def _handle_publish(
         self,
@@ -1023,6 +1080,9 @@ class SelfHostedServer:
         key: bytes,
     ) -> None:
         subserial = session.state.subserial
+        if publish.topic == _picture_tags.topic(subserial):
+            self._handle_picture_tag(session, publish)
+            return
         if publish.topic in _events.EVENT_TOPICS:
             self._handle_event(session, publish)
             return

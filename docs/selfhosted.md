@@ -311,7 +311,7 @@ policy never authorizes arbitrary switch IDs.
 
 ## Passive camera events
 
-Pass a fast, synchronous `on_event` callback to receive motion observations on
+Pass a fast, synchronous `on_event` callback to receive typed camera observations on
 the server's event loop. Any camera preset or policy works, including an
 empty command policy. Plugs never emit camera events. For example, to react
 to **early indications only**, without enabling camera commands:
@@ -369,6 +369,90 @@ enable was acknowledged, but no ON report arrived; external recording flags
 were OFF after recovery. This verifies a provisional motion indication, not
 persistent enable, physical motion, an upload or end-to-end automatic recording.
 The opaque `cloudEnable` integer was not a 0/1 flag.
+
+### Person detection
+
+The exact H80x channel-1 `4103` and `20747` request forms with
+`SmartHumanDet` and integer `feature: 0` produce **`event_type="person"`**, not
+`"motion"`. Both are provisional and carry no exposure time or alarm reference.
+Unknown fields, nonzero or Boolean feature values, other channels and unknown
+event labels remain unsupported. The opaque `cloudEnable` integer is not a
+recording-state flag. Channel-99 normalization is unchanged.
+
+Passive callbacks need no picture permission and send no upload reply. The
+picture listener and native recorder both default to
+`event_types=frozenset({"motion"})`. Explicitly select
+`event_types=frozenset({"person"})`, or both types, to opt into person pictures
+or native event matching. An empty frozenset disables event selection. The LAN
+motion recorder and still example remain motion-only.
+
+**Experimental person pictures:** a selected `4103` may receive a `4104` that
+echoes `SmartHumanDet` and uses this receiver's existing server-assigned
+reference format. This is not a decoded vendor person-alarm ID convention.
+`20747` still receives no picture reply. A person JPEG must meet the existing
+multipart, encryption-label, size and baseline-image checks. Its normalized
+metadata must exactly bind the serial, channel, status, event type, timestamp
+and issued reference. An exact same-connection `4101` matching that
+validated pending JPEG releases the picture and its `person` report callback.
+The complete profile also supports the strict named receipt described below.
+Unsolicited person reports are not normalized from an assumed alarm-ID suffix.
+
+The reader accepts the compact person metadata or the observed complete neutral
+profile. In the complete profile, `customFlags` and `recordState` must be integer
+zero; `customInfo`, `customType`, `location` and `relationId` must be empty;
+`describe` must match `SmartHumanDet`; and `recordUrl` must be the issued
+reference plus `-2-1`. That field is a file reference, not a URL to fetch.
+Partial, unknown or non-neutral extensions are rejected before decryption.
+Both profiles keep the same ticket, connection, deadline and DAS-report checks.
+Only an explicitly configured image credential is tried; no fallback key
+selection or credential update occurs.
+
+**H80x named receipt:** only after a full-profile person JPEG validates, the
+same connection may confirm it on the exact device-specific topic
+`/iot/<serial>/global/1-global/model/event/report/IntelligentTag/IntelligentTag`.
+Its observed envelope contains only integer `Seq`, not the numeric route's
+`MsgType`/`CmdVer` fields. The exact body requires one `human` tag, the current
+file ID, the validated image checksum, the issued bucket/cloud/lifecycle values
+and `crypt: 1`. The neutral service fields and local storage profile must match;
+unknown fields, non-neutral extensions and malformed timestamps are refused.
+The storage identifier is bounded opaque text, never a path or URL to fetch.
+Camera wall time must lie within the declared, at-most-one-minute tag interval;
+its offset-bearing timestamps must agree. This is not a measured motion interval.
+
+The existing 12-second upload and 30-second report deadlines are unchanged.
+No pending JPEG, compact metadata, an expired/replaced connection, a mismatched
+file or a changed checksum means no callback. A valid named receipt consumes
+the pending picture once and emits the existing `alarm_report`-source event
+using the JPEG's camera timestamp and issued reference. It is not translated
+into a fabricated `4101`. Unsolicited named tags do not become passive person
+events, modify settings, or authorize uploads. `4105` alone is not confirmation.
+
+The request fields and full image metadata were observed on an authenticated
+H80x local connection. An initial HTTP rejection remains preserved. A later
+picture-only run, with no recording or schedule writes, accepted a real full-profile
+upload with HTTP 200. The camera sent the matching named receipt 0.7 seconds
+later, but that older server did not dispatch it. The new handler's offline replay
+of the sealed image/receipt pair verified the exact issued grant and checksum,
+rejected a duplicate, and independently decoded the 1280 × 720 JPEG. Generated
+peers exercise the complete callback path over TLS 1.2 and 1.3.
+
+A subsequent attended test used the public combined receiver on one authenticated
+H80x connection. It delivered one confirmed `person` picture through the named
+receipt handler and the public `on_picture` callback: **1280 × 720**, **282,667
+JPEG bytes**, independently decoded. No fabricated `4101` was used. Four native
+video parts were also accepted and exactly confirmed, but no verified video clip
+callback completed during that bounded run. This qualifies the picture callback,
+not automatic H80x person-to-clip recording.
+[Earlier retained native A/V playback](native-recording.md#evidence-and-camera-compatibility)
+is verified separately and does not fill the combined run's video gap.
+
+To use pictures alongside native video, the
+[combined public receiver](native-motion.md#pictures-and-video-on-one-connection)
+accepts an explicit picture listener and independent image credential on
+`NativeRecordingServer`. The picture permission and person selection must
+still be granted separately. Generated peers verify both callbacks together;
+the physical test above verifies the picture callback only. See the
+[combined result and remaining limits](native-motion.md#pictures-and-video-on-one-connection).
 
 ### Local motion and notification cooldown
 

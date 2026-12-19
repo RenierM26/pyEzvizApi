@@ -7,6 +7,17 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Accept complete supported PES boundaries after the first native program-stream
+  part and validate up to 4K HEVC while retaining the previous aggregate decoded
+  pixel-work budget. Copy every timed access unit from strict PES boundaries
+  instead of relying on generic program-stream demuxing, preserving three
+  previously omitted units in a retained H80x set. All 449 4K video frames and
+  467 AAC frames now verify against the source without re-encoding. See
+  [native recording limits](docs/native-recording.md#receiver-handoff).
+- Accept the observed complete neutral person-picture metadata profile only
+  when it binds the current issued reference and file ID. Preserve one-use
+  tickets, explicit image credentials and matching DAS confirmation. The
+  retained H80x JPEG decoded independently; physical delivery remains unverified.
 - Recognize the exact H80x `SmartHumanDet` request forms as distinct provisional
   `person` events. Person pictures and native matching require explicit
   `event_types` selection; existing motion-only defaults remain unchanged.
@@ -15,11 +26,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   matched event type. See [person detection](docs/selfhosted.md#person-detection).
 - Bind the observed zero-mode native receipt extension to the corresponding
   query profile. Preserve exact metadata matching and reject profile changes,
-  unknown fields and Boolean/nonzero extension values. H80x picture delivery
-  and playable media remain unverified on hardware.
+  unknown fields and Boolean/nonzero extension values. Retained H80x playback
+  is verified offline; physical JPEG delivery remains unverified.
 - Accept the observed zero-valued `requestMode`/`feature` extension to native
   upload queries without changing identity, replay, upload or media checks.
-  Physical H80x picture/video delivery remains unverified; see
+  H80x confirmed native uploads and verified retained playback are separate
+  from still-unverified picture delivery; see
   [the receiver evidence](docs/native-upload.md#evidence-and-limits).
 
 - Recognize the observed C1C `2000/20747` channel-1 motion format as a distinct

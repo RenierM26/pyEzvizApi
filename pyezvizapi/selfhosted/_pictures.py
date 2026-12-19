@@ -83,6 +83,32 @@ def _fields(body: bytes, boundary: bytes) -> dict[str, bytes]:
     return fields
 
 
+def _person_fields(data: dict[str, object], event_id: str) -> bool:
+    """Accept the compact or the complete neutral grant-bound person profile."""
+    base = {"devSerial", "channel", "channelType", "status", "alarmType", "alarmId", "timestamp"}
+    fields = data.keys() - {"capturePictures"}
+    if fields == base:
+        return True
+    extra = {
+        "customFlags",
+        "customInfo",
+        "customType",
+        "describe",
+        "location",
+        "recordState",
+        "recordUrl",
+        "relationId",
+    }
+    return (
+        fields == base | extra
+        and all(data[k] == "" for k in ("customInfo", "customType", "location", "relationId"))
+        and all(type(data[k]) is int and data[k] == 0 for k in ("customFlags", "recordState"))
+        and data["describe"] == "SmartHumanDet"
+        # This is a file reference, never a URL to dereference.
+        and data["recordUrl"] == event_id + "-2-1"
+    )
+
+
 def _picture_event(
     data: dict[str, object], serial: str, event_id: str, kind: CameraEventType
 ) -> CameraEvent | None:
@@ -92,8 +118,7 @@ def _picture_event(
         return event if event and event.channel == 1 and event.alarm_ref == event_id else None
     if (
         kind != "person"
-        or data.keys() - {"capturePictures"}
-        != {"devSerial", "channel", "channelType", "status", "alarmType", "alarmId", "timestamp"}
+        or not _person_fields(data, event_id)
         or data["devSerial"] != serial
         or data["alarmType"] != "SmartHumanDet"
         or data["alarmId"] != event_id

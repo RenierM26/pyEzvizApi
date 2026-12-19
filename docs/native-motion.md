@@ -130,7 +130,8 @@ all-day command. Retention cannot be turned on via TOML in this example.
   but the selected event type is retained on `NativeMotionClip.event_type`.
   The same time, connection, receipt, media and resource checks apply. An empty
   selection cannot match any event. This flow is software-qualified with
-  generated media; physical H80x playback is still unverified.
+  generated media. [Retained H80x playback](native-recording.md#evidence-and-camera-compatibility)
+  is verified offline, not physical automatic person-to-clip matching.
 - **Request-only mode:** some sessions may issue a video request without a
   recognized motion indication (including C1C trials on earlier software). Explicit
   `trigger = "native_request"` saves eligible camera-requested sets even if

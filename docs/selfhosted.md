@@ -396,11 +396,24 @@ and issued reference. Only an exact same-connection `4101` matching that
 validated pending JPEG releases the picture and its `person` report callback.
 Unsolicited person reports are not normalized from an assumed alarm-ID suffix.
 
-The request fields were observed on an authenticated H80x local connection.
-Person-picture grants, metadata, confirmation and independent JPEG decode have
-only been exercised with synthetic peers and generated images. Physical H80x
-picture delivery and native playback remain unverified; do not treat an opt-in
-or an upload acknowledgment as hardware qualification.
+The reader accepts the compact person metadata or the observed complete neutral
+profile. In the complete profile, `customFlags` and `recordState` must be integer
+zero; `customInfo`, `customType`, `location` and `relationId` must be empty;
+`describe` must match `SmartHumanDet`; and `recordUrl` must be the issued
+reference plus `-2-1`. That field is a file reference, not a URL to fetch.
+Partial, unknown or non-neutral extensions are rejected before decryption.
+Both profiles keep the same ticket, connection, deadline and DAS-report checks.
+Only an explicitly configured image credential is tried; no fallback key
+selection or credential update occurs.
+
+The request fields and full image metadata were observed on an authenticated
+H80x local connection. The retained image independently decoded as a 1280 × 720
+JPEG with its explicitly approved enrolled credential. The original HTTP upload
+was rejected before decryption and no alarm confirmation arrived; that result
+is not replaced by an offline decode. Full-profile delivery is covered with
+synthetic peers and generated images, not yet a new physical acceptance test.
+[Retained native A/V playback](native-recording.md#evidence-and-camera-compatibility)
+is verified separately; neither result proves automatic person-to-clip matching.
 
 ### Local motion and notification cooldown
 

@@ -138,7 +138,7 @@ are included. No new logging or remote reporting is enabled.
 | `upload` | Body transfer, object validation or storage after the initial ticket lookup. |
 | `continuity`, `seal` | First slot or consecutive labels, versus other set validation (including integrity and expiry). |
 | `manifest`, `timeline` | Reopening the sealed parts, versus parsing the packet layout and clocks. |
-| `decrypt`, `remux`, `decode` | Media transform, FFmpeg stream copy, or decoded source/output and timing verification. |
+| `decrypt`, `remux`, `decode` | Media transform, exact PES access-unit copy, or decoded source/output and timing verification. |
 | `incomplete`, `stopped` | An incomplete automatic set, or automatic admission halted on an internal or storage error. |
 
 These are not counts of lost clips. A single failed upload can also make a
@@ -260,12 +260,19 @@ verified. The camera also requested `SmartHumanDet` pictures with `feature: 0`;
 no JPEG upload was accepted. Control logging hit its 128-record safety cap, so
 that trace's tail is incomplete. Media was discarded and ordinary service restored.
 
-The extended request/receipt pair is now covered by generated HEVC/AAC uploads,
-exact confirmations and playback over TLS 1.2 and 1.3. These are software tests,
-not a replay of the discarded hardware parts. Physical H80x picture delivery,
-exact receipt equality, media compatibility and playback remain unverified.
-A local enable acknowledgment alone does not prove recording state or a
-successful media upload.
+The extended request/receipt pair is covered by generated HEVC/AAC uploads,
+exact confirmations and playback over TLS 1.2 and 1.3. A later owner-approved
+retained H80x trial exactly confirmed six parts (15,927,668 bytes). The
+[packet-preserving offline reader](native-recording.md#evidence-and-camera-compatibility)
+verified 449 video frames at 3840 × 2160 and 467 mono AAC frames with exact
+content and relative timing. This does not change the discarded earlier result
+or establish unattended capture or automatic person-to-clip matching.
+
+The retained trial's picture upload was rejected at metadata binding before
+decryption, and no matching alarm confirmation arrived. Its JPEG independently
+decoded offline; [full person metadata](selfhosted.md#person-detection) has
+synthetic delivery coverage, not new physical acceptance. A local enable
+acknowledgment alone does not prove recording state or a successful media upload.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

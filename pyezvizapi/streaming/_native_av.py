@@ -8,7 +8,6 @@ import hashlib
 from importlib import import_module
 from io import BytesIO
 import os
-import subprocess
 from typing import Any
 
 from pyezvizapi.exceptions import PyEzvizError
@@ -27,6 +26,10 @@ RATE = 16_000
 BLOCK = 1024
 STEP = CLOCK * BLOCK // RATE
 MAX_FRAMES = 3200
+MAX_WIDTH = 3840
+MAX_HEIGHT = 2160
+# Preserve the previous aggregate 1080p decode-work bound for larger frames.
+MAX_PIXEL_WORK = MAX_FRAMES * 1920 * 1080
 MAX_PACKETS = 40000
 MAX_TICKS = CLOCK * 101
 MAX_MP4 = MAX_SET + 2 * 1024**2
@@ -39,6 +42,7 @@ class Timeline:
     video: list[int] = field(default_factory=list)
     audio: list[int] = field(default_factory=list)
     payloads: list[tuple[int, int]] = field(default_factory=list)
+    video_payloads: list[list[tuple[int, int]]] = field(default_factory=list)
 
 
 def _aac(data: bytes, start: int, end: int) -> None:
@@ -64,7 +68,12 @@ def _add(points: list[int], pts: int | None) -> None:
 
 
 def _part(data: bytes, base: int, time: Timeline, budget: int) -> int:
-    require(data.startswith(b"\x00\x00\x01\xba"), "Missing MPEG-PS pack")
+    starts = (
+        (b"\x00\x00\x01\xba",)
+        if base == 0
+        else (b"\x00\x00\x01\xba", b"\x00\x00\x01\xc0", b"\x00\x00\x01\xe0")
+    )
+    require(data.startswith(starts), "Missing MPEG-PS pack or supported PES boundary")
     start = 0
     before = len(time.video), len(time.audio)
     while start < len(data):
@@ -84,11 +93,13 @@ def _part(data: bytes, base: int, time: Timeline, budget: int) -> int:
                 time.payloads.append((base + i + 7, base + end))
             elif t is not None:
                 _add(time.video, t)
+                time.video_payloads.append([(base + i, base + end)])
             else:
                 require(
                     len(time.video) > before[0] and not data[start + 7] & 0xC0,
                     "Invalid video continuation",
                 )
+                time.video_payloads[-1].append((base + i, base + end))
         else:
             require(not 0xC0 <= sid <= 0xEF, "Unexpected additional track")
         start = end
@@ -125,71 +136,116 @@ def clear_stream(raw: bytes, time: Timeline, media_key: str | bytes) -> bytes:
     return bytes(result)
 
 
+def _units(clear: bytes, time: Timeline) -> tuple[list[tuple[int, bytes]], list[tuple[int, bytes]]]:
+    """Preserve every timed access unit and all of its complete PES fragments."""
+    video = [
+        (stamp, b"".join(clear[a:b] for a, b in spans))
+        for stamp, spans in zip(time.video, time.video_payloads, strict=True)
+    ]
+    audio = [
+        (stamp, clear[a - 7 : b]) for stamp, (a, b) in zip(time.audio, time.payloads, strict=True)
+    ]
+    return video, audio
+
+
+def _streams(reader: Any) -> tuple[Any, Any]:
+    require(
+        len(reader.streams) == 2 and len(reader.streams.audio) == len(reader.streams.video) == 1,
+        "Expected one audio and one video track",
+    )
+    video, audio = reader.streams.video[0], reader.streams.audio[0]
+    require(
+        video.codec_context.name == "hevc"
+        and audio.codec_context.name == "aac"
+        and 0 < video.codec_context.width <= MAX_WIDTH
+        and 0 < video.codec_context.height <= MAX_HEIGHT,
+        "Unsupported codec or geometry",
+    )
+    return video, audio
+
+
+def _source(clear: bytes, time: Timeline) -> _Decoded:
+    av: Any = import_module("av")
+    # Probe bounded codec parameters before allocating decoded image planes.
+    with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
+        _streams(reader)
+    result = _Decoded()
+    for codec, units in zip(("hevc", "aac"), _units(clear, time), strict=True):
+        context = av.CodecContext.create(codec, "r")
+        context.thread_count = 1
+        context.options = {"err_detect": "explode"}
+        for stamp, payload in units:
+            packet = av.Packet(payload)
+            packet.pts = packet.dts = stamp
+            packet.time_base = Fraction(1, CLOCK)
+            for frame in context.decode(packet):
+                result.accept(frame)
+        for frame in context.decode(None):
+            result.accept(frame)
+    require(
+        [t * CLOCK for t in result.video] == time.video
+        and [t * CLOCK for t in result.audio] == time.audio
+        and bool(result.keyframes)
+        and result.keyframes[0] == 0,
+        "Source frames do not match packet clocks",
+    )
+    return result
+
+
+def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int) -> None:
+    av: Any = import_module("av")
+    # The generic PS reader supplies codec parameters only. Its packet demuxer
+    # can omit otherwise complete vendor PES units; it never owns source frames.
+    with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
+        input_video, input_audio = _streams(reader)
+        options = {
+            "movflags": "+faststart",
+            "video_track_timescale": str(CLOCK),
+            "movie_timescale": str(CLOCK),
+            "use_editlist": "1",
+            "avoid_negative_ts": "disabled",
+        }
+        with av.open(f"/proc/self/fd/{fd}", mode="w", format="mp4", options=options) as writer:
+            video = writer.add_stream_from_template(input_video)
+            video.time_base = Fraction(1, CLOCK)
+            video.codec_context.codec_tag = "hvc1"
+            audio = writer.add_stream_from_template(input_audio)
+            audio.time_base = Fraction(1, RATE)
+            video.metadata.clear()
+            audio.metadata.clear()
+            packets = []
+            origin = min(time.video[0], time.audio[0])
+            keyframes = set(source.keyframes)
+            for stream, units in zip((video, audio), _units(clear, time), strict=True):
+                for index, (stamp, payload) in enumerate(units):
+                    packet = av.Packet(payload)
+                    packet.pts = packet.dts = stamp - origin
+                    packet.time_base = Fraction(1, CLOCK)
+                    packet.stream = stream
+                    if stream is audio:
+                        packet.duration = STEP
+                    else:
+                        packet.duration = (
+                            units[index + 1][0] - stamp
+                            if index + 1 < len(units)
+                            else stamp - units[index - 1][0]
+                        )
+                        packet.is_keyframe = index in keyframes
+                    packets.append(packet)
+            for packet in sorted(packets, key=lambda item: item.dts):
+                writer.mux(packet)
+                require(os.fstat(fd).st_size < MAX_MP4, "Native MP4 size limit")
+
+
 def remux(clear: bytes) -> bytes:
-    """A seekable anonymous Linux file allows faststart without clear disk staging."""
+    """Copy complete PES access units, without re-encoding or dropping a timestamp."""
+    time = timeline([clear])
+    source = _source(clear, time)
     fd = os.memfd_create("native-mp4")
     try:
-        args = [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-v",
-            "error",
-            "-xerror",
-            "-err_detect",
-            "explode",
-            "-copyts",
-            "-start_at_zero",
-            "-protocol_whitelist",
-            "pipe",
-            "-threads",
-            "1",
-            "-f",
-            "mpeg",
-            "-i",
-            "pipe:0",
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0",
-            "-map_metadata",
-            "-1",
-            "-map_chapters",
-            "-1",
-            "-c",
-            "copy",
-            "-video_track_timescale",
-            "90000",
-            "-movie_timescale",
-            "90000",
-            "-use_editlist",
-            "1",
-            "-avoid_negative_ts",
-            "disabled",
-            "-tag:v",
-            "hvc1",
-            "-bsf:a",
-            "aac_adtstoasc",
-            "-movflags",
-            "+faststart",
-            "-fs",
-            str(MAX_MP4),
-            "-f",
-            "mp4",
-            f"/proc/self/fd/{fd}",
-        ]
-        proc = subprocess.run(
-            args,
-            input=clear,
-            pass_fds=(fd,),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=45,
-            check=False,
-            env={"PATH": os.defpath, "LC_ALL": "C"},
-        )
+        _mux(clear, time, source, fd)
         size = os.fstat(fd).st_size
-        require(proc.returncode == 0 and 0 < size < MAX_MP4, "Native MP4 remux failed")
+        require(0 < size < MAX_MP4, "Native MP4 remux failed")
         buf = os.pread(fd, size, 0)
         require(
             len(buf) == size and buf[4:8] == _FTYP and 0 < buf.find(b"moov") < buf.find(b"mdat"),
@@ -208,6 +264,7 @@ class _Decoded:
     pixels: Any = field(default_factory=hashlib.sha256)
     samples: Any = field(default_factory=hashlib.sha256)
     size: tuple[int, int] = (0, 0)
+    pixel_work: int = 0
 
     def accept(self, frame: Any) -> None:
         pts = frame.pts
@@ -229,10 +286,17 @@ class _Decoded:
         size = frame.width, frame.height
         require(
             len(self.video) < MAX_FRAMES
+            and 0 < size[0] <= MAX_WIDTH
+            and 0 < size[1] <= MAX_HEIGHT
             and (not self.video or size == self.size)
             and frame.format.name in {"yuv420p", "yuvj420p"},
             "Unexpected video format",
         )
+        require(
+            self.pixel_work + size[0] * size[1] <= MAX_PIXEL_WORK,
+            "Decoded video pixel-work limit exceeded",
+        )
+        self.pixel_work += size[0] * size[1]
         self.size = size
         if frame.key_frame:
             self.keyframes.append(len(self.video))
@@ -249,6 +313,8 @@ class _Decoded:
 
 
 def _decode(data: bytes, fmt: str) -> _Decoded:
+    if fmt == "mpeg":
+        return _source(data, timeline([data]))
     av: Any = import_module("av")
 
     result = _Decoded()
@@ -262,8 +328,8 @@ def _decode(data: bytes, fmt: str) -> _Decoded:
         require(
             video.name == "hevc"
             and reader.streams.audio[0].codec_context.name == "aac"
-            and 0 < video.width <= 1920
-            and 0 < video.height <= 1080,
+            and 0 < video.width <= MAX_WIDTH
+            and 0 < video.height <= MAX_HEIGHT,
             "Unsupported codec or geometry",
         )
         for stream in reader.streams:

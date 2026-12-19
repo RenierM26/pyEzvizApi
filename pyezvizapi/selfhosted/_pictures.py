@@ -16,7 +16,7 @@ from pyezvizapi.devices.camera_events import CameraEvent, CameraEventType, event
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.local.hcnetsdk.jpeg import baseline_jpeg
 
-from . import _events, codec
+from . import _events, _picture_tags, codec
 from ._settings import parse_camera_json
 
 UPLOAD_TIMEOUT = 12.0
@@ -214,6 +214,8 @@ class PictureUpload:
         self.event_type: CameraEventType = event_type
         self._ticket = secrets.token_hex(16)
         self._picture: AlarmPicture | None = None
+        self._checksum = b""
+        self._tag_profile = False
         self._timer = asyncio.get_running_loop().call_later(UPLOAD_TIMEOUT, self.close)
 
     @property
@@ -226,6 +228,8 @@ class PictureUpload:
         self._timer.cancel()
         self._ticket = ""
         self._picture = None
+        self._checksum = b""
+        self._tag_profile = False
 
     def reply(self, hostname: str, key: bytes, sequence: int) -> bytes:
         """Mirror the 4103 sequence. The ticket goes only in the first form field."""
@@ -283,14 +287,30 @@ class PictureUpload:
                     if self.event_type == "person"
                     else _decode
                 )
-                picture = await asyncio.to_thread(
-                    decode, body, boundary, self.serial, self.event_id, password
-                )
+
+                def bound() -> tuple[AlarmPicture, bytes, bool]:
+                    picture = decode(body, boundary, self.serial, self.event_id, password)
+                    # Retain only an already validated label, never a credential.
+                    # The immutable form is parsed again; decryption runs once.
+                    fields = _fields(body, boundary)
+                    metadata = parse_camera_json(
+                        base64.b64decode(fields["businessbox"], validate=True).decode("utf-8")
+                    )
+                    tagged = (
+                        self.event_type == "person"
+                        and isinstance(metadata, dict)
+                        and "recordUrl" in metadata
+                    )
+                    return picture, fields["checksum"], tagged
+
+                picture, checksum, tagged = await asyncio.to_thread(bound)
             if not self.active:
                 return False
             self._timer.cancel()
             self._timer = asyncio.get_running_loop().call_later(REPORT_TIMEOUT, self.close)
             self._picture = picture
+            self._checksum = checksum
+            self._tag_profile = tagged
             return True
         except (TimeoutError, ValueError, PyEzvizError):
             return False
@@ -316,6 +336,27 @@ class PictureUpload:
             or not self.active
             or picture.event != event
             or not _matches(data, picture.file_id)
+        ):
+            return None
+        self.close()
+        return picture
+
+    def confirm_tag(self, publish: codec.DevicePublish) -> AlarmPicture | None:
+        """Match an actual named receipt; never manufacture a legacy alarm report."""
+        picture = self._picture
+        if (
+            picture is None
+            or self.event_type != "person"
+            or not self._tag_profile
+            or not self.active
+            or picture.event.timestamp is None
+            or not _picture_tags.matches(
+                publish,
+                serial=self.serial,
+                file_id=picture.file_id,
+                checksum=self._checksum,
+                stamp=picture.event.timestamp,
+            )
         ):
             return None
         self.close()

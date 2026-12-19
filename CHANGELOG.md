@@ -7,6 +7,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Confirm an already validated full-profile H80x person JPEG using its exact
+  authenticated `IntelligentTag` receipt. Bind the current file ID and image
+  checksum, preserve existing deadlines, reject unsolicited or stale reports,
+  and consume each pending picture once. A real HTTP-accepted image/receipt
+  pair is verified by offline replay; generated TLS peers cover callbacks.
 - Accept complete supported PES boundaries after the first native program-stream
   part and validate up to 4K HEVC while retaining the previous aggregate decoded
   pixel-work budget. Copy every timed access unit from strict PES boundaries
@@ -17,7 +22,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Accept the observed complete neutral person-picture metadata profile only
   when it binds the current issued reference and file ID. Preserve one-use
   tickets, explicit image credentials and matching DAS confirmation. The
-  retained H80x JPEG decoded independently; physical delivery remains unverified.
+  retained H80x JPEG decoded independently; later HTTP acceptance and its
+  named receipt are verified separately without relabeling the initial rejection.
 - Recognize the exact H80x `SmartHumanDet` request forms as distinct provisional
   `person` events. Person pictures and native matching require explicit
   `event_types` selection; existing motion-only defaults remain unchanged.
@@ -27,11 +33,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Bind the observed zero-mode native receipt extension to the corresponding
   query profile. Preserve exact metadata matching and reject profile changes,
   unknown fields and Boolean/nonzero extension values. Retained H80x playback
-  is verified offline; physical JPEG delivery remains unverified.
+  is verified offline; the person-picture named receipt has separate qualification.
 - Accept the observed zero-valued `requestMode`/`feature` extension to native
   upload queries without changing identity, replay, upload or media checks.
   H80x confirmed native uploads and verified retained playback are separate
-  from still-unverified picture delivery; see
+  from person-picture receipt qualification; see
   [the receiver evidence](docs/native-upload.md#evidence-and-limits).
 
 - Recognize the observed C1C `2000/20747` channel-1 motion format as a distinct

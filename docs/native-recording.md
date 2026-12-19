@@ -127,12 +127,13 @@ position at 3840 × 2160, without re-encoding or changing crypto. The 68 ms
 audio offset was preserved. This is offline playback of that receiver-confirmed
 set, not a fresh trial or proof of automatic person-triggered recording.
 
-The separate image decrypted and decoded independently, but the original live
-picture upload was rejected at metadata binding and had no matching alarm
-confirmation. [Full person metadata support](selfhosted.md#person-detection)
-has synthetic delivery tests; physical JPEG delivery still needs verification.
-A remuxed candidate remains unverified when either track fails; the worker
-never drops a failing track or repairs missing references to publish it.
+The original picture rejection is preserved separately. A later picture-only
+run accepted a real JPEG with HTTP 200 and captured its matching named receipt.
+The [person-picture handler](selfhosted.md#person-detection) verifies that sealed
+pair offline and has generated callback tests; its new named-receipt dispatch
+has not been redeployed for another physical callback test. A remuxed candidate
+remains unverified when either track fails; the worker never drops a failing
+track or repairs missing references to publish it.
 
 **Air Husky:** the earlier [H.264 LAN recording](motion-clips.md#evidence)
 and [alarm JPEG tests](selfhosted.md#original-alarm-picture-air-husky-hardware-test)

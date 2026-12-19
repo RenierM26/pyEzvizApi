@@ -392,8 +392,9 @@ reference format. This is not a decoded vendor person-alarm ID convention.
 `20747` still receives no picture reply. A person JPEG must meet the existing
 multipart, encryption-label, size and baseline-image checks. Its normalized
 metadata must exactly bind the serial, channel, status, event type, timestamp
-and issued reference. Only an exact same-connection `4101` matching that
+and issued reference. An exact same-connection `4101` matching that
 validated pending JPEG releases the picture and its `person` report callback.
+The complete profile also supports the strict named receipt described below.
 Unsolicited person reports are not normalized from an assumed alarm-ID suffix.
 
 The reader accepts the compact person metadata or the observed complete neutral
@@ -406,12 +407,35 @@ Both profiles keep the same ticket, connection, deadline and DAS-report checks.
 Only an explicitly configured image credential is tried; no fallback key
 selection or credential update occurs.
 
+**H80x named receipt:** only after a full-profile person JPEG validates, the
+same connection may confirm it on the exact device-specific topic
+`/iot/<serial>/global/1-global/model/event/report/IntelligentTag/IntelligentTag`.
+Its observed envelope contains only integer `Seq`, not the numeric route's
+`MsgType`/`CmdVer` fields. The exact body requires one `human` tag, the current
+file ID, the validated image checksum, the issued bucket/cloud/lifecycle values
+and `crypt: 1`. The neutral service fields and local storage profile must match;
+unknown fields, non-neutral extensions and malformed timestamps are refused.
+The storage identifier is bounded opaque text, never a path or URL to fetch.
+Camera wall time must lie within the declared, at-most-one-minute tag interval;
+its offset-bearing timestamps must agree. This is not a measured motion interval.
+
+The existing 12-second upload and 30-second report deadlines are unchanged.
+No pending JPEG, compact metadata, an expired/replaced connection, a mismatched
+file or a changed checksum means no callback. A valid named receipt consumes
+the pending picture once and emits the existing `alarm_report`-source event
+using the JPEG's camera timestamp and issued reference. It is not translated
+into a fabricated `4101`. Unsolicited named tags do not become passive person
+events, modify settings, or authorize uploads. `4105` alone is not confirmation.
+
 The request fields and full image metadata were observed on an authenticated
-H80x local connection. The retained image independently decoded as a 1280 × 720
-JPEG with its explicitly approved enrolled credential. The original HTTP upload
-was rejected before decryption and no alarm confirmation arrived; that result
-is not replaced by an offline decode. Full-profile delivery is covered with
-synthetic peers and generated images, not yet a new physical acceptance test.
+H80x local connection. An initial HTTP rejection remains preserved. A later
+picture-only run, with no recording or schedule writes, accepted a real full-profile
+upload with HTTP 200. The camera sent the matching named receipt 0.7 seconds
+later, but that older server did not dispatch it. The new handler's offline replay
+of the sealed image/receipt pair verified the exact issued grant and checksum,
+rejected a duplicate, and independently decoded the 1280 × 720 JPEG. Generated
+peers exercise the complete callback path over TLS 1.2 and 1.3. The new handler
+has not been redeployed to the camera; this is not another hardware callback test.
 [Retained native A/V playback](native-recording.md#evidence-and-camera-compatibility)
 is verified separately; neither result proves automatic person-to-clip matching.
 

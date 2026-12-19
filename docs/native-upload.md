@@ -269,10 +269,12 @@ content and relative timing. This does not change the discarded earlier result
 or establish unattended capture or automatic person-to-clip matching.
 
 The retained trial's picture upload was rejected at metadata binding before
-decryption, and no matching alarm confirmation arrived. Its JPEG independently
-decoded offline; [full person metadata](selfhosted.md#person-detection) has
-synthetic delivery coverage, not new physical acceptance. A local enable
-acknowledgment alone does not prove recording state or a successful media upload.
+decryption; that failed result remains preserved. A later picture-only window
+accepted a full-profile H80x JPEG with HTTP 200 and captured a matching named
+receipt instead of `4101`. [Person-picture support](selfhosted.md#person-detection)
+replays the sealed pair and tests its new callback path with generated peers;
+the new handler has not been redeployed for a physical callback test. A local
+enable acknowledgment alone does not prove recording state or a successful upload.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

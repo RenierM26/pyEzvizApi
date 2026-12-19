@@ -85,11 +85,17 @@ def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version, ext
                     begintime=label,
                     endtime=label,
                     storagemode=1 if extended else 0,
+                    crypt=3 if extended else 1,
                 )
                 slot = reply["uploadVideoUrlInfos"][i]
                 body = form(slot["fields"]["ticket"], meta, blob)
                 assert (await post(server, client, http(body))).startswith(b"HTTP/1.1 200 ")
-                await send(camera, native.REPORT, report(meta), sequence=i + 2)
+                await send(
+                    camera,
+                    native.REPORT,
+                    report(meta, **({"requestMode": 0} if extended else {})),
+                    sequence=i + 2,
+                )
             await barrier(camera)
             status = server.native_upload_status()
             assert status.active and status.uploaded_parts == status.confirmed_parts == 2

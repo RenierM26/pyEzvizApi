@@ -7,6 +7,16 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Recognize the exact H80x `SmartHumanDet` request forms as distinct provisional
+  `person` events. Person pictures and native matching require explicit
+  `event_types` selection; existing motion-only defaults remain unchanged.
+  Picture confirmation stays bound to a validated pending JPEG and its issued
+  reference, not an assumed vendor alarm-ID format. Native clips expose the
+  matched event type. See [person detection](docs/selfhosted.md#person-detection).
+- Bind the observed zero-mode native receipt extension to the corresponding
+  query profile. Preserve exact metadata matching and reject profile changes,
+  unknown fields and Boolean/nonzero extension values. H80x picture delivery
+  and playable media remain unverified on hardware.
 - Accept the observed zero-valued `requestMode`/`feature` extension to native
   upload queries without changing identity, replay, upload or media checks.
   Physical H80x picture/video delivery remains unverified; see

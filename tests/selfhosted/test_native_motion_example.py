@@ -152,3 +152,26 @@ def test_no_implicit_control_or_replay_on_reconnect(settings, monkeypatch, enabl
     asyncio.run(run())
     assert actions == ["start", "stop"]
     assert calls == ([(SERIAL, True)] if enable else [])
+
+
+def test_example_person_selection_is_explicit_and_does_not_enable_commands(
+    settings, monkeypatch, media_support
+):
+    options = []
+    monkeypatch.setattr(
+        example, "NativeRecordingServer", lambda *args, **kwargs: options.append(kwargs)
+    )
+    settings.write_text(settings.read_text() + 'event_types = ["person"]\n')
+    data = example.read_config(settings)
+    example.make_server(data, enable=False, connected=lambda *_: None, error=lambda _: None)
+    assert options[0]["motion"].event_types == frozenset({"person"})
+    assert Cap.SET_CLOUD_RECORDING_ALL_DAY not in options[0]["policy"].capabilities
+    assert not list((settings.parent / "clips").iterdir())
+
+
+@pytest.mark.parametrize("value", ["person", [True], [["person"]], ["unknown"], 1])
+def test_example_rejects_invalid_event_selection(settings, value, media_support):
+    data = example.read_config(settings)
+    data["event_types"] = value
+    with pytest.raises(ValueError):
+        example.make_server(data, enable=False, connected=lambda *_: None, error=lambda _: None)

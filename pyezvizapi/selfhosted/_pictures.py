@@ -1,17 +1,18 @@
-"""The Air Husky's single-picture motion exchange. No cloud or storage client."""
+"""Connection-bound selected alarm pictures. No cloud or storage client."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 from dataclasses import dataclass, field
+from functools import partial
 import json
 import re
 import secrets
 import zlib
 
 from pyezvizapi._shared.image_crypto import decrypt_image_block
-from pyezvizapi.devices.camera_events import CameraEvent
+from pyezvizapi.devices.camera_events import CameraEvent, CameraEventType, event_time
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.local.hcnetsdk.jpeg import baseline_jpeg
 
@@ -82,8 +83,37 @@ def _fields(body: bytes, boundary: bytes) -> dict[str, bytes]:
     return fields
 
 
+def _picture_event(
+    data: dict[str, object], serial: str, event_id: str, kind: CameraEventType
+) -> CameraEvent | None:
+    """Validate a grant-bound alarm, not an unsolicited person alarm-ID convention."""
+    if kind == "motion":
+        event = _events.alarm_report(data, serial)
+        return event if event and event.channel == 1 and event.alarm_ref == event_id else None
+    if (
+        kind != "person"
+        or data.keys() - {"capturePictures"}
+        != {"devSerial", "channel", "channelType", "status", "alarmType", "alarmId", "timestamp"}
+        or data["devSerial"] != serial
+        or data["alarmType"] != "SmartHumanDet"
+        or data["alarmId"] != event_id
+        or any(
+            type(data[k]) is not int or data[k] != 1 for k in ("channel", "channelType", "status")
+        )
+        or (stamp := event_time(data["timestamp"], separator="T")) is None
+    ):
+        return None
+    return CameraEvent(serial, 1, "person", "alarm_report", stamp, event_id)
+
+
 def _decode(
-    body: bytes, boundary: bytes, serial: str, event_id: str, password: str
+    body: bytes,
+    boundary: bytes,
+    serial: str,
+    event_id: str,
+    password: str,
+    *,
+    event_type: CameraEventType = "motion",
 ) -> AlarmPicture:
     """Validate bindings before decrypting the exact image record, off the event loop."""
     fields = _fields(body, boundary)
@@ -107,8 +137,8 @@ def _decode(
     data = parse_camera_json(base64.b64decode(metadata, validate=True).decode("utf-8"))
     if not isinstance(data, dict) or "capturePictures" in data:
         raise ValueError("Invalid picture metadata")
-    event = _events.alarm_report(data, serial)
-    if event is None or event.channel != 1 or event.alarm_ref != event_id:
+    event = _picture_event(data, serial, event_id, event_type)
+    if event is None:
         raise ValueError("Unrelated picture metadata")
     if not 64 <= len(blob) <= MAX_JPEG_BYTES + 64 or not secrets.compare_digest(label, blob[16:48]):
         raise ValueError("Invalid encrypted picture")
@@ -150,9 +180,13 @@ def _matches(data: dict[str, object], file_id: str) -> bool:
 class PictureUpload:
     """One connection-owned slot. Retiring the link also invalidates in-flight work."""
 
-    def __init__(self, serial: str, event_id: str) -> None:
+    def __init__(
+        self, serial: str, event_id: str, *, event_type: CameraEventType = "motion"
+    ) -> None:
+        _events.wire_event_type(event_type)
         self.serial = serial
         self.event_id = event_id
+        self.event_type: CameraEventType = event_type
         self._ticket = secrets.token_hex(16)
         self._picture: AlarmPicture | None = None
         self._timer = asyncio.get_running_loop().call_later(UPLOAD_TIMEOUT, self.close)
@@ -177,7 +211,7 @@ class PictureUpload:
             "cloudType": _CLOUD_TYPE,
             "devSerial": self.serial,
             "eventId": self.event_id,
-            "eventType": "motiondetect",
+            "eventType": _events.wire_event_type(self.event_type),
             "fileSizeLimit": MAX_JPEG_BYTES,
             "lifeCycle": _LIFECYCLE,
             "protocolType": 0,
@@ -219,8 +253,13 @@ class PictureUpload:
                 body = await reader.readexactly(size)
                 if not self.active:
                     return False
+                decode = (
+                    partial(_decode, event_type=self.event_type)
+                    if self.event_type == "person"
+                    else _decode
+                )
                 picture = await asyncio.to_thread(
-                    _decode, body, boundary, self.serial, self.event_id, password
+                    decode, body, boundary, self.serial, self.event_id, password
                 )
             if not self.active:
                 return False
@@ -235,6 +274,14 @@ class PictureUpload:
             # picture should block the next motion while awaiting its report.
             if self._picture is None:
                 self.close()
+
+    def report_event(self, data: dict[str, object]) -> CameraEvent | None:
+        """Only a validated pending person JPEG can qualify its exact report."""
+        picture = self._picture
+        if self.event_type != "person" or picture is None or not self.active:
+            return None
+        event = _picture_event(data, self.serial, self.event_id, self.event_type)
+        return event if event == picture.event and _matches(data, picture.file_id) else None
 
     def confirm(self, event: CameraEvent, data: dict[str, object]) -> AlarmPicture | None:
         """Compare the entire normalized alarm, including camera wall time, and the picture."""

@@ -311,7 +311,7 @@ policy never authorizes arbitrary switch IDs.
 
 ## Passive camera events
 
-Pass a fast, synchronous `on_event` callback to receive motion observations on
+Pass a fast, synchronous `on_event` callback to receive typed camera observations on
 the server's event loop. Any camera preset or policy works, including an
 empty command policy. Plugs never emit camera events. For example, to react
 to **early indications only**, without enabling camera commands:
@@ -369,6 +369,38 @@ enable was acknowledged, but no ON report arrived; external recording flags
 were OFF after recovery. This verifies a provisional motion indication, not
 persistent enable, physical motion, an upload or end-to-end automatic recording.
 The opaque `cloudEnable` integer was not a 0/1 flag.
+
+### Person detection
+
+The exact H80x channel-1 `4103` and `20747` request forms with
+`SmartHumanDet` and integer `feature: 0` produce **`event_type="person"`**, not
+`"motion"`. Both are provisional and carry no exposure time or alarm reference.
+Unknown fields, nonzero or Boolean feature values, other channels and unknown
+event labels remain unsupported. The opaque `cloudEnable` integer is not a
+recording-state flag. Channel-99 normalization is unchanged.
+
+Passive callbacks need no picture permission and send no upload reply. The
+picture listener and native recorder both default to
+`event_types=frozenset({"motion"})`. Explicitly select
+`event_types=frozenset({"person"})`, or both types, to opt into person pictures
+or native event matching. An empty frozenset disables event selection. The LAN
+motion recorder and still example remain motion-only.
+
+**Experimental person pictures:** a selected `4103` may receive a `4104` that
+echoes `SmartHumanDet` and uses this receiver's existing server-assigned
+reference format. This is not a decoded vendor person-alarm ID convention.
+`20747` still receives no picture reply. A person JPEG must meet the existing
+multipart, encryption-label, size and baseline-image checks. Its normalized
+metadata must exactly bind the serial, channel, status, event type, timestamp
+and issued reference. Only an exact same-connection `4101` matching that
+validated pending JPEG releases the picture and its `person` report callback.
+Unsolicited person reports are not normalized from an assumed alarm-ID suffix.
+
+The request fields were observed on an authenticated H80x local connection.
+Person-picture grants, metadata, confirmation and independent JPEG decode have
+only been exercised with synthetic peers and generated images. Physical H80x
+picture delivery and native playback remain unverified; do not treat an opt-in
+or an upload acknowledgment as hardware qualification.
 
 ### Local motion and notification cooldown
 

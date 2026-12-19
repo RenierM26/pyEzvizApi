@@ -37,6 +37,7 @@ private_key = "/path/to/private-server-key.pem"
 directory = "/path/to/private-clips"
 keep = 20
 trigger = "motion"
+event_types = ["motion"]
 match_seconds = 30
 idle_seconds = 10
 ```
@@ -121,6 +122,15 @@ all-day command. Retention cannot be turned on via TOML in this example.
   sets rather than decrypting them. A hint is consumed by one set. Additional
   observations during it coalesce. Matching is by local arrival time, not an
   alarm ID, proof of physical motion or a guarantee of full event coverage.
+- **Person-event matching (opt-in):** set `event_types = ["person"]` in the
+  example TOML, or `NativeMotionConfig(event_types=frozenset({"person"}), ...)`.
+  Both types can be selected explicitly. This matches the observed channel-1
+  `SmartHumanDet` requests as **person** hints; it does not relabel them as
+  generic motion. The trigger remains `"motion"` for backward compatibility,
+  but the selected event type is retained on `NativeMotionClip.event_type`.
+  The same time, connection, receipt, media and resource checks apply. An empty
+  selection cannot match any event. This flow is software-qualified with
+  generated media; physical H80x playback is still unverified.
 - **Request-only mode:** some sessions may issue a video request without a
   recognized motion indication (including C1C trials on earlier software). Explicit
   `trigger = "native_request"` saves eligible camera-requested sets even if
@@ -180,7 +190,9 @@ def recorder_options(private_directory, media_key):
 
 `on_clip` receives the path, first-grant receipt time in UTC (`requested_at`),
 source (`upload_request`, `picture_request`, `alarm_report` or `native_request`) and verified
-`NativeRecordingInfo`. Its `end_reason` is `"idle"` after the configured quiet
+`NativeRecordingInfo`. Its keyword-only `event_type` is `"motion"` or `"person"`
+for the matched indication, and `None` in request-only mode; a video request alone
+does not establish an event type. Its `end_reason` is `"idle"` after the configured quiet
 interval or `"limit"` when the hard cutoff came first. Either may cover only
 part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or

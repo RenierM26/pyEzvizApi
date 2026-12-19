@@ -26,7 +26,7 @@ import time
 from xml.etree.ElementTree import ParseError
 
 from pyezvizapi.constants import SoundMode
-from pyezvizapi.devices.camera_events import CameraEvent
+from pyezvizapi.devices.camera_events import CameraEvent, CameraEventType
 
 from . import _cloud_recording, _commands, _ecdh, _events, _picture_http, _settings, codec
 from ._commands import (
@@ -967,9 +967,15 @@ class SelfHostedServer:
             self._writers.discard(writer)
             close_writer(writer)
 
-    def _offer_picture(self, session: Session, link: Connection, sequence: int) -> None:
+    def _offer_picture(
+        self, session: Session, link: Connection, sequence: int, event_type: CameraEventType
+    ) -> None:
         config = self._alarm_pictures
-        if config is None or (link.upload and link.upload.active):
+        if (
+            config is None
+            or event_type not in config.event_types
+            or (link.upload and link.upload.active)
+        ):
             return
         serial = session.state.subserial
         stamp = datetime.fromtimestamp(self._clock(), config.timezone).strftime("%Y%m%d%H%M%S")
@@ -978,8 +984,21 @@ class SelfHostedServer:
         if session.last_picture_id == event_id:
             return
         session.last_picture_id = event_id
-        link.upload = PictureUpload(serial, event_id)
+        # This receiver-owned reference is not a vendor person-alarm ID decoder.
+        link.upload = PictureUpload(serial, event_id, event_type=event_type)
         link.writer.write(link.upload.reply(config.hostname, link.key, sequence))
+
+    @staticmethod
+    def _pending_picture_report(
+        link: Connection, publish: codec.DevicePublish
+    ) -> tuple[CameraEvent, dict[str, object]] | None:
+        if publish.topic != _events.ALARM_REPORT or link.upload is None:
+            return None
+        data = _events.event_payload(publish)
+        if data is None:
+            return None
+        event = link.upload.report_event(data)
+        return (event, data) if event else None
 
     def _handle_event(self, session: Session, publish: codec.DevicePublish) -> None:
         connection = session.connection
@@ -991,14 +1010,16 @@ class SelfHostedServer:
             or self._closing
         ):
             return
-        parsed = _events.parse_event(publish, session.state.subserial)
+        parsed = _events.parse_event(
+            publish, session.state.subserial
+        ) or self._pending_picture_report(connection, publish)
         if parsed is None:
             return
         event, data = parsed
         first = connection.first_observation(event, publish.sequence)
         if session.image_password and event.channel == 1:
             if first and event.source == "upload_request" and publish.sequence is not None:
-                self._offer_picture(session, connection, publish.sequence)
+                self._offer_picture(session, connection, publish.sequence, event.event_type)
             elif event.source == "alarm_report" and connection.upload and self._alarm_pictures:
                 # Passive deduplication excludes file metadata. A corrected report
                 # can still match the pending image, but only once.

@@ -266,6 +266,7 @@ class UploadWindow:
         self.slots = {}
         self.sequences = {}
         self.profile = None
+        self._extended_request: bool | None = None
         self.incoming = 0
         self.reserved = self.committed = 0
         self.closed = False
@@ -319,7 +320,12 @@ class UploadWindow:
             "limit",
         )
         profile = (d["devId"], d["storageMode"], size, d["tzoffset"])
-        check(self.profile is None or self.profile == profile, "profile")
+        extended = d.keys() >= REQUEST_EXTENSION
+        check(
+            (self.profile is None or self.profile == profile)
+            and (self._extended_request is None or self._extended_request == extended),
+            "profile",
+        )
         count = min(count, GRANT_SLOTS)
         first = d["requestTime"] // (size * 1000)
         per_hour = 3600 // size
@@ -346,6 +352,7 @@ class UploadWindow:
         )
         count = end - first
         self.profile = profile
+        self._extended_request = extended
 
         def dest(k):
             if k not in self.slots:
@@ -464,11 +471,16 @@ class UploadWindow:
             and (len(self.sequences) < 32),
             "report",
         )
+        fields = set(CALLBACK) | {"devid", "channel", "cloudtype", "extjson"}
+        if self._extended_request:
+            fields.add("requestMode")
         check(
-            set(d) - {"seclabels"} == set(CALLBACK) | {"devid", "channel", "cloudtype", "extjson"}
+            set(d) - {"seclabels"} == fields
             and ("seclabels" not in d or type(d["seclabels"]) is str),
             "report shape",
         )
+        if self._extended_request:
+            check(integer(d["requestMode"]) and d["requestMode"] == 0, "report mode")
         check(all(integer(d[k]) for k in NUMERIC | {"channel", "cloudtype"}), "report number")
         if self.profile is None:
             raise Refuse("profile")

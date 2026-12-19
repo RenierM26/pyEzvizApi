@@ -41,8 +41,10 @@ def test_zero_extension_keeps_bounded_grants_and_exact_receipts(tmp_path, device
             await window.ingest(form(slot.ticket, meta), BOUNDARY)
             if device_id:
                 with pytest.raises(native.Refuse, match="report mismatch"):
-                    window.confirm(i + 2, report(meta))
-            window.confirm(i + 2, report(meta, devid=fields.get("devId", window.serial)))
+                    window.confirm(i + 2, report(meta, requestMode=0))
+            window.confirm(
+                i + 2, report(meta, devid=fields.get("devId", window.serial), requestMode=0)
+            )
         out = await window.close(retain=True)
         assert out and (out / "manifest.json").is_file()
 

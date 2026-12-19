@@ -161,6 +161,11 @@ It is off by default. Manual retention still requires a contiguous set.
   integer zero. Partial extensions, booleans, nonzero values and unknown fields
   are refused. These fields are not recording-state or motion indicators.
   The same identity, time, envelope, profile, replay and resource limits apply.
+  A window cannot switch between the two query profiles. Extended grants require
+  confirmations with integer `requestMode: 0`; legacy grants reject that field.
+  The existing optional string `seclabels` remains supported. Partial, nonzero,
+  Boolean and unrelated report extensions are refused before exact receipt
+  matching. HTTP success still cannot replace a matching confirmation.
 - Limit one window to 60 seconds, four grants, seven video slots per grant,
   twenty video slots, 4 MiB per object and 16 MiB total. Replies stop at an
   hour boundary rather than producing out-of-range indexes.
@@ -247,11 +252,20 @@ replay, expiry, continuity or media-verification rule was relaxed.
 
 A separate H80x control-only trial authenticated to the normal local SDK endpoint
 and supplied a twelve-field `20751` query with `requestMode: 0` and `feature: 0`.
-It opened no upload listeners and issued no upload grants. The parser extension
-is covered by synthetic requests and generated HEVC/AAC uploads over TLS 1.2
-and 1.3; physical H80x picture delivery, native media layout, confirmations and
-playback remain unverified. A local enable acknowledgment alone does not prove
-recording state or a successful media upload.
+It opened no upload listeners and issued no upload grants. In a later bounded
+trial, the query-extension candidate admitted three video parts (6,053,008 bytes).
+All three camera confirmations included `requestMode: 0` and were rejected by
+that candidate's older exact receipt shape, so no native set or playable clip was
+verified. The camera also requested `SmartHumanDet` pictures with `feature: 0`;
+no JPEG upload was accepted. Control logging hit its 128-record safety cap, so
+that trace's tail is incomplete. Media was discarded and ordinary service restored.
+
+The extended request/receipt pair is now covered by generated HEVC/AAC uploads,
+exact confirmations and playback over TLS 1.2 and 1.3. These are software tests,
+not a replay of the discarded hardware parts. Physical H80x picture delivery,
+exact receipt equality, media compatibility and playback remain unverified.
+A local enable acknowledgment alone does not prove recording state or a
+successful media upload.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

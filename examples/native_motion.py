@@ -55,7 +55,7 @@ def read_config(path: Path) -> dict[str, Any]:
         "private_key",
         "directory",
     }
-    optional = {"keep", "trigger", "idle_seconds", "match_seconds"}
+    optional = {"keep", "trigger", "idle_seconds", "match_seconds", "event_types"}
     if not required <= data.keys() <= required | optional or not all(
         isinstance(data[k], str) and data[k] for k in required
     ):
@@ -86,12 +86,16 @@ def make_server(
     grants = {DeviceCapability.RECEIVE_NATIVE_RECORDINGS}
     if enable:
         grants.add(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+    event_types = data.get("event_types", ["motion"])
+    if not isinstance(event_types, list) or any(type(kind) is not str for kind in event_types):
+        raise ValueError("Expected an event_types array")
     motion = NativeMotionConfig(
         directory=Path(data["directory"]),
         media_key=data["media_key"],
         keep=data.get("keep", 20),
         retain_media=retain_media,
         trigger=data.get("trigger", "motion"),
+        event_types=frozenset(event_types),
         idle_seconds=data.get("idle_seconds", 10),
         match_seconds=data.get("match_seconds", 30),
         on_clip=completed,

@@ -61,6 +61,7 @@ REQUEST = {
     "channel",
     "tzoffset",
 }
+REQUEST_EXTENSION = {"requestMode", "feature"}
 
 
 class Refuse(ValueError):
@@ -110,6 +111,15 @@ def encode(obj):
 
 def integer(value):
     return type(value) is int and -(2**52) < value < 2**52
+
+
+def request_shape(data):
+    """Accept only the original query or its observed all-zero extension."""
+    fields = set(data)
+    return fields == REQUEST or (
+        fields == REQUEST | REQUEST_EXTENSION
+        and all(integer(data[k]) and data[k] == 0 for k in REQUEST_EXTENSION)
+    )
 
 
 def safevalue(value):
@@ -274,7 +284,7 @@ class UploadWindow:
 
     def request(self, seq, d):
         self.active()
-        check(integer(seq) and 0 < seq < 2**31 and (set(d) == REQUEST), "request shape")
+        check(integer(seq) and 0 < seq < 2**31 and request_shape(d), "request shape")
         check(all(integer(d[k]) for k in REQUEST - {"devId", "checksum"}), "number")
         check(safevalue(d["devId"]) and safevalue(d["checksum"]), "string")
         check(

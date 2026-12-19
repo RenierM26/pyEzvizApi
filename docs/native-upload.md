@@ -156,6 +156,11 @@ It is off by default. Manual retention still requires a contiguous set.
 - Accept only the enrolled camera's authenticated `3000/20751` requests and
   exact `3000/20753` confirmations with the supported envelope and channel 1.
   Grant replies retain the camera's compressed/base64 `3000/20752` format.
+- Support either the original ten-field destination query or the observed
+  H80x twelve-field variant with both `requestMode` and `feature` present as
+  integer zero. Partial extensions, booleans, nonzero values and unknown fields
+  are refused. These fields are not recording-state or motion indicators.
+  The same identity, time, envelope, profile, replay and resource limits apply.
 - Limit one window to 60 seconds, four grants, seven video slots per grant,
   twenty video slots, 4 MiB per object and 16 MiB total. Replies stop at an
   hour boundary rather than producing out-of-range indexes.
@@ -239,6 +244,14 @@ HTTP-header bytes from malformed HTTP requests. Six new-sequence repeats of an
 already granted set remained rejected. These observations do not identify the
 cause of an earlier incomplete run with only broad counters, and no parsing,
 replay, expiry, continuity or media-verification rule was relaxed.
+
+A separate H80x control-only trial authenticated to the normal local SDK endpoint
+and supplied a twelve-field `20751` query with `requestMode: 0` and `feature: 0`.
+It opened no upload listeners and issued no upload grants. The parser extension
+is covered by synthetic requests and generated HEVC/AAC uploads over TLS 1.2
+and 1.3; physical H80x picture delivery, native media layout, confirmations and
+playback remain unverified. A local enable acknowledgment alone does not prove
+recording state or a successful media upload.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

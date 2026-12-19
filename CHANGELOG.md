@@ -7,6 +7,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Accept the observed zero-valued `requestMode`/`feature` extension to native
+  upload queries without changing identity, replay, upload or media checks.
+  Physical H80x picture/video delivery remains unverified; see
+  [the receiver evidence](docs/native-upload.md#evidence-and-limits).
+
 - Recognize the observed C1C `2000/20747` channel-1 motion format as a distinct
   provisional `picture_request` source in [camera events](docs/selfhosted.md#passive-camera-events).
   Existing opt-in native/LAN recorders and the still example accept it. Keep

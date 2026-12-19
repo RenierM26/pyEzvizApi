@@ -224,16 +224,24 @@ The full generated HEVC/AAC flow runs over TLS 1.2 and 1.3 and verifies decoded
 pictures and samples after offline conversion. No real capture or credentials
 are included.
 
-The underlying C1C prototype completed an attended local run with an
-acknowledged enable command and five uploaded, exactly confirmed parts.
-The original service and OFF recording flags were checked after cleanup.
-No independent ON report arrived. Playback of **that new set** was not
-verified. An earlier, separate five-part experiment had verified HEVC/AAC
-playback; see [the offline evidence](native-recording.md#evidence-and-camera-compatibility).
-The prototype's scoped routing/receiver arrangement is not shipped here.
+An attended C1C test of [revision 8741342](https://github.com/RenierM26/pyEzvizApi/pull/538)
+authenticated, acknowledged one local all-day enable, matched a provisional
+`picture_request`, and accepted and exactly confirmed two native parts. The
+resulting 5.45-second, 1920×1080 HEVC/AAC clip passed independent strict audio/video
+decoding. One reported 192 ms audio timing gap was preserved, not filled or hidden.
+No independent ON report arrived. Normal service, DNS and routing were restored,
+and both external recording flags were OFF in the return checks. Original and
+clear media from that test were discarded. No fresh cloud-clip comparison was
+performed. The private scoped routing/receiver arrangement is not shipped here.
 
-This packaging is synthetic end-to-end tested, not a new live qualification
-of this direct-TLS API. It does not establish physical motion causality,
-persistent recording configuration, unattended reliability, full event
-coverage or subscription independence. Request generation, HTTP acceptance,
-DAS confirmation, reported state and playable media are different claims.
+The instrumented run also distinguished six TLS connections closed before any
+HTTP-header bytes from malformed HTTP requests. Six new-sequence repeats of an
+already granted set remained rejected. These observations do not identify the
+cause of an earlier incomplete run with only broad counters, and no parsing,
+replay, expiry, continuity or media-verification rule was relaxed.
+
+One verified motion-matched clip is not an unattended multi-event or long-recording
+qualification. It does not establish physical motion causality, persistent
+recording configuration, gap-free original audio, full event coverage or
+subscription independence. Request generation, HTTP acceptance, DAS confirmation,
+reported state and playable media are different claims.

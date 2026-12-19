@@ -12,8 +12,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   separate picture capability. The recorder example accepts an opt-in picture
   table, with independent event selection and no implicit recording command.
   Generated peers verify both media paths on one authenticated connection,
-  connection retirement and partial-start cleanup. See
-  [combined configuration](docs/native-motion.md#pictures-and-video-on-one-connection).
+  connection retirement and partial-start cleanup. A later H80x test verified
+  the actual picture callback; its native video callback remained unqualified.
+  See [combined configuration](docs/native-motion.md#pictures-and-video-on-one-connection).
 - Confirm an already validated full-profile H80x person JPEG using its exact
   authenticated `IntelligentTag` receipt. Bind the current file ID and image
   checksum, preserve existing deadlines, reject unsolicited or stale reports,

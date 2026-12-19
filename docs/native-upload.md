@@ -285,9 +285,16 @@ The retained trial's picture upload was rejected at metadata binding before
 decryption; that failed result remains preserved. A later picture-only window
 accepted a full-profile H80x JPEG with HTTP 200 and captured a matching named
 receipt instead of `4101`. [Person-picture support](selfhosted.md#person-detection)
-replays the sealed pair and tests its new callback path with generated peers;
-the new handler has not been redeployed for a physical callback test. A local
-enable acknowledgment alone does not prove recording state or a successful upload.
+replays the sealed pair and tests its callback path with generated peers. A
+subsequent combined public-SDK test also delivered a confirmed 1280 × 720 person
+JPEG through the actual hardware callback and the named receipt. That same
+connection accepted and exactly confirmed four native video parts (10,880,572
+bytes), but no verified clip callback completed. The private controller's
+callback-only A/V export retained no video inputs from that run, so its video
+result cannot be replayed offline. See the
+[combined qualification](native-motion.md#pictures-and-video-on-one-connection).
+A local enable acknowledgment alone does not prove recording state or a successful
+upload, and confirmed parts alone do not prove a playable automatic recording.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

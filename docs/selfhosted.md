@@ -434,17 +434,25 @@ upload with HTTP 200. The camera sent the matching named receipt 0.7 seconds
 later, but that older server did not dispatch it. The new handler's offline replay
 of the sealed image/receipt pair verified the exact issued grant and checksum,
 rejected a duplicate, and independently decoded the 1280 × 720 JPEG. Generated
-peers exercise the complete callback path over TLS 1.2 and 1.3. The new handler
-has not been redeployed to the camera; this is not another hardware callback test.
-[Retained native A/V playback](native-recording.md#evidence-and-camera-compatibility)
-is verified separately; neither result proves automatic person-to-clip matching.
+peers exercise the complete callback path over TLS 1.2 and 1.3.
+
+A subsequent attended test used the public combined receiver on one authenticated
+H80x connection. It delivered one confirmed `person` picture through the named
+receipt handler and the public `on_picture` callback: **1280 × 720**, **282,667
+JPEG bytes**, independently decoded. No fabricated `4101` was used. Four native
+video parts were also accepted and exactly confirmed, but no verified video clip
+callback completed during that bounded run. This qualifies the picture callback,
+not automatic H80x person-to-clip recording.
+[Earlier retained native A/V playback](native-recording.md#evidence-and-camera-compatibility)
+is verified separately and does not fill the combined run's video gap.
 
 To use pictures alongside native video, the
 [combined public receiver](native-motion.md#pictures-and-video-on-one-connection)
 accepts an explicit picture listener and independent image credential on
 `NativeRecordingServer`. The picture permission and person selection must
-still be granted separately. Its generated combined tests do not replace the
-pending physical H80x callback qualification above.
+still be granted separately. Generated peers verify both callbacks together;
+the physical test above verifies the picture callback only. See the
+[combined result and remaining limits](native-motion.md#pictures-and-video-on-one-connection).
 
 ### Local motion and notification cooldown
 

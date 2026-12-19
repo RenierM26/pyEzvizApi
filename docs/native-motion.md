@@ -119,9 +119,31 @@ reconnect or automatically retries an enable command.
 **Qualification:** generated authenticated peers deliver a confirmed full-profile
 person JPEG and a verified HEVC/AAC clip on the same connection in either order,
 over TLS 1.2 and 1.3. Tests cover independent credentials, partial bind rollback
-and connection retirement. This combined public configuration has not yet had a
-physical H80x callback test; the earlier separate hardware/replay evidence and
-its limits remain unchanged.
+and connection retirement.
+
+A subsequent attended H80x run on one authenticated connection verified the
+public picture callback using a real named receipt and an independently decoded
+1280 × 720 JPEG (282,667 bytes). Four native parts (10,880,572 bytes) were
+accepted and exactly confirmed, but **no verified native clip callback completed**
+before the bounded run stopped. The first person indication arrived 996 ms after
+the native query, within the configured 30-second matching window. A late hint
+does not explain this result. One HTTP-stage refusal was counted, without enough
+transport detail to assign its cause or blame playback.
+
+The private controller exported A/V only after a completed clip callback, so no
+A/V input files from this run were retained for offline replay. That diagnostic
+export gap must be addressed before a new physical attempt; it does not qualify
+these uploads as a playable set. The confirmed JPEG remains retained privately.
+The earlier separate six-part playback evidence is unchanged.
+
+One explicitly authorized local enable was acknowledged; no independent local ON
+report arrived. Immediate return readings were OFF, while a later read was ON.
+Neither establishes persistent state after re-authentication. Temporary routing
+and the receiver were removed and the camera was online. An initial full-settings
+read timed out; a separate later read-only comparison matched switches, plan
+flags, tone, sensitivity and grid. The original timeout remains recorded, and no
+compensating setting command was sent. Automatic H80x person-to-clip capture,
+unattended rearming and full recording-state restoration remain unqualified.
 
 ## Retain one input set for diagnosis
 

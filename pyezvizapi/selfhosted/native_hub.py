@@ -1,4 +1,4 @@
-"""Long-running, receive-only native recorders sharing one set of LAN ports."""
+"""Long-running native recorders sharing one set of LAN ports."""
 
 from __future__ import annotations
 
@@ -17,13 +17,14 @@ from ._cloud_recording import RecordingObservation
 from ._native_motion import NativeMotionConfig
 from ._picture_http import HEADER_TIMEOUT, AlarmPictureListener
 from ._policy import DeviceCapability, DevicePolicy
-from ._session import close_writer
+from ._session import Connection, DeviceCommandError, close_writer
 from ._upload_http import HEADER_LIMIT
 from .native_recording import NativeRecordingServer, NativeUploadStatus
 from .server import DEFAULT_DAS_PORT, DEFAULT_LBS_PORT, DeviceState
 
 __all__ = ["NativeCameraConfig", "NativeRecordingHub"]
 
+type _EnableStatus = Literal["pending", "acknowledged", "rejected", "timeout", "failed"]
 type _Service = Literal["lbs", "das", "video", "picture"]
 
 
@@ -33,6 +34,8 @@ class NativeCameraConfig:
 
     Set per-camera clip/error callbacks on motion. Pictures require both the
     receive capability and a separate password, plus a shared TLS listener.
+    Enabling on connect also requires SET_CLOUD_RECORDING_ALL_DAY. It replaces
+    the channel-1 schedule on every authenticated DAS connection.
     """
 
     subserial: str
@@ -43,6 +46,7 @@ class NativeCameraConfig:
     c1c_ecdh: bool = False
     image_password: str | None = None
     max_set_bytes: int = DEFAULT_MAX_SET_BYTES
+    enable_all_day_on_connect: bool = False
 
     def __post_init__(self) -> None:
         if not all(
@@ -52,15 +56,69 @@ class NativeCameraConfig:
             raise ValueError("Expected an explicit native camera identity and peer")
         if not isinstance(self.motion, NativeMotionConfig):
             raise ValueError("Expected automatic recording settings for each camera")
-        if not isinstance(self.policy, DevicePolicy) or not self.policy.capabilities <= {
+        if type(self.enable_all_day_on_connect) is not bool or not isinstance(
+            self.policy, DevicePolicy
+        ):
+            raise ValueError("Expected an explicit policy and a boolean recording option")
+        allowed = {
             DeviceCapability.RECEIVE_NATIVE_RECORDINGS,
             DeviceCapability.RECEIVE_ALARM_PICTURES,
-        }:
-            raise ValueError("The recording hub accepts only receive capabilities")
+        }
+        if self.enable_all_day_on_connect:
+            self.policy.require(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+            allowed.add(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+        if not self.policy.capabilities <= allowed:
+            raise ValueError("Unexpected capability for this recorder")
 
 
 class _Receiver(NativeRecordingServer):
     """A single-camera protocol stack. Only the hub owns the sockets."""
+
+    enable_all_day_on_connect = False
+    _enable_task: asyncio.Task[None] | None = None
+    _enable_link: Connection | None = None
+    _enable_status: _EnableStatus | None = None
+
+    def enable_status(self) -> _EnableStatus | None:
+        if self._closing or self._sessions[self._serial].connection is not self._enable_link:
+            return None
+        return self._enable_status
+
+    def _cancel_enable(self) -> None:
+        if self._enable_task is not None:
+            self._enable_task.cancel()
+        self._enable_link = None
+        self._enable_status = None
+
+    def _connection_changed(self, subserial: str, connected: bool) -> None:
+        # A replacement can report connected=True without a disconnect first.
+        self._cancel_enable()
+        link = self._sessions[subserial].connection
+        if self.enable_all_day_on_connect and connected and link is not None and not self._closing:
+            self._enable_link = link
+            self._enable_status = "pending"
+            self._enable_task = asyncio.create_task(self._enable_recording(link))
+        super()._connection_changed(subserial, connected)
+
+    async def _enable_recording(self, link: Connection) -> None:
+        # A different CONNECT can win before this task even starts. The session
+        # exchange also checks the connection under its command lock.
+        if self._closing or self._sessions[self._serial].connection is not link:
+            return
+        result: _EnableStatus
+        try:
+            await self.set_cloud_recording_all_day(self._serial, True)
+        except DeviceCommandError:
+            result = "rejected"
+        except TimeoutError:
+            result = "timeout"
+        except Exception:
+            result = "failed"
+        else:
+            result = "acknowledged"
+        if not self._closing and self._sessions[self._serial].connection is link:
+            self._enable_status = result
+            self._notify(self._serial)
 
     def activate(self, listener: asyncio.Server, das_port: int, slots: asyncio.Semaphore) -> None:
         assert self._motion is not None
@@ -74,9 +132,16 @@ class _Receiver(NativeRecordingServer):
         # Revoke every camera synchronously before waiting for any one worker.
         self._closing = True
         self._native_listener = None
+        self._cancel_enable()
         # A partially completed login cannot attach to a subsequent service run.
         self._sessions[self._serial].pending_keys.clear()
         self._revoke_native()
+
+    async def stop(self) -> None:
+        if self._enable_task is not None:
+            await asyncio.gather(self._enable_task, return_exceptions=True)
+            self._enable_task = None
+        await super().stop()
 
     def available(self) -> bool:
         return self._motion is not None and not self._motion.failed
@@ -100,7 +165,8 @@ class NativeRecordingHub:
     Start once and keep the event loop running until stop(). Each peer has
     its own authentication, receipt matching, capture, storage and retention.
     Routing by source does not replace device authentication. No proxy or NAT
-    combining peers is supported. No command is sent on startup or reconnect.
+    combining peers is supported. Only explicitly opted-in cameras receive an
+    all-day recording enable on each authenticated connection.
     """
 
     def __init__(  # noqa: PLR0913 - shared endpoints and independent optional callbacks
@@ -178,6 +244,7 @@ class NativeRecordingHub:
                 on_event=on_event,
                 on_update=on_update,
             )
+            receiver.enable_all_day_on_connect = camera.enable_all_day_on_connect
             self._cameras[camera.subserial] = self._peers[str(peer)] = receiver
         if not self._cameras or (alarm_pictures and not pictures_used):
             raise ValueError("Every listener must have an enrolled camera")
@@ -216,6 +283,13 @@ class NativeRecordingHub:
         """
         camera = self._cameras[subserial]
         return self._generation is not None and camera.available()
+
+    def recording_enable_status(self, subserial: str) -> _EnableStatus | None:
+        """Result of this link's automatic enable, not a recording-state report.
+
+        None when not opted in or disconnected. Changes notify on_update.
+        """
+        return self._cameras[subserial].enable_status()
 
     def recording_observation(
         self, subserial: str, *, max_age: float, channel: int = 1

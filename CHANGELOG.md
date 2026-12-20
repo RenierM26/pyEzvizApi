@@ -10,7 +10,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Run the [native recorder](docs/native-motion.md#continuous-multi-camera-service)
   continuously for multiple cameras with shared listeners, independent
   authentication, storage and retention, and bounded concurrent conversion.
-  `NativeRecordingHub` and `NativeCameraConfig` are receive-only; the
+  `NativeRecordingHub` defaults to receive-only. Opt in per camera with
+  [`enable_all_day_on_connect`](docs/native-motion.md#enable-on-connection)
+  to replace its channel-1 schedule on every authenticated login. The
   existing single-camera API and example configuration still work.
 - Make the native recording set limit configurable with `max_set_bytes` on
   the [receiver](docs/native-upload.md), recorder example and offline workers.

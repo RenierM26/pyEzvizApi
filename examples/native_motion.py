@@ -72,7 +72,13 @@ def read_config(path: Path) -> dict[str, Any]:
         if not isinstance(cameras, list) or not cameras:
             raise ValueError("Expected one or more camera tables")
         for camera in cameras:
-            _settings(camera, identity, tuning | {"image_password", "c1c_ecdh"})
+            _settings(
+                camera,
+                identity,
+                tuning | {"image_password", "c1c_ecdh", "enable_all_day_on_connect"},
+            )
+            if type(camera.get("enable_all_day_on_connect", False)) is not bool:
+                raise ValueError("Expected a boolean enable_all_day_on_connect")
     else:
         _settings(data, shared | identity, tuning | {"pictures"})
     _private(Path(data["private_key"]).lstat())
@@ -194,28 +200,50 @@ def make_server(
 
 
 def make_hub(data: dict[str, Any], *, error: Callable[[int, str], None]) -> NativeRecordingHub:
-    """One direct listener per service. Never grant writes or retain diagnostic sets."""
+    """One direct listener per service. Only explicitly selected cameras get enables."""
     tls = _tls(data)
     pictures, _ = picture_options(data, tls)
     cameras = []
+    selected: dict[str, int] = {}
+    last: dict[str, str | None] = {}
+
+    def updated(serial: str) -> None:
+        if serial not in selected:
+            return
+        status = hub.recording_enable_status(serial)
+        if last.get(serial) != status:
+            last[serial] = status
+            if status is not None:
+                print(f"Camera {selected[serial]}: all-day enable {status}.", flush=True)
+
     for index, row in enumerate(data["cameras"], 1):
         grants = {DeviceCapability.RECEIVE_NATIVE_RECORDINGS}
         if "image_password" in row:
             grants.add(DeviceCapability.RECEIVE_ALARM_PICTURES)
+        enable = row.get("enable_all_day_on_connect", False)
+        if enable is True:
+            grants.add(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+            selected[row["serial"]] = index
+            print(
+                f"Camera {index}: configured to REPLACE the channel-1 schedule on every login.",
+                flush=True,
+            )
         cameras.append(
             NativeCameraConfig(
                 subserial=row["serial"],
                 verification_code=row["verification_code"],
                 peer_address=row["camera_address"],
                 c1c_ecdh=row.get("c1c_ecdh", True),
+                enable_all_day_on_connect=enable,
                 motion=_motion(row, partial(error, index), prefix=f"Camera {index}: "),
                 policy=DevicePolicy(DeviceCategory.CAMERA, grants),
                 image_password=row.get("image_password"),
                 max_set_bytes=row.get("max_set_bytes", DEFAULT_MAX_SET_BYTES),
             )
         )
-    return NativeRecordingHub(
+    hub = NativeRecordingHub(
         cameras,
+        on_update=updated if selected else None,
         host=data["listen_address"],
         upload_origin=data["upload_origin"],
         http_port=urlsplit(data["upload_origin"]).port or 443,
@@ -223,6 +251,7 @@ def make_hub(data: dict[str, Any], *, error: Callable[[int, str], None]) -> Nati
         alarm_pictures=pictures,
         max_conversions=data.get("max_conversions", 1),
     )
+    return hub
 
 
 async def serve(
@@ -243,7 +272,9 @@ async def serve(
     server: NativeRecordingHub | NativeRecordingServer
     if "cameras" in data:
         if enable or retain_media:
-            raise ValueError("Multi-camera operation is receive-only without raw retention")
+            raise ValueError(
+                "Hub is receive-only by default; single-camera flags are not supported"
+            )
         halted: set[int] = set()
 
         def camera_error(index: int, reason: str) -> None:

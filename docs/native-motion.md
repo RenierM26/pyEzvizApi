@@ -74,7 +74,7 @@ python examples/native_motion.py /path/to/private.toml
 
 Only if you explicitly intend to **replace the channel-1 schedule** with the
 [captured all-day plan](selfhosted.md#experimental-cloud-recording-command),
-the example supports the separate flag `--enable-all-day-once`. It grants the
+the single-camera example supports the separate flag `--enable-all-day-once`. It grants the
 additional permission and sends one command after authenticated connection,
 not once per motion or reconnect. A new invocation with the flag requests it
 again: **do not leave the flag in an auto-restarting service**. If it times
@@ -140,10 +140,11 @@ keep = 10
   Place `image_password` **inside each opting-in camera table**, not in the
   shared table. Use direct TLS and a distinct picture port. Other cameras
   receive no image grant. The example reports JPEG counts, not files.
-- This mode is receive-only. It rejects `--enable-all-day-once` and `--retain-media`.
+- The default is receive-only. The single-camera flags `--enable-all-day-once`
+  and `--retain-media` are not supported in this layout. To enable recording
+  automatically for a specific camera, see [enable on connection](#enable-on-connection).
   A disconnect or an incomplete event on one camera does not reset another.
-  Reconnecting cameras must authenticate again; the service does not send
-  an enable command. An unsafe recording directory halts that recorder,
+  An unsafe recording directory halts that recorder,
   reported by its one-based position in the file. Fix storage privately
   and restart. All directories and ports must be available at startup.
 - Validate with `--check` first. For unattended operation run the same
@@ -166,6 +167,29 @@ closes admission, discards unfinished uploads and waits for sealed conversions
 before unlocking storage. The example exits with an error on failed startup
 or if all recorders halt. Do not run two processes over the same directories.
 A service manager, network routes and certificates are not installed by the SDK.
+
+### Enable on connection
+
+**This replaces the camera's channel-1 recording schedule with an all-day
+plan on every login.** Only if you want this behavior, add this line inside
+each selected `[[cameras]]` table (not at the top level):
+
+```toml
+enable_all_day_on_connect = true
+```
+
+The service sends one [enable command](selfhosted.md#experimental-cloud-recording-command)
+after each authenticated DAS connection, including fast re-authentication,
+a replacement without a disconnect, or login after a service restart.
+A key exchange alone, heartbeat, motion event, or status report never triggers
+it. Even a previous ON report or successful reply does not suppress the next
+login's command. There is no retry on the same connection. A rejection or
+timeout does not stop either recorder. The example prints a camera number
+and command status, not credentials. `--check` does not start the service.
+
+Omit the option or set it to `false` and restart to prevent future sends.
+This does **not** send OFF, undo an earlier enable or restore a previous plan.
+Check the schedule independently, especially after a timeout.
 
 ### Multi-camera Python API
 
@@ -201,6 +225,13 @@ On the running event loop, use `hub.subserials` and check each serial separately
 not that a camera is online or recording. Use `state(serial).connected`,
 `recording_observation(serial, max_age=30)`, `native_upload_status(serial)`
 and `native_failure_counts(serial)` for the distinct link and upload evidence.
+For automatic enable, set both `enable_all_day_on_connect=True` on that
+`NativeCameraConfig` and `DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY`
+in its policy. Supplying only one is rejected. Read
+`hub.recording_enable_status(serial)` in `on_update`: the current link's
+result is `pending`, `acknowledged`, `rejected`, `timeout` or `failed`, or
+`None` if disconnected or not opted in. Acknowledgement is not a camera
+state report or proof of a successful upload.
 Keep identifiers, keys, filenames and raw media out of shared logs.
 
 

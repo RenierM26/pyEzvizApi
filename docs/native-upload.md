@@ -160,6 +160,36 @@ For a private, one-shot copy of automatic inputs, see
 [diagnostic retention](native-motion.md#retain-one-input-set-for-diagnosis).
 It is off by default. Manual retention still requires a contiguous set.
 
+### Locating a timeline rejection
+
+Inside the automatic recorder's `on_error` callback, read
+`server.native_timeline_failure()` or, with a hub,
+`hub.native_timeline_failure(serial)` for the camera that failed.
+The callback reason stays `"rejected"`; the `timeline` counter still counts
+the set once. This read does not start logging, retain inputs or retry the clip.
+
+A `NativeTimelineFailure` describes the **first failed check** in the sealed
+input, before media conversion. `part` is one-based in recording order;
+`packet` is one-based within that part and includes pack and system headers.
+`track` is `"audio"` or `"video"` when known. Positions or tracks that do
+not apply are `None`. No timestamps, identifiers or packet contents are included.
+
+| `code` | Check |
+| --- | --- |
+| `part_boundary` | First part did not start with a pack, or a later part did not start on a supported boundary. |
+| `packet_framing`, `pes_payload` | Packet boundary could not be parsed, or the PES payload was invalid or empty. |
+| `extra_track`, `missing_track` | Additional stream, or a part missing a required timed track. For a missing track, `track` names the absent one, or is `None` if both are absent. |
+| `aac_short`, `adts_header`, `adts_length` | Short audio frame, unsupported header, or declared length different from the payload size. |
+| `invalid_pts`, `duplicate_pts`, `backward_pts` | Missing or invalid presentation timestamp, or a timestamp equal to or earlier than the preceding one on that track. |
+| `video_continuation` | Untimed fragment with no preceding timed picture in this part. |
+| `packet_limit`, `timestamp_limit`, `span_limit` | Packet budget, per-track timestamp budget, or total media span exceeded. |
+
+The read returns an immutable snapshot for the last automatic clip or error
+on **that camera**, not a history or a connection status. It returns `None`
+before the first result, after a successful clip, or for an error without a
+classified timeline failure. A disconnect alone does not clear the result.
+Read it in the callback to associate it with a particular recording.
+
 ## Admission and retention contract
 
 - Accept only the enrolled camera's authenticated `3000/20751` requests and

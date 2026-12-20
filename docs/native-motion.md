@@ -230,6 +230,9 @@ On the running event loop, use `hub.subserials` and check each serial separately
 not that a camera is online or recording. Use `state(serial).connected`,
 `recording_observation(serial, max_age=30)`, `native_upload_status(serial)`
 and `native_failure_counts(serial)` for the distinct link and upload evidence.
+Inside the camera's `on_error` callback, read
+[`hub.native_timeline_failure(serial)`](native-upload.md#locating-a-timeline-rejection)
+to distinguish a framing, track, timestamp or budget rejection without saving media.
 For automatic enable, set both `enable_all_day_on_connect=True` on that
 `NativeCameraConfig` and `DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY`
 in its policy. Supplying only one is rejected. Read
@@ -471,6 +474,9 @@ for fixed categories. For example, if a ready set returns `rejected`, compare
 the `continuity` and `seal` counts with the media-stage counts before
 investigating the key. Read again after pending HTTPS handlers finish to
 include the request that caused an `incomplete` callback.
+For automatic timeline rejections,
+[`server.native_timeline_failure()`](native-upload.md#locating-a-timeline-rejection)
+gives the failed check and relative location when available.
 A storage error after linking can leave a valid file even without a callback.
 For original inputs see [diagnostic retention](#retain-one-input-set-for-diagnosis).
 
@@ -500,3 +506,10 @@ HEVC/AAC clip; see the [hardware result and limits](native-upload.md#evidence-an
 Independent ON reporting and unattended multi-event or long-recording reliability
 remain unverified. An acknowledged command or a passing simulation does not
 establish any of those claims.
+
+In a paired, attended C1C and H80x test, both cameras acknowledged an enable
+sent two seconds after login. Each confirmed eight parts, with overlapping
+recording windows. The C1C produced a verified 32.68-second 1080p clip.
+The H80x set failed timeline validation before decoding. That run predates
+the per-check diagnostics and did not retain media, so the specific failure
+is unknown. The planned hardware reconnect did not run.

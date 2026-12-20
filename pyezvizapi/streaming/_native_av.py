@@ -12,7 +12,7 @@ from io import BytesIO
 from itertools import chain
 from operator import itemgetter
 import os
-from typing import Any
+from typing import Any, Literal, Never
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming._native_parts import MAX_SET, require
@@ -54,83 +54,150 @@ class Timeline:
     video_starts: list[int] = field(default_factory=list)
 
 
-def _aac(data: bytes, start: int, end: int) -> None:
+TimelineCode = Literal[
+    "part_boundary",
+    "packet_framing",
+    "packet_limit",
+    "pes_payload",
+    "extra_track",
+    "aac_short",
+    "adts_header",
+    "adts_length",
+    "invalid_pts",
+    "duplicate_pts",
+    "backward_pts",
+    "timestamp_limit",
+    "video_continuation",
+    "missing_track",
+    "span_limit",
+]
+
+
+@dataclass(slots=True)
+class TimelineProgress:
+    """Worker-local cursor. Never include packet contents or clock values."""
+
+    code: TimelineCode | None = None
+    part: int | None = None
+    packet: int | None = None
+    track: Literal["audio", "video"] | None = None
+
+    def reject(self, code: TimelineCode, message: str) -> Never:
+        self.code = code
+        raise PyEzvizError(message)
+
+
+def _aac(data: bytes, start: int, end: int, progress: TimelineProgress) -> None:
     # One MPEG AAC-LC, mono, 16 kHz, no CRC, one raw block per PES.
-    require(end - start > 7, "Short AAC frame")
+    if end - start <= 7:
+        progress.reject("aac_short", "Short AAC frame")
     h = data[start : start + 7]
     size = ((h[3] & 3) << 11) | (h[4] << 3) | (h[5] >> 5)
-    require(
+    if not (
         h[0] == 255
         and h[1] & 0xF7 == 0xF1
         and h[2] & 0xFD == 0x60
         and h[3] >> 6 == 1
         and h[6] & 3 == 0
-        and size == end - start,
-        "Unsupported ADTS frame",
-    )
+    ):
+        progress.reject("adts_header", "Unsupported ADTS frame")
+    if size != end - start:
+        progress.reject("adts_length", "Unsupported ADTS frame")
 
 
-def _add(points: list[int], pts: int | None) -> None:
-    if pts is None or (points and pts <= points[-1]) or len(points) >= MAX_FRAMES:
-        raise PyEzvizError("Missing, backward or excessive media timestamps")
+def _add(points: list[int], pts: int | None, progress: TimelineProgress) -> None:
+    message = "Missing, backward or excessive media timestamps"
+    if pts is None:
+        progress.reject("invalid_pts", message)
+    if points and pts <= points[-1]:
+        progress.reject("duplicate_pts" if pts == points[-1] else "backward_pts", message)
+    if len(points) >= MAX_FRAMES:
+        progress.reject("timestamp_limit", message)
     points.append(pts)
 
 
-def _part(data: bytes, base: int, time: Timeline, budget: int) -> int:
+def _packet(
+    data: bytes,
+    start: int,
+    end: int,
+    base: int,
+    time: Timeline,
+    first_video: int,
+    progress: TimelineProgress,
+) -> None:
+    sid = data[start + 3]
+    if sid not in (0xC0, 0xE0):
+        if 0xC0 <= sid <= 0xEF:
+            progress.reject("extra_track", "Unexpected additional track")
+        return
+    progress.track = "audio" if sid == 0xC0 else "video"
+    i = _pes_payload_start(data, start)
+    if i is None or i >= end:
+        progress.reject("pes_payload", "Invalid PES payload")
+    t = _mpeg_ps_packet_pts(data, start, end)
+    if sid == 0xC0:
+        _aac(data, i, end, progress)
+        _add(time.audio, t, progress)
+        time.payloads.append((base + i + 7, base + end))
+    elif t is not None:
+        _add(time.video, t, progress)
+        time.video_starts.append(base + start)
+        time.video_payloads.append([(base + i, base + end)])
+    else:
+        if data[start + 7] & 0xC0:
+            progress.reject("invalid_pts", "Invalid video continuation")
+        if len(time.video) == first_video:
+            progress.reject("video_continuation", "Invalid video continuation")
+        time.video_payloads[-1].append((base + i, base + end))
+
+
+def _part(data: bytes, base: int, time: Timeline, budget: int, progress: TimelineProgress) -> int:
     starts = (
         (b"\x00\x00\x01\xba",)
         if base == 0
         else (b"\x00\x00\x01\xba", b"\x00\x00\x01\xc0", b"\x00\x00\x01\xe0")
     )
-    require(data.startswith(starts), "Missing MPEG-PS pack or supported PES boundary")
+    if not data.startswith(starts):
+        progress.reject("part_boundary", "Missing MPEG-PS pack or supported PES boundary")
     start = 0
-    before = len(time.video), len(time.audio)
+    video, audio = len(time.video), len(time.audio)
     while start < len(data):
+        progress.packet = (progress.packet or 0) + 1
+        progress.track = None
         end = _mpeg_ps_packet_end(data, start)
-        if end is None or budget <= 0:
-            raise PyEzvizError("Incomplete or excessive program-stream packets")
+        if end is None:
+            progress.reject("packet_framing", "Incomplete or excessive program-stream packets")
+        if budget <= 0:
+            progress.reject("packet_limit", "Incomplete or excessive program-stream packets")
         budget -= 1
-        sid = data[start + 3]
-        if sid in (0xC0, 0xE0):
-            i = _pes_payload_start(data, start)
-            if i is None or i >= end:
-                raise PyEzvizError("Invalid PES payload")
-            t = _mpeg_ps_packet_pts(data, start, end)
-            if sid == 0xC0:
-                _aac(data, i, end)
-                _add(time.audio, t)
-                time.payloads.append((base + i + 7, base + end))
-            elif t is not None:
-                _add(time.video, t)
-                time.video_starts.append(base + start)
-                time.video_payloads.append([(base + i, base + end)])
-            else:
-                require(
-                    len(time.video) > before[0] and not data[start + 7] & 0xC0,
-                    "Invalid video continuation",
-                )
-                time.video_payloads[-1].append((base + i, base + end))
-        else:
-            require(not 0xC0 <= sid <= 0xEF, "Unexpected additional track")
+        _packet(data, start, end, base, time, video, progress)
         start = end
-    require(
-        len(time.video) > before[0] and len(time.audio) > before[1],
-        "Part lacks an audio or video timestamp",
-    )
+    progress.packet = None
+    progress.track = None
+    if len(time.video) == video or len(time.audio) == audio:
+        if len(time.video) > video:
+            progress.track = "audio"
+        elif len(time.audio) > audio:
+            progress.track = "video"
+        progress.reject("missing_track", "Part lacks an audio or video timestamp")
     return budget
 
 
-def timeline(parts: list[bytes]) -> Timeline:
+def timeline(parts: list[bytes], progress: TimelineProgress | None = None) -> Timeline:
+    progress = progress or TimelineProgress()
+    progress.code = None
     time = Timeline()
     base = 0
     budget = MAX_PACKETS
-    for data in parts:
-        budget = _part(data, base, time, budget)
+    for index, data in enumerate(parts, 1):
+        progress.part = index
+        progress.packet = None
+        progress.track = None
+        budget = _part(data, base, time, budget, progress)
         base += len(data)
-    require(
-        max(time.audio[-1], time.video[-1]) - min(time.audio[0], time.video[0]) <= MAX_TICKS,
-        "Media span exceeds recording limit",
-    )
+    progress.part = None
+    if max(time.audio[-1], time.video[-1]) - min(time.audio[0], time.video[0]) > MAX_TICKS:
+        progress.reject("span_limit", "Media span exceeds recording limit")
     return time
 
 

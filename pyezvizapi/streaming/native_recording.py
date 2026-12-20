@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 import sys
@@ -56,6 +56,7 @@ class _MediaProgress:
     """One worker's last operation. Read only after the worker has returned."""
 
     stage: Literal["manifest", "timeline", "decrypt", "remux", "decode"] = "manifest"
+    timeline: av.TimelineProgress = field(default_factory=av.TimelineProgress)
 
 
 def _load(
@@ -67,7 +68,7 @@ def _load(
     try:
         parts = read_parts(source, max_set_bytes)
         progress.stage = "timeline"
-        return parts, av.timeline(parts)
+        return parts, av.timeline(parts, progress.timeline)
     except (OSError, ValueError, TypeError, RecursionError):
         raise PyEzvizError("Cannot read the confirmed native recording") from None
 

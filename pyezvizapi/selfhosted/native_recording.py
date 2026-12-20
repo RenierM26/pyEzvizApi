@@ -22,7 +22,7 @@ from pyezvizapi.devices.camera_events import CameraEvent
 from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES, validate_max_set_bytes
 
 from . import codec
-from ._native_motion import MotionCoordinator, NativeMotionConfig
+from ._native_motion import MotionCoordinator, NativeMotionConfig, NativeTimelineFailure
 from ._native_upload import (
     MAX_FORM_BYTES,
     QUERY,
@@ -313,6 +313,14 @@ class NativeRecordingServer(SelfHostedServer):
     def _record_failure(self, stage: str) -> None:
         if stage in _FAILURE_STAGES:
             self._failures[stage] = min(self._failures.get(stage, 0) + 1, 2**31 - 1)
+
+    def native_timeline_failure(self) -> NativeTimelineFailure | None:
+        """Detail for the last automatic clip/error callback, or None.
+
+        Read on the server loop, e.g. inside on_error. A later successful clip
+        or unrelated error clears the detail. Disconnects alone do not.
+        """
+        return self._motion.timeline_failure if self._motion else None
 
     def native_failure_counts(self) -> dict[str, int]:
         """Snapshot of nonzero failure counts since construction, on the server loop.

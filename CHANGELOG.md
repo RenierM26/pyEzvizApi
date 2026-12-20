@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Identify the first failed [recording timeline check](docs/native-upload.md#locating-a-timeline-rejection)
+  with `native_timeline_failure()` on the server or `native_timeline_failure(serial)`
+  on the hub. Return a fixed code, track and relative part and packet numbers
+  when available, without retaining media or changing callback reasons.
 - Run the [native recorder](docs/native-motion.md#continuous-multi-camera-service)
   continuously for multiple cameras with shared listeners, independent
   authentication, storage and retention, and bounded concurrent conversion.

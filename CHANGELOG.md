@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Distinguish [native recording conversion failures](docs/native-upload.md#locating-a-conversion-rejection)
+  with `native_conversion_failure()` on the server or `native_conversion_failure(serial)`
+  on the hub. Report the failing check, including decoded pixel limits, without
+  changing recording acceptance, callback reasons or failure counters.
 - Identify the first failed [recording timeline check](docs/native-upload.md#locating-a-timeline-rejection)
   with `native_timeline_failure()` on the server or `native_timeline_failure(serial)`
   on the hub. Return a fixed code, track and relative part and packet numbers

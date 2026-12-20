@@ -190,6 +190,38 @@ before the first result, after a successful clip, or for an error without a
 classified timeline failure. A disconnect alone does not clear the result.
 Read it in the callback to associate it with a particular recording.
 
+### Locating a conversion rejection
+
+When an automatic recording is rejected at `remux` or `decode`, read
+`server.native_conversion_failure()` or `hub.native_conversion_failure(serial)`
+inside that camera's `on_error` callback. The immutable `NativeConversionFailure`
+has the original counter name in `stage` and a fixed `code`. The callback
+reason is still `"rejected"`. This does not log media or exception text,
+retain inputs, or change what the recorder accepts.
+
+| `code` | Check |
+| --- | --- |
+| `source_layout`, `source_probe` | Preparing the joined stream or opening it to check tracks, codecs and dimensions. |
+| `source_decode`, `source_clock` | Decoding source access units or checking source timing and the initial keyframe. |
+| `frame_timing`, `audio_format`, `video_format` | Missing time or corrupt frame, or an unsupported decoded format or frame count. |
+| `pixel_work_limit` | The next frame would exceed the [decoded video budget](native-recording.md). |
+| `mp4_write`, `mp4_size`, `mp4_index` | Writing MP4 packets, checking output size, or reading the front index. |
+| `mp4_decode`, `mp4_media`, `mp4_clock` | Decoding the MP4, matching media to the source, or comparing track clocks. |
+
+A frame check can fail while preparing the source (`remux`) or independently
+decoding the MP4 (`decode`). `track` names the affected track when known.
+`accepted_frames` counts previously accepted frames on that track when
+available. Only a pixel-work rejection includes `video_size` (width, height).
+Other details are `None`. For example, `pixel_work_limit`, `800` and
+`(3840, 2160)` mean that the **801st** 4K frame exceeded the budget.
+The `remux` counter alone cannot establish that cause or implicate the writer.
+
+As with timeline failures, this is the last clip or error outcome per camera,
+not a history. A disconnect alone preserves it. A successful clip or an
+unrelated error clears it. The read returns `None` before the first outcome
+and when there is no conversion detail. A timeline rejection is reported by
+`native_timeline_failure` instead. Neither read authenticates a media key.
+
 ## Admission and retention contract
 
 - Accept only the enrolled camera's authenticated `3000/20751` requests and

@@ -22,7 +22,12 @@ from pyezvizapi.devices.camera_events import CameraEvent
 from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES, validate_max_set_bytes
 
 from . import codec
-from ._native_motion import MotionCoordinator, NativeMotionConfig, NativeTimelineFailure
+from ._native_motion import (
+    MotionCoordinator,
+    NativeConversionFailure,
+    NativeMotionConfig,
+    NativeTimelineFailure,
+)
 from ._native_upload import (
     MAX_FORM_BYTES,
     QUERY,
@@ -321,6 +326,10 @@ class NativeRecordingServer(SelfHostedServer):
         or unrelated error clears the detail. Disconnects alone do not.
         """
         return self._motion.timeline_failure if self._motion else None
+
+    def native_conversion_failure(self) -> NativeConversionFailure | None:
+        """Read on the server loop. Cleared on the next automatic clip or error."""
+        return self._motion.conversion_failure if self._motion else None
 
     def native_failure_counts(self) -> dict[str, int]:
         """Snapshot of nonzero failure counts since construction, on the server loop.

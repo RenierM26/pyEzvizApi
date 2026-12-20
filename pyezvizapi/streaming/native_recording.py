@@ -57,6 +57,7 @@ class _MediaProgress:
 
     stage: Literal["manifest", "timeline", "decrypt", "remux", "decode"] = "manifest"
     timeline: av.TimelineProgress = field(default_factory=av.TimelineProgress)
+    conversion: av.ConversionProgress = field(default_factory=av.ConversionProgress)
 
 
 def _load(
@@ -95,6 +96,8 @@ def _verified_mp4(
 ) -> tuple[NativeRecordingInfo, bytes]:
     """Shared in-memory conversion. Only the caller owns publication and retention."""
     progress = progress or _MediaProgress()
+    progress.stage = "manifest"
+    progress.conversion = av.ConversionProgress()
     parts, time = _load(source, progress, max_set_bytes)
     count = len(parts)
     raw = b"".join(parts)
@@ -107,11 +110,16 @@ def _verified_mp4(
         progress.stage = "decrypt"
         clear = av.clear_stream(raw, time, media_key)
         del raw
-        progress.stage = "remux"
-        prepared = av.prepare(clear)
-        mp4 = av.remux(prepared)
-        progress.stage = "decode"
-        size = av.verify(prepared, mp4, time)
+        with av.conversion_checks(progress.conversion):
+            progress.stage = "remux"
+            av.checking("source_layout")
+            prepared = av.prepare(clear)
+            av.checking("mp4_write")
+            mp4 = av.remux(prepared)
+            progress.stage = "decode"
+            av.checking("mp4_decode")
+            size = av.verify(prepared, mp4, time)
+        progress.conversion = av.ConversionProgress()
     except (FFmpegError, ImportError, OSError, ValueError, RuntimeError, EOFError, OverflowError):
         # Unsupported PyAV features need not inherit OSError or ValueError.
         # Reject this clip without stopping the automatic receiver.

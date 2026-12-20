@@ -233,6 +233,9 @@ and `native_failure_counts(serial)` for the distinct link and upload evidence.
 Inside the camera's `on_error` callback, read
 [`hub.native_timeline_failure(serial)`](native-upload.md#locating-a-timeline-rejection)
 to distinguish a framing, track, timestamp or budget rejection without saving media.
+For a later conversion failure, read
+[`hub.native_conversion_failure(serial)`](native-upload.md#locating-a-conversion-rejection)
+to separate source decoding, pixel limits, MP4 writing and playback checks.
 For automatic enable, set both `enable_all_day_on_connect=True` on that
 `NativeCameraConfig` and `DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY`
 in its policy. Supplying only one is rejected. Read
@@ -477,6 +480,9 @@ include the request that caused an `incomplete` callback.
 For automatic timeline rejections,
 [`server.native_timeline_failure()`](native-upload.md#locating-a-timeline-rejection)
 gives the failed check and relative location when available.
+For `remux` and `decode`, use
+[`server.native_conversion_failure()`](native-upload.md#locating-a-conversion-rejection)
+in the same callback.
 A storage error after linking can leave a valid file even without a callback.
 For original inputs see [diagnostic retention](#retain-one-input-set-for-diagnosis).
 

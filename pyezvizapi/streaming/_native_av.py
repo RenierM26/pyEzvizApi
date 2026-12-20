@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fractions import Fraction
 import hashlib
@@ -237,6 +239,63 @@ def _units(clear: bytes, time: Timeline) -> tuple[_Units, _Units]:
     return video, audio
 
 
+ConversionCode = Literal[
+    "source_layout",
+    "source_probe",
+    "source_decode",
+    "source_clock",
+    "frame_timing",
+    "audio_format",
+    "video_format",
+    "pixel_work_limit",
+    "mp4_write",
+    "mp4_size",
+    "mp4_index",
+    "mp4_decode",
+    "mp4_media",
+    "mp4_clock",
+]
+_Track = Literal["audio", "video"]
+
+
+@dataclass(slots=True)
+class ConversionProgress:
+    """Last check in one synchronous conversion, with no references to media."""
+
+    code: ConversionCode | None = None
+    track: _Track | None = None
+    accepted_frames: int | None = None
+    video_size: tuple[int, int] | None = None
+
+
+# The source and MP4 decoders share helpers. Bind a cursor only for this
+# synchronous call, never to a camera, a thread-pool thread or a codec object.
+_cursor: ContextVar[ConversionProgress | None] = ContextVar("native_conversion", default=None)
+
+
+@contextmanager
+def conversion_checks(progress: ConversionProgress) -> Iterator[ConversionProgress]:
+    token = _cursor.set(progress)
+    try:
+        yield progress
+    finally:
+        _cursor.reset(token)
+
+
+def checking(
+    code: ConversionCode,
+    track: _Track | None = None,
+    accepted_frames: int | None = None,
+    video_size: tuple[int, int] | None = None,
+) -> None:
+    progress = _cursor.get()
+    if progress is not None:
+        progress.code = code
+        progress.track = track
+        progress.accepted_frames = accepted_frames
+        progress.video_size = video_size
+
+
 def _streams(reader: Any) -> tuple[Any, Any]:
     require(
         len(reader.streams) == 2 and len(reader.streams.audio) == len(reader.streams.video) == 1,
@@ -255,11 +314,14 @@ def _streams(reader: Any) -> tuple[Any, Any]:
 
 def _source(clear: bytes, time: Timeline) -> _Decoded:
     av: Any = import_module("av")
+    checking("source_probe")
     # Probe bounded codec parameters before allocating decoded image planes.
     with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
         _streams(reader)
     result = _Decoded()
+    checking("source_decode")
     for codec, units in zip(("hevc", "aac"), _units(clear, time), strict=True):
+        checking("source_decode", "video" if codec == "hevc" else "audio")
         context = av.CodecContext.create(codec, "r")
         context.thread_count = 1
         context.options = {"err_detect": "explode"}
@@ -271,6 +333,7 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
                 result.accept(frame)
         for frame in context.decode(None):
             result.accept(frame)
+    checking("source_clock")
     require(
         [t * CLOCK for t in result.video] == time.video
         and [t * CLOCK for t in result.audio] == time.audio
@@ -349,7 +412,9 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
                     )
                     packet.is_keyframe = index in keyframes
                 writer.mux(packet)
-                require(os.fstat(fd).st_size < limit, "Native MP4 size limit")
+                if os.fstat(fd).st_size >= limit:
+                    checking("mp4_size")
+                    raise PyEzvizError("Native MP4 size limit")
 
 
 def remux(clear: bytes | _Source) -> bytes:
@@ -362,8 +427,11 @@ def remux(clear: bytes | _Source) -> bytes:
     try:
         _mux(source.data, source.time, source.frames, fd, limit)
         size = os.fstat(fd).st_size
-        require(0 < size < limit, "Native MP4 remux failed")
+        if not 0 < size < limit:
+            checking("mp4_size")
+            raise PyEzvizError("Native MP4 remux failed")
         buf = os.pread(fd, size, 0)
+        checking("mp4_index")
         require(
             len(buf) == size and buf[4:8] == _FTYP and 0 < buf.find(b"moov") < buf.find(b"mdat"),
             "Missing front MP4 index",
@@ -386,33 +454,35 @@ class _Decoded:
     def accept(self, frame: Any) -> None:
         pts = frame.pts
         if pts is None or frame.is_corrupt:
+            checking("frame_timing", "audio" if hasattr(frame, "samples") else "video")
             raise PyEzvizError("Missing time or corrupt frame")
         stamp = Fraction(pts) * frame.time_base
         if hasattr(frame, "samples"):
-            require(
+            if not (
                 len(self.audio) < MAX_FRAMES
                 and frame.sample_rate == RATE
                 and frame.samples == BLOCK
                 and len(frame.layout.channels) == 1
-                and frame.format.name == "fltp",
-                "Unexpected decoded AAC format",
-            )
+                and frame.format.name == "fltp"
+            ):
+                checking("audio_format", "audio", len(self.audio))
+                raise PyEzvizError("Unexpected decoded AAC format")
             self.audio.append(stamp)
             self.samples.update(memoryview(frame.planes[0])[: BLOCK * 4])
             return
         size = frame.width, frame.height
-        require(
+        if not (
             len(self.video) < MAX_FRAMES
             and 0 < size[0] <= MAX_WIDTH
             and 0 < size[1] <= MAX_HEIGHT
             and (not self.video or size == self.size)
-            and frame.format.name in {"yuv420p", "yuvj420p"},
-            "Unexpected video format",
-        )
-        require(
-            self.pixel_work + size[0] * size[1] <= MAX_PIXEL_WORK,
-            "Decoded video pixel-work limit exceeded",
-        )
+            and frame.format.name in {"yuv420p", "yuvj420p"}
+        ):
+            checking("video_format", "video", len(self.video))
+            raise PyEzvizError("Unexpected video format")
+        if self.pixel_work + size[0] * size[1] > MAX_PIXEL_WORK:
+            checking("pixel_work_limit", "video", len(self.video), size)
+            raise PyEzvizError("Decoded video pixel-work limit exceeded")
         self.pixel_work += size[0] * size[1]
         self.size = size
         if frame.key_frame:
@@ -445,6 +515,7 @@ def _decode(data: bytes, fmt: str) -> _Decoded:
 
 def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int]:
     source = prepare(clear)
+    checking("source_clock")
     # The decoded units already match the clear PES clocks. Check those clocks
     # against the original per-part timeline before comparing the decoded MP4.
     require(
@@ -452,7 +523,9 @@ def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int
         "Source frames do not match packet clocks",
     )
     src = source.frames
+    checking("mp4_decode")
     out = _decode(mp4, "mp4")
+    checking("mp4_media")
     require(
         len(src.audio) == len(out.audio)
         and len(src.video) == len(out.video)
@@ -462,6 +535,7 @@ def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int
         and src.samples.digest() == out.samples.digest(),
         "MP4 decoded media differs from source",
     )
+    checking("mp4_clock")
     offset = out.video[0] - src.video[0]
     require(
         all(b - a == offset for a, b in zip(src.video, out.video, strict=True))

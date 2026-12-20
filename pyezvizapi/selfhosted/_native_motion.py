@@ -17,7 +17,7 @@ from typing import Literal
 
 from pyezvizapi.devices.camera_events import CameraEvent, CameraEventType, validate_event_types
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming._native_av import TimelineCode
+from pyezvizapi.streaming._native_av import ConversionCode, TimelineCode
 from pyezvizapi.streaming._native_parts import publish_at
 from pyezvizapi.streaming.media._clip_directory import ClipDirectory
 from pyezvizapi.streaming.native_recording import NativeRecordingInfo, _MediaProgress, _verified_mp4
@@ -46,6 +46,21 @@ class NativeTimelineFailure:
     part: int | None
     packet: int | None
     track: Literal["audio", "video"] | None
+
+
+@dataclass(frozen=True, slots=True)
+class NativeConversionFailure:
+    """First failed conversion check. No exception messages or media.
+
+    Counts are accepted frames of the indicated track before the rejecting
+    frame. Dimensions are included only for a validated pixel-work refusal.
+    """
+
+    stage: Literal["remux", "decode"]
+    code: ConversionCode
+    track: Literal["audio", "video"] | None
+    accepted_frames: int | None
+    video_size: tuple[int, int] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +329,7 @@ class MotionCoordinator:
         self._hint_type: CameraEventType = "motion"
         self.capture: Capture | None = None
         self.timeline_failure: NativeTimelineFailure | None = None
+        self.conversion_failure: NativeConversionFailure | None = None
         self.failed = False
         # Do not turn a retransmitted grant request into another recording.
         self.recent: deque[bytes] = deque(maxlen=32)
@@ -366,8 +382,10 @@ class MotionCoordinator:
         *,
         stage: str | None = None,
         timeline: NativeTimelineFailure | None = None,
+        conversion: NativeConversionFailure | None = None,
     ) -> None:
         self.timeline_failure = timeline
+        self.conversion_failure = conversion
         self.record(stage or reason)
         _LOGGER.warning("Native recording: %s", reason)
         _notify(self.config.on_error, reason)
@@ -387,7 +405,13 @@ class MotionCoordinator:
                 failure = NativeTimelineFailure(
                     cursor.code, cursor.part, cursor.packet, cursor.track
                 )
-            self.error("rejected", stage=progress.stage, timeline=failure)
+            check = progress.conversion
+            conversion = None
+            if progress.stage in ("remux", "decode") and check.code is not None:
+                conversion = NativeConversionFailure(
+                    progress.stage, check.code, check.track, check.accepted_frames, check.video_size
+                )
+            self.error("rejected", stage=progress.stage, timeline=failure, conversion=conversion)
         except Exception:
             # Storage or cleanup failure: do not accumulate further pending data.
             self.failed = True
@@ -396,6 +420,7 @@ class MotionCoordinator:
         else:
             if clip is not None:
                 self.timeline_failure = None
+                self.conversion_failure = None
                 _notify(self.config.on_clip, clip)
             elif capture.source is not None:
                 self.error("incomplete")

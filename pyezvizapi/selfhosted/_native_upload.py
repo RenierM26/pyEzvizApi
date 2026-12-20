@@ -22,13 +22,18 @@ import time
 from urllib.parse import urlsplit
 
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming._native_parts import MAX_PART, MAX_PARTS, MAX_SET
+from pyezvizapi.streaming._native_parts import (
+    DEFAULT_MAX_SET_BYTES,
+    MAX_PART,
+    MAX_PARTS,
+    validate_max_set_bytes,
+)
 from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
 
 HEADER = -1
 # The offline consumer must be able to read every size the receiver admits.
 OBJECT = MAX_PART
-TOTAL = MAX_SET
+TOTAL = DEFAULT_MAX_SET_BYTES
 MAX_FORM_BYTES = OBJECT + 8192
 TTL = 60
 MAX_SLOTS = MAX_PARTS
@@ -250,7 +255,9 @@ class UploadWindow:
         clock=time.monotonic,
         wall=time.time,
         recent=(),
+        max_set_bytes=TOTAL,
     ):
+        self.max_set_bytes: int = validate_max_set_bytes(max_set_bytes)
         self.parent = private_dir(parent)
         u = validate_origin(endpoint)
         check(re.fullmatch("[A-Za-z0-9]{9}", serial) and len(device_id) == 32, "enrollment")
@@ -436,7 +443,7 @@ class UploadWindow:
         slot = self.lookup(token)
         self.validate(slot, meta)
         inline_header(blob)
-        check(self.committed + self.reserved + len(blob) <= TOTAL, "budget")
+        check(self.committed + self.reserved + len(blob) <= self.max_set_bytes, "budget")
         self.reserved += len(blob)
         slot.busy = True
         path = self.private / self.name(slot)
@@ -587,7 +594,7 @@ class UploadWindow:
             raise DiscontinuousSet(issue)
         check(all(s.meta["crypt"] == slots[0].meta["crypt"] for s in slots), "inline metadata")
         check(
-            sum(s.meta["filesize"] for s in slots) == self.committed
+            sum(s.meta["filesize"] for s in slots) == self.committed <= self.max_set_bytes
             and {p.name for p in self.private.iterdir()} == {self.name(s) for s in slots},
             "object set",
         )

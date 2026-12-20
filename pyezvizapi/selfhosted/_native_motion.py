@@ -141,9 +141,14 @@ class _NativeStore(ClipDirectory):
             raise PermissionError("Expected an owner-only 0700 recording directory")
 
     def convert(
-        self, source: Path, key: str | bytes, stamp: datetime, progress: _MediaProgress
+        self,
+        source: Path,
+        key: str | bytes,
+        stamp: datetime,
+        progress: _MediaProgress,
+        max_set_bytes: int,
     ) -> tuple[Path, NativeRecordingInfo]:
-        info, mp4 = _verified_mp4(source, key, progress)
+        info, mp4 = _verified_mp4(source, key, max_set_bytes, progress)
         self.check_directory()
         name, older = self._next(stamp.strftime("%Y%m%dT%H%M%SZ-"))
         publish_at(self._fd, name, mp4)
@@ -239,7 +244,12 @@ class Capture:
                 return None
             # The server shields this whole operation and drains it on stop.
             path, info = await asyncio.to_thread(
-                store.convert, source, self.config.media_key, self.requested_at, self.progress
+                store.convert,
+                source,
+                self.config.media_key,
+                self.requested_at,
+                self.progress,
+                self.window.max_set_bytes,
             )
             return NativeMotionClip(
                 path, self.requested_at, self.source, info, reason, event_type=self.event_type

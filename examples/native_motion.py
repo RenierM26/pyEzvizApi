@@ -29,6 +29,7 @@ from pyezvizapi.selfhosted import (
     NativeMotionConfig,
     NativeRecordingServer,
 )
+from pyezvizapi.streaming.native_recording import DEFAULT_MAX_SET_BYTES
 
 
 def _private(info: os.stat_result) -> None:
@@ -60,7 +61,15 @@ def read_config(path: Path) -> dict[str, Any]:
         "private_key",
         "directory",
     }
-    optional = {"keep", "trigger", "idle_seconds", "match_seconds", "event_types", "pictures"}
+    optional = {
+        "keep",
+        "trigger",
+        "idle_seconds",
+        "match_seconds",
+        "event_types",
+        "pictures",
+        "max_set_bytes",
+    }
     if not required <= data.keys() <= required | optional or not all(
         isinstance(data[k], str) and data[k] for k in required
     ):
@@ -164,6 +173,7 @@ def make_server(
         c1c_ecdh=True,
         on_connection=connected,
         motion=motion,
+        max_set_bytes=data.get("max_set_bytes", DEFAULT_MAX_SET_BYTES),
         alarm_pictures=pictures,
         image_password=image_password,
     )

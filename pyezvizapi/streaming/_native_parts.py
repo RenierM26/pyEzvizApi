@@ -18,10 +18,18 @@ from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
 
 MAX_PART = 4 * 1024**2
-MAX_SET = 16 * 1024**2
 MAX_PARTS = 20
+MAX_SET = MAX_PART * MAX_PARTS
+DEFAULT_MAX_SET_BYTES = 64 * 1024**2
 _MANIFEST = "manifest.json"
 _HEADER = 40
+
+
+def validate_max_set_bytes(value: int) -> int:
+    """Bound the operator's per-set budget independently of any received data."""
+    if type(value) is not int or not 0 < value <= MAX_SET:
+        raise ValueError(f"max_set_bytes must be a positive integer up to {MAX_SET}")
+    return value
 
 
 def require(ok: bool, reason: str) -> None:
@@ -72,7 +80,7 @@ def _integer(value: Any) -> int:
     return value
 
 
-def _manifest(folder: int) -> list[dict[str, Any]]:
+def _manifest(folder: int, max_set_bytes: int) -> list[dict[str, Any]]:
     m = json.loads(_read(folder, _MANIFEST, 32768), object_pairs_hook=_one_object)
     require(
         isinstance(m, dict)
@@ -101,7 +109,7 @@ def _manifest(folder: int) -> list[dict[str, Any]]:
         offsets.append(_integer(item.get("offset_ms")))
         size = _integer(item.get("size"))
         total += size
-        require(_HEADER < size <= MAX_PART and total <= MAX_SET, "Recording size limit")
+        require(_HEADER < size <= MAX_PART and total <= max_set_bytes, "Recording size limit")
     buckets = [int(name[5:17]) for name in names]
     require(
         all(b == a + 1 for a, b in pairwise(buckets))
@@ -120,12 +128,12 @@ def _manifest(folder: int) -> list[dict[str, Any]]:
     return objects
 
 
-def read_parts(source: Path) -> list[bytes]:
+def read_parts(source: Path, max_set_bytes: int) -> list[bytes]:
     """Validate the exact byte snapshots used by the decoder, not a prior read."""
     result = []
     previous = None
     with _directory(source) as folder:
-        for item in _manifest(folder):
+        for item in _manifest(folder, max_set_bytes):
             raw = _read(folder, item["file"], item["size"])
             require(
                 len(raw) == item["size"] and hashlib.sha256(raw).hexdigest() == item.get("sha256"),

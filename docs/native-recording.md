@@ -79,6 +79,14 @@ reports and close the set. Checksums protect against accidental changes; they
 do not authenticate a manifest supplied by an arbitrary sender. Do not move
 or change the set while it is being read.
 
+Both `inspect_native_recording()` and `record_native_clip()` accept the
+keyword `max_set_bytes`. Use the same positive integer as the receiver
+(default **64 MiB**, maximum 80 MiB). This is a local policy, never read
+from the manifest. For example, `inspect_native_recording(closed_set,
+max_set_bytes=16 * 1024**2)` enforces the former 16 MiB limit.
+The MP4 must be smaller than the validated program stream plus 2 MiB of
+container overhead. Allow additional memory for working copies and decoding.
+
 - A private directory (`0700`) contains only `manifest.json` (up to 32 KiB)
   and the listed files. All are regular, owner-only files (`0600`, one link).
 - The manifest has `schema: 1`, `status: "matched-objects"`,
@@ -87,7 +95,8 @@ or change the set while it is being read.
   full event coverage.
 - Each object has `file`, `size`, lowercase `sha256`, `report: true` and
   `offset_ms`. Use 2–20 consecutive `part-NNNNNNNNNNNN.bin` names (12 decimal
-  digits), up to 4 MiB each and 16 MiB in total. Offsets start at zero.
+  digits), up to 4 MiB each, within the configured total including all
+  inline headers. Offsets start at zero.
   The second offset is 1–5 whole seconds; subsequent steps are five seconds.
   The span ends 0–4 whole seconds after the last offset. A zero final span
   represents one inclusive time label, not empty media. These labels do not

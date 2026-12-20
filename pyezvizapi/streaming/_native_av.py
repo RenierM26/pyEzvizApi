@@ -35,7 +35,8 @@ MAX_HEIGHT = 2160
 MAX_PIXEL_WORK = MAX_FRAMES * 1920 * 1080
 MAX_PACKETS = 40000
 MAX_TICKS = CLOCK * 101
-MAX_MP4 = MAX_SET + 2 * 1024**2
+_MP4_OVERHEAD = 2 * 1024**2
+MAX_MP4 = MAX_SET + _MP4_OVERHEAD
 
 
 @dataclass
@@ -195,7 +196,7 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
     return result
 
 
-def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int) -> None:
+def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) -> None:
     av: Any = import_module("av")
     # The generic PS reader supplies codec parameters only. Its packet demuxer
     # can omit otherwise complete vendor PES units; it never owns source frames.
@@ -249,18 +250,21 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int) -> None:
                     packets.append(packet)
             for packet in sorted(packets, key=lambda item: item.dts):
                 writer.mux(packet)
-                require(os.fstat(fd).st_size < MAX_MP4, "Native MP4 size limit")
+                require(os.fstat(fd).st_size < limit, "Native MP4 size limit")
 
 
 def remux(clear: bytes) -> bytes:
     """Copy complete PES access units, without re-encoding or dropping a timestamp."""
+    # The length-preserving stream is smaller than the validated input set
+    # (no IMKH headers). Never spend unused input quota on container overhead.
+    limit = min(MAX_MP4, len(clear) + _MP4_OVERHEAD)
     time = timeline([clear])
     source = _source(clear, time)
     fd = os.memfd_create("native-mp4")
     try:
-        _mux(clear, time, source, fd)
+        _mux(clear, time, source, fd, limit)
         size = os.fstat(fd).st_size
-        require(0 < size < MAX_MP4, "Native MP4 remux failed")
+        require(0 < size < limit, "Native MP4 remux failed")
         buf = os.pread(fd, size, 0)
         require(
             len(buf) == size and buf[4:8] == _FTYP and 0 < buf.find(b"moov") < buf.find(b"mdat"),

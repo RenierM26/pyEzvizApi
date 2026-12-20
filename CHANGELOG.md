@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Make the native recording set limit configurable with `max_set_bytes` on
+  the [receiver](docs/native-upload.md), recorder example and offline workers.
+  The default increases from 16 to **64 MiB** for larger 4K recordings.
+  The limits of 4 MiB per part and 20 parts per set remain unchanged.
 - Add a passive `recording_observation()` snapshot for self-hosted cameras.
   A recent per-channel setting and a confirmed native video part are separate
   observations on the current connection. No camera polling or cloud fallback.

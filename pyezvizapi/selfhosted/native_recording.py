@@ -19,6 +19,7 @@ import sys
 import zlib
 
 from pyezvizapi.devices.camera_events import CameraEvent
+from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES, validate_max_set_bytes
 
 from . import codec
 from ._native_motion import MotionCoordinator, NativeMotionConfig
@@ -107,8 +108,9 @@ class NativeRecordingServer(SelfHostedServer):
     server with the default motion=None does not admit media: call
     open_native_recording on an authenticated connection and finish before
     the 60-second expiry.
-    Each call opens at most one 16 MiB set. For automatic capture and private
-    MP4 publication instead, explicitly supply a NativeMotionConfig.
+    max_set_bytes limits each manual or automatic set (default 64 MiB, maximum
+    80 MiB). For automatic capture and private MP4 publication, explicitly
+    supply a NativeMotionConfig.
     C1C ECDH compatibility is a separate explicit opt-in. Original alarm pictures
     on the same authenticated link additionally require alarm_pictures, a separate
     image_password and the RECEIVE_ALARM_PICTURES capability. The picture listener
@@ -133,6 +135,7 @@ class NativeRecordingServer(SelfHostedServer):
         on_event: Callable[[CameraEvent], None] | None = None,
         on_update: Callable[[str], None] | None = None,
         motion: NativeMotionConfig | None = None,
+        max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
         alarm_pictures: AlarmPictureListener | None = None,
         image_password: str | None = None,
     ) -> None:
@@ -159,6 +162,7 @@ class NativeRecordingServer(SelfHostedServer):
             policy.require(DeviceCapability.RECEIVE_ALARM_PICTURES)
         # Validate the origin before binding or creating any storage.
         validate_origin(upload_origin)
+        self._max_set_bytes = validate_max_set_bytes(max_set_bytes)
         self._serial = subserial
         self._peer = ip_address(peer_address)
         self._origin = upload_origin
@@ -265,7 +269,7 @@ class NativeRecordingServer(SelfHostedServer):
         """Explicitly open one 60-second window on the current authenticated link.
 
         parent must be an existing owner-only directory. At most seven slots per
-        reply, four grants, twenty slots and 16 MiB can be admitted. No camera
+        reply, four grants, twenty slots and max_set_bytes can be admitted. No camera
         command is sent. The supported receive profile is five-second inline IMKH.
         """
         if self._motion:
@@ -297,6 +301,7 @@ class NativeRecordingServer(SelfHostedServer):
             session.device_id,
             self._origin,
             recent=self._motion.recent if self._motion else (),
+            max_set_bytes=self._max_set_bytes,
         )
         if self._motion is None:
             _ = window.private

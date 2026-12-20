@@ -93,6 +93,15 @@ async def receive_one(
         await server.stop()
 ```
 
+The optional `max_set_bytes` keyword on `NativeRecordingServer` limits the
+combined size of the native objects in **each** manual or automatic window.
+The default is **64 MiB** (67,108,864 bytes). Supply a positive integer up to
+80 MiB (20 × 4 MiB); for the previous budget use `max_set_bytes=16 * 1024**2`.
+This includes each inline header, not multipart framing or the manifest.
+Committed objects and concurrent writes share the same budget. Neither the
+camera nor the manifest can increase it. Use the same value when opening a
+retained set with the [offline worker](native-recording.md#receiver-handoff).
+
 Port 443 may require an operator-managed service permission. Do not run the
 whole application as root just to bind it. An explicitly configured alternate
 port must also appear in the origin and be supported by the camera.
@@ -167,8 +176,9 @@ It is off by default. Manual retention still requires a contiguous set.
   Boolean and unrelated report extensions are refused before exact receipt
   matching. HTTP success still cannot replace a matching confirmation.
 - Limit one window to 60 seconds, four grants, seven video slots per grant,
-  twenty video slots, 4 MiB per object and 16 MiB total. Replies stop at an
-  hour boundary rather than producing out-of-range indexes.
+  twenty video slots, 4 MiB per object and the configured set budget (64 MiB
+  by default). Replies stop at an hour boundary rather than producing
+  out-of-range indexes.
 - Use opaque single-use tickets, fresh request times, a consistent profile,
   exact callback fields and explicit HTTP lengths. Reject ambiguous JSON,
   multipart fields, transfer encodings, authentication/cookie headers,
@@ -311,6 +321,11 @@ budget, expired windows and short bodies remain refusals. The separate
 [short audio edit](native-recording.md#evidence-and-camera-compatibility)
 also had to be resolved for playback. This does not explain every older HTTP
 counter or establish unattended operation.
+
+A separate instrumented H80x run confirmed six parts before the seventh
+upload exceeded the former 16 MiB aggregate limit. The receiver discarded
+the incomplete set. Offline playback of the confirmed prefix does not prove
+a complete camera event or a live callback with the new default.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

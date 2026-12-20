@@ -36,11 +36,19 @@ certificate = "/path/to/server-chain.pem"
 private_key = "/path/to/private-server-key.pem"
 directory = "/path/to/private-clips"
 keep = 20
+max_set_bytes = 67108864  # optional, 64 MiB by default
 trigger = "motion"
 event_types = ["motion"]
 match_seconds = 30
 idle_seconds = 10
 ```
+
+Set `max_set_bytes` at the TOML root or pass it to `NativeRecordingServer`
+in Python. The [per-set budget](native-upload.md#one-explicit-receive-window) covers
+up to 20 native parts of at most 4 MiB each. It accepts positive integers
+through 83,886,080 bytes (80 MiB). Use `16777216` for the former 16 MiB
+budget. Allow space for staging, optional diagnostic files and retained
+MP4s, plus memory for conversion. This is not a disk or process memory limit.
 
 The example requires a private owner-only TLS key file. The HTTPS listener
 uses the origin's port (443 if omitted); the camera must support that port.
@@ -183,9 +191,10 @@ all-day command. Retention cannot be turned on via TOML in this example.
 
 - The first qualifying set is copied **before conversion** under
   `diagnostic-media/` in the recording directory. It survives success,
-  a wrong key or a failed decode. It is limited to 20 parts and 16 MiB of
-  media, independent of MP4 pruning. Later sets cannot replace it. Starting
-  with retention enabled refuses an existing destination, including a symlink.
+  a wrong key or a failed decode. It uses the same 20-part and per-set byte
+  limits as intake, independent of MP4 pruning. Later sets cannot replace it.
+  Starting with retention enabled refuses an existing destination, including
+  a symlink.
 - The set needs the configured trigger, a timely close, no outstanding writes,
   at least two uploaded parts, exact confirmations for all of them and valid
   file, hash and header checks. Unmatched, incomplete or tampered inputs are

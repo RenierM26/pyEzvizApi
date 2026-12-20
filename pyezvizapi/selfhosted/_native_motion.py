@@ -12,11 +12,10 @@ from importlib.util import find_spec
 import logging
 import os
 from pathlib import Path
-import shutil
 import stat
 from typing import Literal
 
-from pyezvizapi.devices.camera_events import CameraEvent
+from pyezvizapi.devices.camera_events import CameraEvent, CameraEventType, validate_event_types
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming._native_parts import publish_at
 from pyezvizapi.streaming.media._clip_directory import ClipDirectory
@@ -34,21 +33,26 @@ Source = Literal["upload_request", "picture_request", "alarm_report", "native_re
 
 @dataclass(frozen=True, slots=True)
 class NativeMotionClip:
-    """Verified clear MP4. requested_at is local receipt time in UTC, not exposure."""
+    """Verified MP4; event_type labels the matched hint, not its physical content.
+
+    requested_at is local receipt time in UTC, not camera exposure time.
+    """
 
     path: Path = field(repr=False)
     requested_at: datetime
     source: Source
     info: NativeRecordingInfo
     end_reason: EndReason = "idle"
+    event_type: CameraEventType | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class NativeMotionConfig:
     """Opt in to repeated, bounded capture and publication of decrypted MP4s.
 
-    Motion mode requires a channel-1 indication near the first grant. The
-    alternate native_request mode accepts recordings without motion evidence.
+    Motion mode requires a selected channel-1 indication near the first grant.
+    event_types defaults to motion; person matching is a separate explicit opt-in.
+    The alternate native_request mode accepts recordings without event evidence.
     Neither grants permission to change a camera's recording configuration.
     retain_media separately opts into one private raw diagnostic set, even
     on a continuity or conversion failure. The owner must remove it manually.
@@ -59,12 +63,14 @@ class NativeMotionConfig:
     keep: int = 20
     retain_media: bool = False
     trigger: Literal["motion", "native_request"] = "motion"
+    event_types: frozenset[CameraEventType] = frozenset({"motion"})
     match_seconds: float = 30
     idle_seconds: float = 10
     on_clip: Callable[[NativeMotionClip], None] | None = field(default=None, repr=False)
     on_error: Callable[[str], None] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        validate_event_types(self.event_types)
         if not isinstance(self.directory, Path) or not self.directory.is_absolute():
             raise ValueError("Expected an absolute private recording directory")
         if not isinstance(self.media_key, (str, bytes)) or not self.media_key:
@@ -88,8 +94,8 @@ class NativeMotionConfig:
             raise ValueError("Expected an owner-only 0700 recording directory")
         if self.retain_media and os.path.lexists(path / _DIAGNOSTIC):
             raise FileExistsError("Diagnostic media destination already occupied")
-        if find_spec("av") is None or not shutil.which("ffmpeg", path=os.defpath):
-            raise RuntimeError("Install the streaming extra and system FFmpeg")
+        if find_spec("av") is None:
+            raise RuntimeError("Install the streaming extra for native recording")
 
 
 class _NativeStore(ClipDirectory):
@@ -134,9 +140,14 @@ class _NativeStore(ClipDirectory):
             raise PermissionError("Expected an owner-only 0700 recording directory")
 
     def convert(
-        self, source: Path, key: str | bytes, stamp: datetime, progress: _MediaProgress
+        self,
+        source: Path,
+        key: str | bytes,
+        stamp: datetime,
+        progress: _MediaProgress,
+        max_set_bytes: int,
     ) -> tuple[Path, NativeRecordingInfo]:
-        info, mp4 = _verified_mp4(source, key, progress)
+        info, mp4 = _verified_mp4(source, key, max_set_bytes, progress)
         self.check_directory()
         name, older = self._next(stamp.strftime("%Y%m%dT%H%M%SZ-"))
         publish_at(self._fd, name, mp4)
@@ -167,14 +178,16 @@ class Capture:
         self.source: Source | None = (
             "native_request" if config.trigger == "native_request" else None
         )
+        self.event_type: CameraEventType | None = None
         self.finish = finish
         self.end_reason: EndReason | None = None
         self.progress = _MediaProgress()
         self.timer: asyncio.TimerHandle | None = None
 
-    def match(self, when: float, source: Source) -> None:
+    def match(self, when: float, source: Source, *, event_type: CameraEventType = "motion") -> None:
         if self.source is None and abs(when - self.first) <= self.config.match_seconds:
             self.source = source
+            self.event_type = event_type
 
     def activity(self) -> None:
         self.last = asyncio.get_running_loop().time()
@@ -230,9 +243,16 @@ class Capture:
                 return None
             # The server shields this whole operation and drains it on stop.
             path, info = await asyncio.to_thread(
-                store.convert, source, self.config.media_key, self.requested_at, self.progress
+                store.convert,
+                source,
+                self.config.media_key,
+                self.requested_at,
+                self.progress,
+                self.window.max_set_bytes,
             )
-            return NativeMotionClip(path, self.requested_at, self.source, info, reason)
+            return NativeMotionClip(
+                path, self.requested_at, self.source, info, reason, event_type=self.event_type
+            )
 
 
 class MotionCoordinator:
@@ -247,6 +267,7 @@ class MotionCoordinator:
         self.resources = ExitStack()
         self.store = _NativeStore(config.directory, config.keep)
         self.hint: tuple[float, Source] | None = None
+        self._hint_type: CameraEventType = "motion"
         self.capture: Capture | None = None
         self.failed = False
         # Do not turn a retransmitted grant request into another recording.
@@ -265,26 +286,33 @@ class MotionCoordinator:
         if new_link:
             self.recent.clear()
         self.hint = None
+        self._hint_type = "motion"
         if self.capture is not None:
             self.capture.cancel()
             self.capture = None
 
     def observe(self, event: CameraEvent) -> None:
-        if event.channel != 1 or event.event_type != "motion" or event.source == "channel99":
+        if (
+            event.channel != 1
+            or event.event_type not in self.config.event_types
+            or event.source == "channel99"
+        ):
             return
         when = asyncio.get_running_loop().time()
         if self.capture is None:
             self.hint = (when, event.source)
+            self._hint_type = event.event_type
         else:
-            self.capture.match(when, event.source)
+            self.capture.match(when, event.source, event_type=event.event_type)
             self.capture.schedule()
 
     def activity(self, window: UploadWindow) -> None:
         if self.capture is None:
             self.capture = Capture(self.config, window, self.finish)
             if self.hint is not None:
-                self.capture.match(*self.hint)
+                self.capture.match(*self.hint, event_type=self._hint_type)
                 self.hint = None
+                self._hint_type = "motion"
         self.capture.activity()
 
     def error(self, reason: str, *, stage: str | None = None) -> None:

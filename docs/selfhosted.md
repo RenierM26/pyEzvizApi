@@ -69,6 +69,47 @@ Invalid reports leave the last valid snapshot unchanged. Disconnect makes it
 stale; a new authenticated connection clears it. This is device-reported
 configuration, not subscription status, upload permission, or proof of a clip.
 
+For **current-link evidence**, read a snapshot on the server event loop.
+This works on both `SelfHostedServer` and `NativeRecordingServer` with a
+camera policy or the settings trial profile. It sends nothing to the camera or
+the cloud and does not grant any permissions:
+
+```python
+seen = server.recording_observation(serial, channel=1, max_age=30)
+if not seen.connected:
+    print("No current camera connection")
+elif seen.reported_enabled is None:
+    print("Recording setting unknown")
+else:
+    print("Camera reported", "ON" if seen.reported_enabled else "OFF",
+          seen.report_age_seconds, "seconds ago")
+if seen.confirmed_part_age_seconds is not None:
+    print("Last confirmed video part:", seen.confirmed_part_age_seconds, "seconds ago")
+```
+
+- `max_age` is a positive finite number of seconds. Ages use the local monotonic
+  clock at receipt, not a camera timestamp. Read again to refresh the snapshot.
+  Evidence at or beyond the limit is absent. A report can itself be delayed:
+  receipt time is **not** the time the camera sampled its setting.
+- Only a valid `1002/10` Cloud report supplies a setting for channel 0 or 1.
+  A new sequence can refresh the same value without a change notification.
+  A retry of one of the last 32 report sequences neither refreshes nor replaces
+  a newer observation. If it conflicts with the **original report for that
+  sequence**, the setting becomes unknown. The historical `state()` view is unchanged.
+- Only the native receiver can report video activity, on channel 1. A matching
+  camera receipt for an accepted part is required. A request, HTTP success alone,
+  a picture, or a command acknowledgment is insufficient. This evidence survives
+  window closure on the same link; it proves neither the switch nor playback.
+- Disconnect, replacement, or sending the all-day command resets both observations.
+  Responses do not restore old values. A report received between send and reply
+  is still visible. Never use missing evidence as an automatic re-enable trigger.
+
+On the tested H80x, the vendor's device-level cloud storage read returned
+"not supported". The retained local exchanges included enable acknowledgments
+and actual video receipts but no independent Cloud switch report. An active
+CloudPlay getter is **not** established for this model; do not substitute the
+all-day video mode, the schedule request or the account's cached reading.
+
 The captured C1C command writes a flag **and an all-day plan**. To request that
 exact operation, grant `DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY` in a
 camera `DevicePolicy`, then explicitly call:
@@ -77,7 +118,7 @@ camera `DevicePolicy`, then explicitly call:
 # Only after an independently authorized device connection and baseline check:
 await server.set_cloud_recording_all_day(serial, True, timeout=10)
 # Wait for an independent report; acknowledgement alone does not update this.
-reported = server.state(serial).cloud_recording
+reported = server.recording_observation(serial, max_age=30).reported_enabled
 ```
 
 `False` requests OFF using the same plan. Both operations replace a custom
@@ -311,7 +352,7 @@ policy never authorizes arbitrary switch IDs.
 
 ## Passive camera events
 
-Pass a fast, synchronous `on_event` callback to receive motion observations on
+Pass a fast, synchronous `on_event` callback to receive typed camera observations on
 the server's event loop. Any camera preset or policy works, including an
 empty command policy. Plugs never emit camera events. For example, to react
 to **early indications only**, without enabling camera commands:
@@ -369,6 +410,90 @@ enable was acknowledged, but no ON report arrived; external recording flags
 were OFF after recovery. This verifies a provisional motion indication, not
 persistent enable, physical motion, an upload or end-to-end automatic recording.
 The opaque `cloudEnable` integer was not a 0/1 flag.
+
+### Person detection
+
+The exact H80x channel-1 `4103` and `20747` request forms with
+`SmartHumanDet` and integer `feature: 0` produce **`event_type="person"`**, not
+`"motion"`. Both are provisional and carry no exposure time or alarm reference.
+Unknown fields, nonzero or Boolean feature values, other channels and unknown
+event labels remain unsupported. The opaque `cloudEnable` integer is not a
+recording-state flag. Channel-99 normalization is unchanged.
+
+Passive callbacks need no picture permission and send no upload reply. The
+picture listener and native recorder both default to
+`event_types=frozenset({"motion"})`. Explicitly select
+`event_types=frozenset({"person"})`, or both types, to opt into person pictures
+or native event matching. An empty frozenset disables event selection. The LAN
+motion recorder and still example remain motion-only.
+
+**Experimental person pictures:** a selected `4103` may receive a `4104` that
+echoes `SmartHumanDet` and uses this receiver's existing server-assigned
+reference format. This is not a decoded vendor person-alarm ID convention.
+`20747` still receives no picture reply. A person JPEG must meet the existing
+multipart, encryption-label, size and baseline-image checks. Its normalized
+metadata must exactly bind the serial, channel, status, event type, timestamp
+and issued reference. An exact same-connection `4101` matching that
+validated pending JPEG releases the picture and its `person` report callback.
+The complete profile also supports the strict named receipt described below.
+Unsolicited person reports are not normalized from an assumed alarm-ID suffix.
+
+The reader accepts the compact person metadata or the observed complete neutral
+profile. In the complete profile, `customFlags` and `recordState` must be integer
+zero; `customInfo`, `customType`, `location` and `relationId` must be empty;
+`describe` must match `SmartHumanDet`; and `recordUrl` must be the issued
+reference plus `-2-1`. That field is a file reference, not a URL to fetch.
+Partial, unknown or non-neutral extensions are rejected before decryption.
+Both profiles keep the same ticket, connection, deadline and DAS-report checks.
+Only an explicitly configured image credential is tried; no fallback key
+selection or credential update occurs.
+
+**H80x named receipt:** only after a full-profile person JPEG validates, the
+same connection may confirm it on the exact device-specific topic
+`/iot/<serial>/global/1-global/model/event/report/IntelligentTag/IntelligentTag`.
+Its observed envelope contains only integer `Seq`, not the numeric route's
+`MsgType`/`CmdVer` fields. The exact body requires one `human` tag, the current
+file ID, the validated image checksum, the issued bucket/cloud/lifecycle values
+and `crypt: 1`. The neutral service fields and local storage profile must match;
+unknown fields, non-neutral extensions and malformed timestamps are refused.
+The storage identifier is bounded opaque text, never a path or URL to fetch.
+Camera wall time must lie within the declared, at-most-one-minute tag interval;
+its offset-bearing timestamps must agree. This is not a measured motion interval.
+
+The existing 12-second upload and 30-second report deadlines are unchanged.
+No pending JPEG, compact metadata, an expired/replaced connection, a mismatched
+file or a changed checksum means no callback. A valid named receipt consumes
+the pending picture once and emits the existing `alarm_report`-source event
+using the JPEG's camera timestamp and issued reference. It is not translated
+into a fabricated `4101`. Unsolicited named tags do not become passive person
+events, modify settings, or authorize uploads. `4105` alone is not confirmation.
+
+The request fields and full image metadata were observed on an authenticated
+H80x local connection. An initial HTTP rejection remains preserved. A later
+picture-only run, with no recording or schedule writes, accepted a real full-profile
+upload with HTTP 200. The camera sent the matching named receipt 0.7 seconds
+later, but that older server did not dispatch it. The new handler's offline replay
+of the sealed image/receipt pair verified the exact issued grant and checksum,
+rejected a duplicate, and independently decoded the 1280 × 720 JPEG. Generated
+peers exercise the complete callback path over TLS 1.2 and 1.3.
+
+A subsequent attended test used the public combined receiver on one authenticated
+H80x connection. It delivered one confirmed `person` picture through the named
+receipt handler and the public `on_picture` callback: **1280 × 720**, **282,667
+JPEG bytes**, independently decoded. No fabricated `4101` was used. Four native
+video parts were also accepted and exactly confirmed, but no verified video clip
+callback completed during that bounded run. This qualifies the picture callback,
+not automatic H80x person-to-clip recording.
+[Earlier retained native A/V playback](native-recording.md#evidence-and-camera-compatibility)
+is verified separately and does not fill the combined run's video gap.
+
+To use pictures alongside native video, the
+[combined public receiver](native-motion.md#pictures-and-video-on-one-connection)
+accepts an explicit picture listener and independent image credential on
+`NativeRecordingServer`. The picture permission and person selection must
+still be granted separately. Generated peers verify both callbacks together;
+the physical test above verifies the picture callback only. See the
+[combined result and remaining limits](native-motion.md#pictures-and-video-on-one-connection).
 
 ### Local motion and notification cooldown
 

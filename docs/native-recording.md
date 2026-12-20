@@ -14,8 +14,9 @@ MP4 retention automatically, use the [native motion recorder](native-motion.md).
 ## Check a recording before saving it
 
 Install the SDK's `streaming` extra (PyAV 19) for conversion. Use Linux with
-memfd, `/proc` and system FFmpeg with HEVC and AAC support in the default OS
-executable path. Inspection alone requires neither PyAV nor FFmpeg.
+memfd and `/proc`. PyAV's linked FFmpeg libraries must support HEVC and AAC;
+conversion does not launch a system FFmpeg executable. Inspection alone
+requires neither PyAV nor FFmpeg.
 
 Run the synchronous worker **after the set is closed**, outside the receiver's
 event loop. Use trusted parent directories and a resource-limited process.
@@ -50,6 +51,12 @@ a one-sample tolerance. No padding or gap repair is applied.
 The worker rechecks the input during conversion. It copies compressed tracks
 without re-encoding and places the MP4 index at the front. Before publishing,
 it compares decoded pixels, mono samples, dimensions and keyframe positions.
+The worker decodes the source once, copies packets in timestamp order without
+queuing the entire set, then independently decodes the resulting MP4.
+Every source access unit comes from complete, length-delimited PES packets;
+untimed video continuations remain attached to their original timed unit.
+The generic program-stream reader supplies codec parameters, not source
+packet admission. A packet cannot silently disappear during stream copy.
 Relative video timing must match exactly; audio timing may round by at most
 one sample, relative to the same first picture.
 
@@ -74,6 +81,14 @@ reports and close the set. Checksums protect against accidental changes; they
 do not authenticate a manifest supplied by an arbitrary sender. Do not move
 or change the set while it is being read.
 
+Both `inspect_native_recording()` and `record_native_clip()` accept the
+keyword `max_set_bytes`. Use the same positive integer as the receiver
+(default **64 MiB**, maximum 80 MiB). This is a local policy, never read
+from the manifest. For example, `inspect_native_recording(closed_set,
+max_set_bytes=16 * 1024**2)` enforces the former 16 MiB limit.
+The MP4 must be smaller than the validated program stream plus 2 MiB of
+container overhead. Allow additional memory for working copies and decoding.
+
 - A private directory (`0700`) contains only `manifest.json` (up to 32 KiB)
   and the listed files. All are regular, owner-only files (`0600`, one link).
 - The manifest has `schema: 1`, `status: "matched-objects"`,
@@ -82,18 +97,24 @@ or change the set while it is being read.
   full event coverage.
 - Each object has `file`, `size`, lowercase `sha256`, `report: true` and
   `offset_ms`. Use 2–20 consecutive `part-NNNNNNNNNNNN.bin` names (12 decimal
-  digits), up to 4 MiB each and 16 MiB in total. Offsets start at zero.
+  digits), up to 4 MiB each, within the configured total including all
+  inline headers. Offsets start at zero.
   The second offset is 1–5 whole seconds; subsequent steps are five seconds.
   The span ends 0–4 whole seconds after the last offset. A zero final span
   represents one inclusive time label, not empty media. These labels do not
   set the playback clock or prove decoded duration.
 - Each part has the same parsed 40-byte IMKH media description followed by
   complete length-delimited MPEG program-stream packets. The supported profile
-  is HEVC up to 1920 × 1080 and mono 16 kHz AAC-LC: a timed picture with
+  is HEVC up to 3840 × 2160 and mono 16 kHz AAC-LC: a timed picture with
   optional untimed continuations and one ADTS frame with a seven-byte header
-  per audio packet. The first picture of the **set** must be a keyframe.
+  per audio packet. The set begins with a program-stream pack; later parts may
+  begin on a complete supported audio or video PES packet boundary. No prefix
+  scanning, byte skipping or packet repair is performed. The first picture of
+  the **set** must be a keyframe.
 - Track timestamps must increase within 101 seconds, up to 3,200 points per
-  track and 40,000 packet records. No wraparound or reordering is supported.
+  track and 40,000 packet records. Each decode also has the previous aggregate
+  video-work limit of 3,200 full-HD frames: at 4K this permits at most 800 frames.
+  No wraparound or reordering is supported.
 
 ## Evidence and camera compatibility
 
@@ -106,6 +127,35 @@ five parts and a timing gap, not private footage. Inclusive first/last-label
 regressions include a one-second second offset and a zero final label span.
 A later attended run independently obtained five newly confirmed uploads,
 but playback of that new set was not verified; see the [receiver evidence](native-upload.md#evidence-and-limits).
+
+The 4K and PES-boundary extensions have generated-media regressions. A retained
+H80x set contains six exactly confirmed objects, 449 video pictures and 467
+mono AAC frames over a 29.88-second first-to-last video timestamp span. The
+initial generic program-stream conversion omitted three complete video units
+and failed strict reference-frame decoding. The packet-preserving reader
+verified every source and output frame, pixel, sample, timestamp and keyframe
+position at 3840 × 2160, without re-encoding or changing crypto. The 68 ms
+audio offset was preserved. This is offline playback of that receiver-confirmed
+set, not a fresh trial or proof of automatic person-triggered recording.
+
+A separate four-part H80x set exposed a short audio edit: AAC starts 31 ms
+after video. A flat MP4 could trim the last decoded block to 528 instead of
+1,024 samples. For a positive offset shorter than one AAC block (64 ms),
+the worker writes a fragmented MP4 with a delayed initialization header and
+explicit AAC-LC configuration. It copies the compressed audio without the
+validated ADTS wrappers. Other offsets retain the ordinary fast-start layout.
+No timestamps are shifted to hide the offset, and verification still requires
+every decoded sample. Offline replay verified all 298 4K HEVC frames and 311
+AAC blocks, a 19.8-second first-to-last video timestamp span and the original
+31 ms offset. Independent FFmpeg decoding also passed.
+
+The original picture rejection is preserved separately. A later picture-only
+run accepted a real JPEG with HTTP 200 and captured its matching named receipt.
+The [person-picture handler](selfhosted.md#person-detection) verifies that sealed
+pair offline and later delivered a confirmed JPEG on hardware. See the
+[combined test and replay limits](native-motion.md#h80x-exchange-and-replay-checks).
+A remuxed candidate remains unverified when either track fails; the worker
+never drops a failing track or repairs missing references to publish it.
 
 **Air Husky:** the earlier [H.264 LAN recording](motion-clips.md#evidence)
 and [alarm JPEG tests](selfhosted.md#original-alarm-picture-air-husky-hardware-test)

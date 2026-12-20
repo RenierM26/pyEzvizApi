@@ -19,6 +19,7 @@ import sys
 import zlib
 
 from pyezvizapi.devices.camera_events import CameraEvent
+from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES, validate_max_set_bytes
 
 from . import codec
 from ._native_motion import MotionCoordinator, NativeMotionConfig
@@ -35,6 +36,7 @@ from ._native_upload import (
     check,
     validate_origin,
 )
+from ._picture_http import AlarmPictureListener
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._session import Connection, Session
 from ._upload_http import HEADER_LIMIT, multipart_headers
@@ -68,6 +70,9 @@ _FAILURE_STAGES = frozenset(
 
 
 _REQUESTS_PER_CONNECTION = 24
+_IDLE_SECONDS = 6.0
+_REQUEST_SECONDS = 20.0
+_READ_CHUNK = 64 * 1024
 
 
 @dataclass(slots=True)
@@ -103,9 +108,13 @@ class NativeRecordingServer(SelfHostedServer):
     server with the default motion=None does not admit media: call
     open_native_recording on an authenticated connection and finish before
     the 60-second expiry.
-    Each call opens at most one 16 MiB set. For automatic capture and private
-    MP4 publication instead, explicitly supply a NativeMotionConfig.
-    C1C ECDH compatibility is a separate explicit opt-in.
+    max_set_bytes limits each manual or automatic set (default 64 MiB, maximum
+    80 MiB). For automatic capture and private MP4 publication, explicitly
+    supply a NativeMotionConfig.
+    C1C ECDH compatibility is a separate explicit opt-in. Original alarm pictures
+    on the same authenticated link additionally require alarm_pictures, a separate
+    image_password and the RECEIVE_ALARM_PICTURES capability. The picture listener
+    keeps its own TLS/proxy, event-selection, ticket and receipt contracts.
     """
 
     def __init__(  # noqa: PLR0913 - explicit keyword-only security boundaries
@@ -126,6 +135,9 @@ class NativeRecordingServer(SelfHostedServer):
         on_event: Callable[[CameraEvent], None] | None = None,
         on_update: Callable[[str], None] | None = None,
         motion: NativeMotionConfig | None = None,
+        max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
+        alarm_pictures: AlarmPictureListener | None = None,
+        image_password: str | None = None,
     ) -> None:
         if not sys.platform.startswith("linux"):
             raise ValueError("Native recording reception currently requires Linux")
@@ -144,8 +156,13 @@ class NativeRecordingServer(SelfHostedServer):
         if not isinstance(policy, DevicePolicy) or policy.category is not DeviceCategory.CAMERA:
             raise ValueError("Native reception requires an explicit camera policy")
         policy.require(DeviceCapability.RECEIVE_NATIVE_RECORDINGS)
+        if alarm_pictures is not None:
+            if not isinstance(alarm_pictures, AlarmPictureListener):
+                raise ValueError("Expected an alarm picture listener")
+            policy.require(DeviceCapability.RECEIVE_ALARM_PICTURES)
         # Validate the origin before binding or creating any storage.
         validate_origin(upload_origin)
+        self._max_set_bytes = validate_max_set_bytes(max_set_bytes)
         self._serial = subserial
         self._peer = ip_address(peer_address)
         self._origin = upload_origin
@@ -182,6 +199,8 @@ class NativeRecordingServer(SelfHostedServer):
             on_connection=on_connection,
             on_event=observe if self._motion else on_event,
             on_update=on_update,
+            alarm_pictures=alarm_pictures,
+            image_passwords={subserial: image_password} if image_password is not None else None,
         )
 
     async def start(self) -> None:
@@ -250,7 +269,7 @@ class NativeRecordingServer(SelfHostedServer):
         """Explicitly open one 60-second window on the current authenticated link.
 
         parent must be an existing owner-only directory. At most seven slots per
-        reply, four grants, twenty slots and 16 MiB can be admitted. No camera
+        reply, four grants, twenty slots and max_set_bytes can be admitted. No camera
         command is sent. The supported receive profile is five-second inline IMKH.
         """
         if self._motion:
@@ -282,6 +301,7 @@ class NativeRecordingServer(SelfHostedServer):
             session.device_id,
             self._origin,
             recent=self._motion.recent if self._motion else (),
+            max_set_bytes=self._max_set_bytes,
         )
         if self._motion is None:
             _ = window.private
@@ -446,6 +466,9 @@ class NativeRecordingServer(SelfHostedServer):
             window = self._active()
             replay = publish.sequence in window.sequences
             answer = window.handle(publish)
+            if publish.topic == REPORT and session.connection is not None:
+                # handle() has matched this receipt to a committed part.
+                session.connection.recording.confirm_part()
         except Refuse:
             if opening:
                 # No ticket or disk allocation yet. Preserve any valid motion hint.
@@ -498,23 +521,32 @@ class NativeRecordingServer(SelfHostedServer):
     async def _receive_part(
         self, reader: asyncio.StreamReader, window: UploadWindow, progress: _RequestProgress
     ) -> None:
-        head = await reader.readuntil(b"\r\n\r\n")
-        boundary, size = multipart_headers(head, window.authority)
-        check(size <= MAX_FORM_BYTES, "HTTP size")
-        prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
-        check(size > len(prefix) + 29, "HTTP form")
-        progress.stage = "ticket"
-        field = await reader.readexactly(len(prefix) + 29)
-        check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
-        window.lookup(field[len(prefix) : -2].decode("ascii"))
+        # Headers and the complete ticket share the original short timeout.
+        async with asyncio.timeout(_IDLE_SECONDS):
+            head = await reader.readuntil(b"\r\n\r\n")
+            boundary, size = multipart_headers(head, window.authority)
+            check(size <= MAX_FORM_BYTES, "HTTP size")
+            prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
+            check(size > len(prefix) + 29, "HTTP form")
+            progress.stage = "ticket"
+            field = await reader.readexactly(len(prefix) + 29)
+            check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
+            window.lookup(field[len(prefix) : -2].decode("ascii"))
         progress.stage = "upload"
         window.incoming += 1
         if self._motion:
             self._motion.activity(window)
         try:
-            rest = await reader.readexactly(size - len(field))
+            # A large, continuously progressing upload can exceed six seconds.
+            # Refresh only the idle timer, never the request or window deadline.
+            body = bytearray(field)
+            while len(body) < size:
+                async with asyncio.timeout(_IDLE_SECONDS):
+                    chunk = await reader.read(min(_READ_CHUNK, size - len(body)))
+                check(bool(chunk), "short native upload")
+                body.extend(chunk)
             check(window is self._active(), "native connection changed")
-            await window.ingest(field + rest, boundary)
+            await window.ingest(bytes(body), boundary)
             check(window is self._active(), "native connection changed")
         except BaseException:
             if self._motion and self._window is window:
@@ -548,7 +580,8 @@ class NativeRecordingServer(SelfHostedServer):
                 progress = _RequestProgress()
                 try:
                     window = self._active()
-                    async with asyncio.timeout(6):
+                    remaining = window.deadline - window.clock()
+                    async with asyncio.timeout(min(_REQUEST_SECONDS, remaining)):
                         await self._receive_part(reader, window, progress)
                 except (
                     ValueError,

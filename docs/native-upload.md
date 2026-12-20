@@ -93,6 +93,15 @@ async def receive_one(
         await server.stop()
 ```
 
+The optional `max_set_bytes` keyword on `NativeRecordingServer` limits the
+combined size of the native objects in **each** manual or automatic window.
+The default is **64 MiB** (67,108,864 bytes). Supply a positive integer up to
+80 MiB (20 × 4 MiB); for the previous budget use `max_set_bytes=16 * 1024**2`.
+This includes each inline header, not multipart framing or the manifest.
+Committed objects and concurrent writes share the same budget. Neither the
+camera nor the manifest can increase it. Use the same value when opening a
+retained set with the [offline worker](native-recording.md#receiver-handoff).
+
 Port 443 may require an operator-managed service permission. Do not run the
 whole application as root just to bind it. An explicitly configured alternate
 port must also appear in the origin and be supported by the camera.
@@ -138,7 +147,7 @@ are included. No new logging or remote reporting is enabled.
 | `upload` | Body transfer, object validation or storage after the initial ticket lookup. |
 | `continuity`, `seal` | First slot or consecutive labels, versus other set validation (including integrity and expiry). |
 | `manifest`, `timeline` | Reopening the sealed parts, versus parsing the packet layout and clocks. |
-| `decrypt`, `remux`, `decode` | Media transform, FFmpeg stream copy, or decoded source/output and timing verification. |
+| `decrypt`, `remux`, `decode` | Media transform, exact PES access-unit copy, or decoded source/output and timing verification. |
 | `incomplete`, `stopped` | An incomplete automatic set, or automatic admission halted on an internal or storage error. |
 
 These are not counts of lost clips. A single failed upload can also make a
@@ -156,14 +165,31 @@ It is off by default. Manual retention still requires a contiguous set.
 - Accept only the enrolled camera's authenticated `3000/20751` requests and
   exact `3000/20753` confirmations with the supported envelope and channel 1.
   Grant replies retain the camera's compressed/base64 `3000/20752` format.
+- Support either the original ten-field destination query or the observed
+  H80x twelve-field variant with both `requestMode` and `feature` present as
+  integer zero. Partial extensions, booleans, nonzero values and unknown fields
+  are refused. These fields are not recording-state or motion indicators.
+  The same identity, time, envelope, profile, replay and resource limits apply.
+  A window cannot switch between the two query profiles. Extended grants require
+  confirmations with integer `requestMode: 0`; legacy grants reject that field.
+  The existing optional string `seclabels` remains supported. Partial, nonzero,
+  Boolean and unrelated report extensions are refused before exact receipt
+  matching. HTTP success still cannot replace a matching confirmation.
 - Limit one window to 60 seconds, four grants, seven video slots per grant,
-  twenty video slots, 4 MiB per object and 16 MiB total. Replies stop at an
-  hour boundary rather than producing out-of-range indexes.
+  twenty video slots, 4 MiB per object and the configured set budget (64 MiB
+  by default). Replies stop at an hour boundary rather than producing
+  out-of-range indexes.
 - Use opaque single-use tickets, fresh request times, a consistent profile,
   exact callback fields and explicit HTTP lengths. Reject ambiguous JSON,
   multipart fields, transfer encodings, authentication/cookie headers,
   unsupported paths and foreign peers. At most two HTTPS clients are served
-  concurrently, with bounded request time and keepalive counts.
+  concurrently, with up to 24 requests per connection.
+- Headers and the complete first ticket field share a six-second deadline.
+  Only after a valid ticket lookup may a native body keep progressing for
+  longer. Each read must return data within six seconds. The whole request,
+  including admission, body validation and storage, has a 20-second limit
+  or the remaining window time, whichever is shorter. Progress never renews
+  a grant or extends the recording window. This does not change JPEG deadlines.
 - An identical request sequence can replay its original reply. A different
   request under that sequence is refused. A new overlapping request can skip
   only its already-confirmed prefix; it cannot overwrite a pending, busy or
@@ -188,6 +214,19 @@ Process a retained set **outside the receiver event loop**, using the
 [offline worker](native-recording.md). First inspect it without a key, then
 supply the recording-time media key privately if conversion is authorized.
 No key is inferred from a label or saved beside the recording.
+
+## Combined original pictures and native uploads
+
+`NativeRecordingServer` also accepts `alarm_pictures` and an independent
+`image_password`. Add `RECEIVE_ALARM_PICTURES` to the explicit native camera
+policy and configure the existing `AlarmPictureListener`; its callback, event
+selection, TLS/proxy rules and exact JPEG confirmation are unchanged. The two
+upload paths share one authenticated device connection, not tickets, credentials
+or permission grants. Closing or replacing the connection retires both paths.
+Omitting these options preserves the native-only defaults.
+
+See [combined configuration and example](native-motion.md#pictures-and-video-on-one-connection).
+No recording enable, account operation or network configuration is implicit.
 
 ## Standalone C1C authentication adapter
 
@@ -239,6 +278,54 @@ HTTP-header bytes from malformed HTTP requests. Six new-sequence repeats of an
 already granted set remained rejected. These observations do not identify the
 cause of an earlier incomplete run with only broad counters, and no parsing,
 replay, expiry, continuity or media-verification rule was relaxed.
+
+A separate H80x control-only trial authenticated to the normal local SDK endpoint
+and supplied a twelve-field `20751` query with `requestMode: 0` and `feature: 0`.
+It opened no upload listeners and issued no upload grants. In a later bounded
+trial, the query-extension candidate admitted three video parts (6,053,008 bytes).
+All three camera confirmations included `requestMode: 0` and were rejected by
+that candidate's older exact receipt shape, so no native set or playable clip was
+verified. The camera also requested `SmartHumanDet` pictures with `feature: 0`;
+no JPEG upload was accepted. Control logging hit its 128-record safety cap, so
+that trace's tail is incomplete. Media was discarded and ordinary service restored.
+
+The extended request/receipt pair is covered by generated HEVC/AAC uploads,
+exact confirmations and playback over TLS 1.2 and 1.3. A later owner-approved
+retained H80x trial exactly confirmed six parts (15,927,668 bytes). The
+[packet-preserving offline reader](native-recording.md#evidence-and-camera-compatibility)
+verified 449 video frames at 3840 × 2160 and 467 mono AAC frames with exact
+content and relative timing. This does not change the discarded earlier result
+or establish unattended capture or automatic person-to-clip matching.
+
+The retained trial's picture upload was rejected at metadata binding before
+decryption; that failed result remains preserved. A later picture-only window
+accepted a full-profile H80x JPEG with HTTP 200 and captured a matching named
+receipt instead of `4101`. [Person-picture support](selfhosted.md#person-detection)
+replays the sealed pair and tests its callback path with generated peers. A
+subsequent combined public-SDK test also delivered a confirmed 1280 × 720 person
+JPEG through the actual hardware callback and the named receipt. That same
+connection accepted and exactly confirmed four native video parts (10,880,572
+bytes), but no verified clip callback completed. The private controller's
+callback-only A/V export retained no video inputs from that run, so its video
+result cannot be replayed offline. See the
+[combined qualification](native-motion.md#pictures-and-video-on-one-connection).
+A local enable acknowledgment alone does not prove recording state or a successful
+upload, and confirmed parts alone do not prove a playable automatic recording.
+
+In a later instrumented H80x run, one valid native part took 7.37 seconds
+to transfer with no observed read gap over 60 ms. A six-second **total**
+timeout can therefore lose valid footage. Replaying the four confirmed inputs
+with fresh grants and comparable pacing reproduced the old second-part cutoff.
+The bounded progress policy accepted all four, while stalls, trickles over
+budget, expired windows and short bodies remain refusals. The separate
+[short audio edit](native-recording.md#evidence-and-camera-compatibility)
+also had to be resolved for playback. This does not explain every older HTTP
+counter or establish unattended operation.
+
+A separate instrumented H80x run confirmed six parts before the seventh
+upload exceeded the former 16 MiB aggregate limit. The receiver discarded
+the incomplete set. Offline playback of the confirmed prefix does not prove
+a complete camera event or a live callback with the new default.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

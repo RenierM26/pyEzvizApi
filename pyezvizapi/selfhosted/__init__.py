@@ -2,6 +2,7 @@
 
 from pyezvizapi.devices.camera_events import CameraEvent
 
+from ._cloud_recording import RecordingObservation
 from ._native_motion import NativeMotionClip, NativeMotionConfig
 from ._picture_http import AlarmPictureListener
 from ._pictures import AlarmPicture
@@ -41,5 +42,6 @@ __all__ = [
     "NativeMotionConfig",
     "NativeRecordingServer",
     "NativeUploadStatus",
+    "RecordingObservation",
     "SelfHostedServer",
 ]

@@ -1011,3 +1011,49 @@ def test_check_fails_without_media_support_before_binding(folder, contexts, monk
     with pytest.raises(RuntimeError, match="streaming extra"):
         asyncio.run(server.start())
     assert not server._servers and not list(folder.iterdir())
+
+
+@pytest.mark.parametrize(("operation", "stage"), [("_source", "remux"), ("verify", "decode")])
+def test_codec_error_rejects_only_the_current_capture(
+    folder, contexts, movie, monkeypatch, caplog, operation, stage
+):
+    av = pytest.importorskip("av")
+    client, tls = contexts
+    done: list[NativeMotionClip] = []
+    errors: list[str] = []
+
+    def unsupported(*_args):
+        raise av.error.PatchWelcomeError(1163346256, "private codec detail")
+
+    async def run():
+        settings = config(folder, trigger="native_request", on_clip=done.append, on_error=errors.append)
+        async with running(tls, settings) as (server, peer):
+            with monkeypatch.context() as patch:
+                patch.setattr(worker.av, operation, unsupported)
+                await upload(server, peer, client, movie)
+                await drained(server)
+            assert errors == ["rejected"] and server.native_failure_counts() == {stage: 1}
+            assert not done and not list(folder.glob("*.mp4"))
+            assert not server._motion.failed and "private codec detail" not in caplog.text
+            await upload(server, peer, client, movie)
+            await drained(server)
+            assert errors == ["rejected"] and len(done) == 1 and done[0].path.is_file()
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+
+
+def test_automatic_recording_uses_pyav_without_ffmpeg_cli(folder, contexts, movie, monkeypatch):
+    # The movie fixture uses the CLI to generate test inputs, not for recording.
+    monkeypatch.setenv("PATH", str(folder))
+    monkeypatch.setattr(os, "defpath", str(folder))
+    client, tls = contexts
+    done: list[NativeMotionClip] = []
+
+    async def run():
+        settings = config(folder, trigger="native_request", on_clip=done.append)
+        async with running(tls, settings) as (server, peer):
+            await upload(server, peer, client, movie)
+            await drained(server)
+            assert len(done) == 1 and done[0].info.verified_size == (160, 128)
+
+    asyncio.run(asyncio.wait_for(run(), 10))

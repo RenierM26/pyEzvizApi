@@ -22,13 +22,18 @@ import time
 from urllib.parse import urlsplit
 
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming._native_parts import MAX_PART, MAX_PARTS, MAX_SET
+from pyezvizapi.streaming._native_parts import (
+    DEFAULT_MAX_SET_BYTES,
+    MAX_PART,
+    MAX_PARTS,
+    validate_max_set_bytes,
+)
 from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
 
 HEADER = -1
 # The offline consumer must be able to read every size the receiver admits.
 OBJECT = MAX_PART
-TOTAL = MAX_SET
+TOTAL = DEFAULT_MAX_SET_BYTES
 MAX_FORM_BYTES = OBJECT + 8192
 TTL = 60
 MAX_SLOTS = MAX_PARTS
@@ -61,6 +66,7 @@ REQUEST = {
     "channel",
     "tzoffset",
 }
+REQUEST_EXTENSION = {"requestMode", "feature"}
 
 
 class Refuse(ValueError):
@@ -110,6 +116,15 @@ def encode(obj):
 
 def integer(value):
     return type(value) is int and -(2**52) < value < 2**52
+
+
+def request_shape(data):
+    """Accept only the original query or its observed all-zero extension."""
+    fields = set(data)
+    return fields == REQUEST or (
+        fields == REQUEST | REQUEST_EXTENSION
+        and all(integer(data[k]) and data[k] == 0 for k in REQUEST_EXTENSION)
+    )
 
 
 def safevalue(value):
@@ -240,7 +255,9 @@ class UploadWindow:
         clock=time.monotonic,
         wall=time.time,
         recent=(),
+        max_set_bytes=TOTAL,
     ):
+        self.max_set_bytes: int = validate_max_set_bytes(max_set_bytes)
         self.parent = private_dir(parent)
         u = validate_origin(endpoint)
         check(re.fullmatch("[A-Za-z0-9]{9}", serial) and len(device_id) == 32, "enrollment")
@@ -256,6 +273,7 @@ class UploadWindow:
         self.slots = {}
         self.sequences = {}
         self.profile = None
+        self._extended_request: bool | None = None
         self.incoming = 0
         self.reserved = self.committed = 0
         self.closed = False
@@ -274,7 +292,7 @@ class UploadWindow:
 
     def request(self, seq, d):
         self.active()
-        check(integer(seq) and 0 < seq < 2**31 and (set(d) == REQUEST), "request shape")
+        check(integer(seq) and 0 < seq < 2**31 and request_shape(d), "request shape")
         check(all(integer(d[k]) for k in REQUEST - {"devId", "checksum"}), "number")
         check(safevalue(d["devId"]) and safevalue(d["checksum"]), "string")
         check(
@@ -309,7 +327,12 @@ class UploadWindow:
             "limit",
         )
         profile = (d["devId"], d["storageMode"], size, d["tzoffset"])
-        check(self.profile is None or self.profile == profile, "profile")
+        extended = d.keys() >= REQUEST_EXTENSION
+        check(
+            (self.profile is None or self.profile == profile)
+            and (self._extended_request is None or self._extended_request == extended),
+            "profile",
+        )
         count = min(count, GRANT_SLOTS)
         first = d["requestTime"] // (size * 1000)
         per_hour = 3600 // size
@@ -336,6 +359,7 @@ class UploadWindow:
         )
         count = end - first
         self.profile = profile
+        self._extended_request = extended
 
         def dest(k):
             if k not in self.slots:
@@ -419,7 +443,7 @@ class UploadWindow:
         slot = self.lookup(token)
         self.validate(slot, meta)
         inline_header(blob)
-        check(self.committed + self.reserved + len(blob) <= TOTAL, "budget")
+        check(self.committed + self.reserved + len(blob) <= self.max_set_bytes, "budget")
         self.reserved += len(blob)
         slot.busy = True
         path = self.private / self.name(slot)
@@ -454,11 +478,16 @@ class UploadWindow:
             and (len(self.sequences) < 32),
             "report",
         )
+        fields = set(CALLBACK) | {"devid", "channel", "cloudtype", "extjson"}
+        if self._extended_request:
+            fields.add("requestMode")
         check(
-            set(d) - {"seclabels"} == set(CALLBACK) | {"devid", "channel", "cloudtype", "extjson"}
+            set(d) - {"seclabels"} == fields
             and ("seclabels" not in d or type(d["seclabels"]) is str),
             "report shape",
         )
+        if self._extended_request:
+            check(integer(d["requestMode"]) and d["requestMode"] == 0, "report mode")
         check(all(integer(d[k]) for k in NUMERIC | {"channel", "cloudtype"}), "report number")
         if self.profile is None:
             raise Refuse("profile")
@@ -565,7 +594,7 @@ class UploadWindow:
             raise DiscontinuousSet(issue)
         check(all(s.meta["crypt"] == slots[0].meta["crypt"] for s in slots), "inline metadata")
         check(
-            sum(s.meta["filesize"] for s in slots) == self.committed
+            sum(s.meta["filesize"] for s in slots) == self.committed <= self.max_set_bytes
             and {p.name for p in self.private.iterdir()} == {self.name(s) for s in slots},
             "object set",
         )

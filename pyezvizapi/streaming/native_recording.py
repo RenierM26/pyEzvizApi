@@ -5,13 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
-import subprocess
 import sys
 from typing import Literal
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming import _native_av as av
-from pyezvizapi.streaming._native_parts import publish, read_parts
+from pyezvizapi.streaming._native_parts import (
+    DEFAULT_MAX_SET_BYTES,
+    publish,
+    read_parts,
+    validate_max_set_bytes,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,56 +58,79 @@ class _MediaProgress:
     stage: Literal["manifest", "timeline", "decrypt", "remux", "decode"] = "manifest"
 
 
-def _load(source: Path, progress: _MediaProgress) -> tuple[list[bytes], av.Timeline]:
+def _load(
+    source: Path, progress: _MediaProgress, max_set_bytes: int
+) -> tuple[list[bytes], av.Timeline]:
+    validate_max_set_bytes(max_set_bytes)
     if not sys.platform.startswith("linux"):
         raise PyEzvizError("Native recording currently requires Linux")
     try:
-        parts = read_parts(source)
+        parts = read_parts(source, max_set_bytes)
         progress.stage = "timeline"
         return parts, av.timeline(parts)
     except (OSError, ValueError, TypeError, RecursionError):
         raise PyEzvizError("Cannot read the confirmed native recording") from None
 
 
-def inspect_native_recording(source: Path) -> NativeRecordingInfo:
+def inspect_native_recording(
+    source: Path, *, max_set_bytes: int = DEFAULT_MAX_SET_BYTES
+) -> NativeRecordingInfo:
     """Validate an owner-private, sealed manifest and packet layout without a key.
 
     No decoding or output occurs. Counts are timestamps, not verified pictures.
     The local receiver must already have confirmed the reports; hashes in a
     manifest do not authenticate an arbitrary producer.
+    max_set_bytes limits all native parts together (64 MiB by default).
     """
-    parts, time = _load(source, _MediaProgress())
+    parts, time = _load(source, _MediaProgress(), max_set_bytes)
     return _info(len(parts), time)
 
 
 def _verified_mp4(
-    source: Path, media_key: str | bytes, progress: _MediaProgress | None = None
+    source: Path,
+    media_key: str | bytes,
+    max_set_bytes: int,
+    progress: _MediaProgress | None = None,
 ) -> tuple[NativeRecordingInfo, bytes]:
     """Shared in-memory conversion. Only the caller owns publication and retention."""
     progress = progress or _MediaProgress()
-    parts, time = _load(source, progress)
+    parts, time = _load(source, progress, max_set_bytes)
+    count = len(parts)
+    raw = b"".join(parts)
+    del parts
     try:
-        progress.stage = "decrypt"
-        clear = av.clear_stream(b"".join(parts), time, media_key)
-        progress.stage = "remux"
-        mp4 = av.remux(clear)
-        progress.stage = "decode"
-        size = av.verify(clear, mp4, time)
+        from av.error import FFmpegError  # noqa: PLC0415 - optional streaming dependency
     except ImportError:
         raise PyEzvizError("Install the streaming extra for native recording") from None
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError, OverflowError):
+    try:
+        progress.stage = "decrypt"
+        clear = av.clear_stream(raw, time, media_key)
+        del raw
+        progress.stage = "remux"
+        prepared = av.prepare(clear)
+        mp4 = av.remux(prepared)
+        progress.stage = "decode"
+        size = av.verify(prepared, mp4, time)
+    except (FFmpegError, ImportError, OSError, ValueError, RuntimeError, EOFError, OverflowError):
+        # Unsupported PyAV features need not inherit OSError or ValueError.
+        # Reject this clip without stopping the automatic receiver.
         raise PyEzvizError("Cannot convert or verify the native recording") from None
-    return _info(len(parts), time, size, len(mp4)), mp4
+    return _info(count, time, size, len(mp4)), mp4
 
 
 def record_native_clip(
-    source: Path, *, media_key: str | bytes, destination: Path | None = None
+    source: Path,
+    *,
+    media_key: str | bytes,
+    destination: Path | None = None,
+    max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
 ) -> NativeRecordingInfo:
     """Verify an ordered native HEVC/AAC sample, optionally saving a clear MP4.
 
     This synchronous operation belongs in a bounded offline worker after the
     receiver closes the set. The default is a memory-only check. Supply a new
     .mp4 name in a separate owner-only directory to publish without overwrite.
+    Use the receiver's max_set_bytes for non-default sets (default 64 MiB).
     Timing gaps are preserved; this does not certify the entire event was captured.
     """
     if destination is not None:
@@ -112,7 +139,7 @@ def record_native_clip(
                 raise PyEzvizError("Keep the recording output separate from the receiver set")
         except OSError:
             raise PyEzvizError("Cannot verify the output directory") from None
-    info, mp4 = _verified_mp4(source, media_key)
+    info, mp4 = _verified_mp4(source, media_key, max_set_bytes)
     if destination is not None:
         try:
             publish(destination, mp4)

@@ -253,3 +253,63 @@ def test_fast_renewal_after_ack_and_on_still_resends_enable(cameras, contexts):
                 await refreshed.close()
 
     asyncio.run(run())
+
+
+def test_replacement_starts_a_fresh_delay_without_sending_on_old_link(cameras, contexts):
+    hub = hub_for(contexts[1], [opted_in(cameras[0]), cameras[1]])
+
+    async def run():
+        async with running(hub) as (old, other):
+            # The first login is still settling. Heartbeats must work during the wait.
+            assert hub.recording_enable_status(SERIAL) == "pending"
+            await wire.barrier(old)
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            new = await first(hub)
+            try:
+                assert not await old.reader.read()
+                await wire.barrier(new)
+                await wire.barrier(other)
+                seq = await wire.recording_command(new, 1)
+                assert loop.time() - start >= 2
+                await reply(new, seq)
+                await wait_status(hub, "acknowledged")
+                await wire.barrier(new)
+            finally:
+                await new.close()
+
+    asyncio.run(run())
+
+
+def test_each_camera_gets_its_own_reply_window_after_delay(cameras, contexts, monkeypatch):
+    sent: dict[str, float] = {}
+    send = NativeRecordingServer.set_cloud_recording_all_day
+
+    async def short_first_timeout(self, serial, enabled):
+        sent[serial] = asyncio.get_running_loop().time()
+        # Shorten only A's reply deadline. B must still accept a later reply.
+        if serial == SERIAL:
+            await send(self, serial, enabled, timeout=0.1)
+        else:
+            await send(self, serial, enabled)
+
+    monkeypatch.setattr(NativeRecordingServer, "set_cloud_recording_all_day", short_first_timeout)
+    hub = hub_for(contexts[1], [opted_in(c) for c in cameras])
+
+    async def run():
+        start = asyncio.get_running_loop().time()
+        async with running(hub) as (a, b):
+            await wire.recording_command(a, 1)
+            tag, payload = await _read(b.reader)
+            req = codec.decode_publish(tag, payload, b.session_key)
+            assert req.topic == f"/{SECOND}/1002/20288"
+            assert min(sent.values()) - start >= 2
+            await wait_status(hub, "timeout")
+            assert hub.recording_enable_status(SECOND) == "pending"
+            await reply(b, req.sequence)
+            await wait_status(hub, "acknowledged", SECOND)
+            assert hub.recording_enable_status(SERIAL) == "timeout"
+            await wire.barrier(a)
+            await wire.barrier(b)
+
+    asyncio.run(run())

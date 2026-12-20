@@ -24,6 +24,8 @@ from .server import DEFAULT_DAS_PORT, DEFAULT_LBS_PORT, DeviceState
 
 __all__ = ["NativeCameraConfig", "NativeRecordingHub"]
 
+_ENABLE_DELAY_SECONDS = 2.0
+
 type _EnableStatus = Literal["pending", "acknowledged", "rejected", "timeout", "failed"]
 type _Service = Literal["lbs", "das", "video", "picture"]
 
@@ -35,7 +37,7 @@ class NativeCameraConfig:
     Set per-camera clip/error callbacks on motion. Pictures require both the
     receive capability and a separate password, plus a shared TLS listener.
     Enabling on connect also requires SET_CLOUD_RECORDING_ALL_DAY. It replaces
-    the channel-1 schedule on every authenticated DAS connection.
+    the channel-1 schedule two seconds after each authenticated DAS login.
     """
 
     subserial: str
@@ -101,8 +103,9 @@ class _Receiver(NativeRecordingServer):
         super()._connection_changed(subserial, connected)
 
     async def _enable_recording(self, link: Connection) -> None:
-        # A different CONNECT can win before this task even starts. The session
-        # exchange also checks the connection under its command lock.
+        # Give this camera time to finish login without consuming its command
+        # timeout. A replacement cancels this task and starts its own delay.
+        await asyncio.sleep(_ENABLE_DELAY_SECONDS)
         if self._closing or self._sessions[self._serial].connection is not link:
             return
         result: _EnableStatus
@@ -287,6 +290,7 @@ class NativeRecordingHub:
     def recording_enable_status(self, subserial: str) -> _EnableStatus | None:
         """Result of this link's automatic enable, not a recording-state report.
 
+        Pending includes the two-second delay and the wait for a reply.
         None when not opted in or disconnected. Changes notify on_update.
         """
         return self._cameras[subserial].enable_status()

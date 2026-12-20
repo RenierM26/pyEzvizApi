@@ -12,8 +12,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   authentication, storage and retention, and bounded concurrent conversion.
   `NativeRecordingHub` defaults to receive-only. Opt in per camera with
   [`enable_all_day_on_connect`](docs/native-motion.md#enable-on-connection)
-  to replace its channel-1 schedule on every authenticated login. The
-  existing single-camera API and example configuration still work.
+  to replace its channel-1 schedule two seconds after each authenticated
+  login. The existing single-camera API and example configuration still work.
 - Make the native recording set limit configurable with `max_set_bytes` on
   the [receiver](docs/native-upload.md), recorder example and offline workers.
   The default increases from 16 to **64 MiB** for larger 4K recordings.

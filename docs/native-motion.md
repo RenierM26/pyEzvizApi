@@ -178,9 +178,14 @@ each selected `[[cameras]]` table (not at the top level):
 enable_all_day_on_connect = true
 ```
 
-The service sends one [enable command](selfhosted.md#experimental-cloud-recording-command)
-after each authenticated DAS connection, including fast re-authentication,
-a replacement without a disconnect, or login after a service restart.
+After each authenticated DAS login, the service waits **two seconds** before
+sending one [enable command](selfhosted.md#experimental-cloud-recording-command).
+Each camera then has its own ten-second reply timeout. The status is
+`pending` during both waits. Other cameras and incoming traffic continue
+normally. Disconnecting or stopping the hub cancels a pending send. A new
+login, including fast re-authentication, a replacement without a disconnect
+or login after a service restart, starts a fresh two-second wait.
+
 A key exchange alone, heartbeat, motion event, or status report never triggers
 it. Even a previous ON report or successful reply does not suppress the next
 login's command. There is no retry on the same connection. A rejection or

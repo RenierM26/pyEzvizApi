@@ -148,6 +148,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Allow a progressing native upload to exceed six seconds only after ticket
+  admission. Keep six-second idle and pre-admission limits, cap the request at
+  20 seconds and never extend the original window. Preserve the last AAC block
+  when audio starts less than one block after video, without re-encoding or
+  relaxing playback verification. See the
+  [H80x exchange and replay checks](docs/native-motion.md#h80x-exchange-and-replay-checks).
 - Stop CLI account commands before login when their token file cannot be read
   as a nonempty JSON object; an unreadable snapshot is not a fresh login.
 

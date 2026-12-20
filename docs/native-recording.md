@@ -127,13 +127,24 @@ position at 3840 × 2160, without re-encoding or changing crypto. The 68 ms
 audio offset was preserved. This is offline playback of that receiver-confirmed
 set, not a fresh trial or proof of automatic person-triggered recording.
 
+A separate four-part H80x set exposed a short audio edit: AAC starts 31 ms
+after video. A flat MP4 could trim the last decoded block to 528 instead of
+1,024 samples. For a positive offset shorter than one AAC block (64 ms),
+the worker writes a fragmented MP4 with a delayed initialization header and
+explicit AAC-LC configuration. It copies the compressed audio without the
+validated ADTS wrappers. Other offsets retain the ordinary fast-start layout.
+No timestamps are shifted to hide the offset, and verification still requires
+every decoded sample. Offline replay verified all 298 4K HEVC frames and 311
+AAC blocks, a 19.8-second first-to-last video timestamp span and the original
+31 ms offset. Independent FFmpeg decoding also passed.
+
 The original picture rejection is preserved separately. A later picture-only
 run accepted a real JPEG with HTTP 200 and captured its matching named receipt.
 The [person-picture handler](selfhosted.md#person-detection) verifies that sealed
-pair offline and has generated callback tests; its new named-receipt dispatch
-has not been redeployed for another physical callback test. A remuxed candidate
-remains unverified when either track fails; the worker never drops a failing
-track or repairs missing references to publish it.
+pair offline and later delivered a confirmed JPEG on hardware. See the
+[combined test and replay limits](native-motion.md#h80x-exchange-and-replay-checks).
+A remuxed candidate remains unverified when either track fails; the worker
+never drops a failing track or repairs missing references to publish it.
 
 **Air Husky:** the earlier [H.264 LAN recording](motion-clips.md#evidence)
 and [alarm JPEG tests](selfhosted.md#original-alarm-picture-air-husky-hardware-test)

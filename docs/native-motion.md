@@ -131,9 +131,9 @@ does not explain this result. One HTTP-stage refusal was counted, without enough
 transport detail to assign its cause or blame playback.
 
 The private controller exported A/V only after a completed clip callback, so no
-A/V input files from this run were retained for offline replay. That diagnostic
-export gap must be addressed before a new physical attempt; it does not qualify
-these uploads as a playable set. The confirmed JPEG remains retained privately.
+A/V input files from this run were retained for offline replay. A later test
+saved the inputs independently of conversion; that does not qualify the
+earlier uploads as playable. The confirmed JPEG remains retained privately.
 The earlier separate six-part playback evidence is unchanged.
 
 One explicitly authorized local enable was acknowledged; no independent local ON
@@ -144,6 +144,28 @@ read timed out; a separate later read-only comparison matched switches, plan
 flags, tone, sensitivity and grid. The original timeout remains recorded, and no
 compensating setting command was sent. Automatic H80x person-to-clip capture,
 unattended rearming and full recording-state restoration remain unqualified.
+
+### H80x exchange and replay checks
+
+A later **instrumented** local test retained one confirmed 1280 × 720 JPEG
+and four exactly confirmed native parts (11,287,560 bytes). Camera requests,
+HTTP acceptance, device confirmations and decoded callbacks were counted
+separately. The upload, alarm and picture indications are three signals from
+one test, not proof of three distinct people or events. The picture callback
+passed; the live video callback failed strict audio verification. Private
+control logging omitted sensitive-looking messages, so this was not an
+exhaustive control trace. Recording flags changed from OFF to ON after a
+single authorized enable; no independent local ON report arrived.
+
+**Offline**, an authenticated test peer sent the retained video bytes at the
+observed per-part durations, with new grants and synthetic control messages
+and JPEG. The stock six-second request timeout stopped the second transfer.
+With [bounded progress](native-upload.md#admission-and-retention-contract)
+and the [AAC timing fix](native-recording.md#evidence-and-camera-compatibility),
+the combined receiver delivered a confirmed picture and a verified person-matched
+clip. Generated tests also exercise two successive captures and a third after
+reconnection, rejecting stale tickets. These are software checks, not another
+physical walk-by, proof of event causality or unattended reliability.
 
 ## Retain one input set for diagnosis
 

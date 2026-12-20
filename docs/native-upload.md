@@ -173,7 +173,13 @@ It is off by default. Manual retention still requires a contiguous set.
   exact callback fields and explicit HTTP lengths. Reject ambiguous JSON,
   multipart fields, transfer encodings, authentication/cookie headers,
   unsupported paths and foreign peers. At most two HTTPS clients are served
-  concurrently, with bounded request time and keepalive counts.
+  concurrently, with up to 24 requests per connection.
+- Headers and the complete first ticket field share a six-second deadline.
+  Only after a valid ticket lookup may a native body keep progressing for
+  longer. Each read must return data within six seconds. The whole request,
+  including admission, body validation and storage, has a 20-second limit
+  or the remaining window time, whichever is shorter. Progress never renews
+  a grant or extends the recording window. This does not change JPEG deadlines.
 - An identical request sequence can replay its original reply. A different
   request under that sequence is refused. A new overlapping request can skip
   only its already-confirmed prefix; it cannot overwrite a pending, busy or
@@ -295,6 +301,16 @@ result cannot be replayed offline. See the
 [combined qualification](native-motion.md#pictures-and-video-on-one-connection).
 A local enable acknowledgment alone does not prove recording state or a successful
 upload, and confirmed parts alone do not prove a playable automatic recording.
+
+In a later instrumented H80x run, one valid native part took 7.37 seconds
+to transfer with no observed read gap over 60 ms. A six-second **total**
+timeout can therefore lose valid footage. Replaying the four confirmed inputs
+with fresh grants and comparable pacing reproduced the old second-part cutoff.
+The bounded progress policy accepted all four, while stalls, trickles over
+budget, expired windows and short bodies remain refusals. The separate
+[short audio edit](native-recording.md#evidence-and-camera-compatibility)
+also had to be resolved for playback. This does not explain every older HTTP
+counter or establish unattended operation.
 
 One verified motion-matched clip is not an unattended multi-event or long-recording
 qualification. It does not establish physical motion causality, persistent

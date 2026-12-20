@@ -25,6 +25,9 @@ CLOCK = 90_000
 RATE = 16_000
 BLOCK = 1024
 STEP = CLOCK * BLOCK // RATE
+# MPEG-4 AudioSpecificConfig for the only profile accepted by _aac:
+# AAC-LC (2), 16 kHz (index 8), mono (1), 1024 samples.
+_AAC_CONFIG = b"\x14\x08"
 MAX_FRAMES = 3200
 MAX_WIDTH = 3840
 MAX_HEIGHT = 2160
@@ -198,8 +201,16 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int) -> None:
     # can omit otherwise complete vendor PES units; it never owns source frames.
     with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
         input_video, input_audio = _streams(reader)
+        # A flat MP4 with a positive edit shorter than one AAC block can make
+        # MOV readers discard the offset from the *last* frame. Delay the
+        # fragmented header until both tracks have timestamps in that case.
+        short_edit = 0 < time.audio[0] - time.video[0] < STEP
         options = {
-            "movflags": "+faststart",
+            "movflags": (
+                "+empty_moov+delay_moov+frag_keyframe+default_base_moof"
+                if short_edit
+                else "+faststart"
+            ),
             "video_track_timescale": str(CLOCK),
             "movie_timescale": str(CLOCK),
             "use_editlist": "1",
@@ -211,6 +222,10 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int) -> None:
             video.codec_context.codec_tag = "hvc1"
             audio = writer.add_stream_from_template(input_audio)
             audio.time_base = Fraction(1, RATE)
+            if short_edit:
+                # Fragmented output needs the codec config before its first
+                # fragment. Strip just the validated seven-byte ADTS headers.
+                audio.codec_context.extradata = _AAC_CONFIG
             video.metadata.clear()
             audio.metadata.clear()
             packets = []
@@ -218,7 +233,7 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int) -> None:
             keyframes = set(source.keyframes)
             for stream, units in zip((video, audio), _units(clear, time), strict=True):
                 for index, (stamp, payload) in enumerate(units):
-                    packet = av.Packet(payload)
+                    packet = av.Packet(payload[7:] if short_edit and stream is audio else payload)
                     packet.pts = packet.dts = stamp - origin
                     packet.time_base = Fraction(1, CLOCK)
                     packet.stream = stream

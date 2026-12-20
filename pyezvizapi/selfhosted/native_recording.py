@@ -69,6 +69,9 @@ _FAILURE_STAGES = frozenset(
 
 
 _REQUESTS_PER_CONNECTION = 24
+_IDLE_SECONDS = 6.0
+_REQUEST_SECONDS = 20.0
+_READ_CHUNK = 64 * 1024
 
 
 @dataclass(slots=True)
@@ -510,23 +513,32 @@ class NativeRecordingServer(SelfHostedServer):
     async def _receive_part(
         self, reader: asyncio.StreamReader, window: UploadWindow, progress: _RequestProgress
     ) -> None:
-        head = await reader.readuntil(b"\r\n\r\n")
-        boundary, size = multipart_headers(head, window.authority)
-        check(size <= MAX_FORM_BYTES, "HTTP size")
-        prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
-        check(size > len(prefix) + 29, "HTTP form")
-        progress.stage = "ticket"
-        field = await reader.readexactly(len(prefix) + 29)
-        check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
-        window.lookup(field[len(prefix) : -2].decode("ascii"))
+        # Headers and the complete ticket share the original short timeout.
+        async with asyncio.timeout(_IDLE_SECONDS):
+            head = await reader.readuntil(b"\r\n\r\n")
+            boundary, size = multipart_headers(head, window.authority)
+            check(size <= MAX_FORM_BYTES, "HTTP size")
+            prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
+            check(size > len(prefix) + 29, "HTTP form")
+            progress.stage = "ticket"
+            field = await reader.readexactly(len(prefix) + 29)
+            check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
+            window.lookup(field[len(prefix) : -2].decode("ascii"))
         progress.stage = "upload"
         window.incoming += 1
         if self._motion:
             self._motion.activity(window)
         try:
-            rest = await reader.readexactly(size - len(field))
+            # A large, continuously progressing upload can exceed six seconds.
+            # Refresh only the idle timer, never the request or window deadline.
+            body = bytearray(field)
+            while len(body) < size:
+                async with asyncio.timeout(_IDLE_SECONDS):
+                    chunk = await reader.read(min(_READ_CHUNK, size - len(body)))
+                check(bool(chunk), "short native upload")
+                body.extend(chunk)
             check(window is self._active(), "native connection changed")
-            await window.ingest(field + rest, boundary)
+            await window.ingest(bytes(body), boundary)
             check(window is self._active(), "native connection changed")
         except BaseException:
             if self._motion and self._window is window:
@@ -560,7 +572,8 @@ class NativeRecordingServer(SelfHostedServer):
                 progress = _RequestProgress()
                 try:
                     window = self._active()
-                    async with asyncio.timeout(6):
+                    remaining = window.deadline - window.clock()
+                    async with asyncio.timeout(min(_REQUEST_SECONDS, remaining)):
                         await self._receive_part(reader, window, progress)
                 except (
                     ValueError,

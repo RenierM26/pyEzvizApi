@@ -12,6 +12,7 @@ import math
 from pyezvizapi.devices.camera_events import CameraEvent
 
 from . import codec
+from ._cloud_recording import RecordingEvidence
 from ._commands import (
     Command,
     Profile,
@@ -61,6 +62,7 @@ class Connection:
     # The device lock covers the entire exchange, so a link has at most one waiter.
     pending: _Pending | None = None
     upload: PictureUpload | None = field(default=None, repr=False)
+    recording: RecordingEvidence = field(default_factory=RecordingEvidence, init=False, repr=False)
     _recent_events: deque[tuple[CameraEvent, int | None]] = field(
         default_factory=lambda: deque(maxlen=32), init=False, repr=False
     )

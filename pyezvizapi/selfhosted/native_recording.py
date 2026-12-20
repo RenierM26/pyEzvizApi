@@ -461,6 +461,9 @@ class NativeRecordingServer(SelfHostedServer):
             window = self._active()
             replay = publish.sequence in window.sequences
             answer = window.handle(publish)
+            if publish.topic == REPORT and session.connection is not None:
+                # handle() has matched this receipt to a committed part.
+                session.connection.recording.confirm_part()
         except Refuse:
             if opening:
                 # No ticket or disk allocation yet. Preserve any valid motion hint.

@@ -69,6 +69,46 @@ Invalid reports leave the last valid snapshot unchanged. Disconnect makes it
 stale; a new authenticated connection clears it. This is device-reported
 configuration, not subscription status, upload permission, or proof of a clip.
 
+For **current-link evidence**, read a snapshot on the server event loop.
+This works on both `SelfHostedServer` and `NativeRecordingServer` with a
+camera policy or the settings trial profile. It sends nothing to the camera or
+the cloud and does not grant any permissions:
+
+```python
+seen = server.recording_observation(serial, channel=1, max_age=30)
+if not seen.connected:
+    print("No current camera connection")
+elif seen.reported_enabled is None:
+    print("Recording setting unknown")
+else:
+    print("Camera reported", "ON" if seen.reported_enabled else "OFF",
+          seen.report_age_seconds, "seconds ago")
+if seen.confirmed_part_age_seconds is not None:
+    print("Last confirmed video part:", seen.confirmed_part_age_seconds, "seconds ago")
+```
+
+- `max_age` is a positive finite number of seconds. Ages use the local monotonic
+  clock at receipt, not a camera timestamp. Read again to refresh the snapshot.
+  Evidence at or beyond the limit is absent. A report can itself be delayed:
+  receipt time is **not** the time the camera sampled its setting.
+- Only a valid `1002/10` Cloud report supplies a setting for channel 0 or 1.
+  A new sequence can refresh the same value without a change notification.
+  A repeat of one of the last 32 report sequences cannot refresh it. A conflicting
+  repeat invalidates the observation. The historical `state()` view is unchanged.
+- Only the native receiver can report video activity, on channel 1. A matching
+  camera receipt for an accepted part is required. A request, HTTP success alone,
+  a picture, or a command acknowledgment is insufficient. This evidence survives
+  window closure on the same link; it proves neither the switch nor playback.
+- Disconnect, replacement, or sending the all-day command resets both observations.
+  Responses do not restore old values. A report received between send and reply
+  is still visible. Never use missing evidence as an automatic re-enable trigger.
+
+On the tested H80x, the vendor's device-level cloud storage read returned
+"not supported". The retained local exchanges included enable acknowledgments
+and actual video receipts but no independent Cloud switch report. An active
+CloudPlay getter is **not** established for this model; do not substitute the
+all-day video mode, the schedule request or the account's cached reading.
+
 The captured C1C command writes a flag **and an all-day plan**. To request that
 exact operation, grant `DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY` in a
 camera `DevicePolicy`, then explicitly call:
@@ -77,7 +117,7 @@ camera `DevicePolicy`, then explicitly call:
 # Only after an independently authorized device connection and baseline check:
 await server.set_cloud_recording_all_day(serial, True, timeout=10)
 # Wait for an independent report; acknowledgement alone does not update this.
-reported = server.state(serial).cloud_recording
+reported = server.recording_observation(serial, max_age=30).reported_enabled
 ```
 
 `False` requests OFF using the same plan. Both operations replace a custom

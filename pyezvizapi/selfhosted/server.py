@@ -38,6 +38,7 @@ from . import (
     _settings,
     codec,
 )
+from ._cloud_recording import RecordingObservation
 from ._commands import (
     SWITCH_RELAY,
     SWITCH_STATUS_LED,
@@ -81,6 +82,7 @@ __all__ = [
     "DeviceProfile",
     "DeviceState",
     "MotionDetectionArea",
+    "RecordingObservation",
     "SelfHostedServer",
 ]
 
@@ -324,6 +326,24 @@ class SelfHostedServer:
             raise ValueError("Requires the camera settings trial profile")
         return session
 
+    def recording_observation(
+        self, subserial: str, *, max_age: float, channel: int = 1
+    ) -> RecordingObservation:
+        """Read current-link evidence on the server loop, without sending a command.
+
+        max_age is an exclusive limit in seconds since local receipt. Only
+        explicit Cloud reports supply ON or OFF. A confirmed native upload
+        can be recent even when the setting is unknown. No cloud fallback.
+        """
+        _cloud_recording.validate_observation(channel, max_age)
+        session = self._sessions[subserial]
+        if not _commands.uses_settings_reports(session.profile):
+            raise ValueError("Requires a camera policy or the camera settings trial profile")
+        link = session.connection
+        if self._closing or link is None or not session.state.connected or link.writer.is_closing():
+            return RecordingObservation(connected=False)
+        return link.recording.snapshot(channel, max_age)
+
     async def set_cloud_recording_all_day(
         self, subserial: str, enabled: bool, *, timeout: float = COMMAND_TIMEOUT
     ) -> None:
@@ -339,8 +359,14 @@ class SelfHostedServer:
         if not isinstance(session.profile, DevicePolicy):
             raise ValueError("Requires a set_cloud_recording_all_day camera policy")
         session.profile.require(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+        link = session.connection
         await session.exchange(
-            _commands.CLOUD_RECORDING_SET, _cloud_recording.all_day_request(enabled), timeout
+            _commands.CLOUD_RECORDING_SET,
+            _cloud_recording.all_day_request(enabled),
+            timeout,
+            # Under the command lock, before transmission, not on a possibly
+            # late ACK that could erase an independent post-send report.
+            before_send=link.recording.invalidate if link is not None else None,
         )
 
     async def get_motion_sensitivity(
@@ -902,6 +928,8 @@ class SelfHostedServer:
         channels = _cloud_recording.parse_report(publish.body)
         if channels is None:
             return False
+        if session.connection is not None and publish.sequence is not None:
+            session.connection.recording.report(publish.sequence, channels)
         if session.state.cloud_recording != channels:
             # Replace, do not invent or retain omitted channel values.
             session.state.cloud_recording = channels

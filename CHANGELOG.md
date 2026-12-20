@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Add a passive `recording_observation()` snapshot for self-hosted cameras.
+  A recent per-channel setting and a confirmed native video part are separate
+  observations on the current connection. No camera polling or cloud fallback.
 - Allow explicit original-picture reception on `NativeRecordingServer` through
   the existing `AlarmPictureListener`, an independent image credential and the
   separate picture capability. The recorder example accepts an opt-in picture

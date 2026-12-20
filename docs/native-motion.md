@@ -1,7 +1,7 @@
 # Automatic native motion recording
 
 Use this experimental Linux recorder on an **isolated, trusted LAN** to save
-verified HEVC video and mono 16 kHz AAC audio from one provisioned camera.
+verified HEVC video and mono 16 kHz AAC audio from one or [multiple provisioned cameras](#continuous-multi-camera-service).
 It requires no continuous RTSP stream. The camera must actually request native
 upload destinations. A motion indication alone cannot supply video.
 
@@ -82,6 +82,127 @@ out, check the camera independently before retrying. An acknowledgement does
 not prove that the setting changed. Stopping does not send OFF or restore a
 prior schedule. Ctrl-C or SIGTERM closes pending admission and drains work
 already being finalized.
+
+## Continuous multi-camera service
+
+Use one process with one LBS port, one DAS port and one HTTPS video port
+for all enrolled cameras. The service listens until stopped, including when
+no camera is online. **Always listening is not continuous video recording.**
+Each camera still has to request uploads; the per-clip timing, size,
+[decode limits](native-recording.md) and event matching rules still apply.
+There is no promise of gapless coverage.
+
+Use the same owner-only TOML file and commands as above, but put shared
+settings first and give each camera its own `[[cameras]]` table. Do not mix
+the two file layouts. For example:
+
+```toml
+listen_address = "<specific private server IP>"
+upload_origin = "https://recorder.example.invalid:8443"
+certificate = "/path/to/server-chain.pem"
+private_key = "/path/to/private-server-key.pem"
+max_conversions = 1
+
+[[cameras]]
+serial = "<first camera serial>"
+verification_code = "<first label code>"
+camera_address = "<first camera IP>"
+media_key = "<first recording password>"
+directory = "/path/to/first-private-clips"
+event_types = ["person"]
+keep = 20
+
+[[cameras]]
+serial = "<second camera serial>"
+verification_code = "<second label code>"
+camera_address = "<second camera IP>"
+media_key = "<second recording password>"
+directory = "/path/to/second-private-clips"
+event_types = ["motion"]
+keep = 10
+```
+
+- Reserve a unique, stable source IP for each provisioned camera. All
+  connections must arrive directly from that address on the trusted LAN.
+  No shared NAT or proxy addresses, forwarded headers or fallback to a
+  different camera by ticket or serial. Authentication is still required.
+  As in the single-camera example, C1C renewal is the default here. Set
+  `c1c_ecdh = false` only on a camera using classic authentication.
+- Each camera gets its own existing 0700 directory, media key, callbacks,
+  event selection, session and retention count. Set `max_set_bytes`, trigger
+  and timing options within its table. Plan for simultaneous staging and
+  retained MP4s across **all** cameras. `max_conversions` limits concurrent
+  MP4 conversions after sealing, not concurrent uploads or total disk usage.
+  A camera can have one set open or finalizing; it will refuse new grants
+  during its own conversion or while waiting for a conversion slot.
+- Optional original pictures use a shared `[pictures]` table with hostname,
+  port and event types as [below](#pictures-and-video-on-one-connection).
+  Place `image_password` **inside each opting-in camera table**, not in the
+  shared table. Use direct TLS and a distinct picture port. Other cameras
+  receive no image grant. The example reports JPEG counts, not files.
+- This mode is receive-only. It rejects `--enable-all-day-once` and `--retain-media`.
+  A disconnect or an incomplete event on one camera does not reset another.
+  Reconnecting cameras must authenticate again; the service does not send
+  an enable command. An unsafe recording directory halts that recorder,
+  reported by its one-based position in the file. Fix storage privately
+  and restart. All directories and ports must be available at startup.
+- Validate with `--check` first. For unattended operation run the same
+  foreground command under a supervisor, with a dedicated user, a private
+  umask and a restart delay. For example, the service section of a Linux
+  systemd unit for an installed SDK and matching source example could use:
+
+```ini
+[Service]
+Type=simple
+User=recorder
+UMask=0077
+ExecStart=/opt/recorder/venv/bin/python /opt/recorder/examples/native_motion.py /etc/recorder/private.toml
+Restart=on-failure
+RestartSec=10
+```
+
+Use an appropriate shutdown timeout for all outstanding conversions. SIGTERM
+closes admission, discards unfinished uploads and waits for sealed conversions
+before unlocking storage. The example exits with an error on failed startup
+or if all recorders halt. Do not run two processes over the same directories.
+A service manager, network routes and certificates are not installed by the SDK.
+
+### Multi-camera Python API
+
+Import `NativeCameraConfig` and `NativeRecordingHub` from `pyezvizapi.selfhosted`.
+Pass one configuration per camera, each with `subserial`, `verification_code`,
+`peer_address`, `motion=NativeMotionConfig(...)` and an explicit camera `policy`
+granting `RECEIVE_NATIVE_RECORDINGS`. Set `c1c_ecdh=True` explicitly when needed
+(the SDK default is false). For JPEGs add `RECEIVE_ALARM_PICTURES`, a separate
+`image_password` and a shared TLS `alarm_pictures=AlarmPictureListener(...)`.
+See `make_hub` in the [example](../examples/native_motion.py) for construction.
+
+```python
+from pyezvizapi.selfhosted import NativeRecordingHub
+
+
+async def run_recorders(cameras, host, tls, stop):
+    hub = NativeRecordingHub(
+        cameras,
+        host=host,
+        upload_origin="https://recorder.example.invalid:8443",
+        ssl_context=tls,
+        max_conversions=1,
+    )
+    await hub.start()
+    try:
+        await stop.wait()  # application-owned asyncio.Event
+    finally:
+        await hub.stop()
+```
+
+On the running event loop, use `hub.subserials` and check each serial separately.
+`recording_available(serial)` means the recorder is running and not halted,
+not that a camera is online or recording. Use `state(serial).connected`,
+`recording_observation(serial, max_age=30)`, `native_upload_status(serial)`
+and `native_failure_counts(serial)` for the distinct link and upload evidence.
+Keep identifiers, keys, filenames and raw media out of shared logs.
+
 
 ## Pictures and video on one connection
 
@@ -267,7 +388,7 @@ all-day command. Retention cannot be turned on via TOML in this example.
 - Replacing or losing the authenticated connection discards unsealed work,
   clears pending observations and requires fresh authentication. The next
   eligible request automatically opens a new window. No command is replayed.
-  Only one set can be active or finalizing: grants during conversion are
+  Only one set per camera can be active or finalizing: grants during conversion are
   refused, not queued. Already closing work can finish after disconnect or stop.
 - Conversion runs off the server loop and uses the [offline worker's](native-recording.md)
   decoded picture, sample and timing checks before publishing. It preserves

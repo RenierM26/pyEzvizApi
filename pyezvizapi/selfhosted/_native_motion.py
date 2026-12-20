@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.util import find_spec
@@ -253,7 +253,9 @@ class Capture:
             self.timer.cancel()
             self.timer = None
 
-    async def close(self, store: _NativeStore) -> NativeMotionClip | None:
+    async def close(
+        self, store: _NativeStore, slots: asyncio.Semaphore | None = None
+    ) -> NativeMotionClip | None:
         reason = self.end_reason
         retain = reason is not None and self.ready()
         save = (
@@ -265,14 +267,17 @@ class Capture:
             if not retain or self.source is None or reason is None:
                 return None
             # The server shields this whole operation and drains it on stop.
-            path, info = await asyncio.to_thread(
-                store.convert,
-                source,
-                self.config.media_key,
-                self.requested_at,
-                self.progress,
-                self.window.max_set_bytes,
-            )
+            # Wait only after sealing. Another camera's conversion must not
+            # consume the time left on this camera's expiring upload grant.
+            async with slots if slots is not None else nullcontext():
+                path, info = await asyncio.to_thread(
+                    store.convert,
+                    source,
+                    self.config.media_key,
+                    self.requested_at,
+                    self.progress,
+                    self.window.max_set_bytes,
+                )
             return NativeMotionClip(
                 path, self.requested_at, self.source, info, reason, event_type=self.event_type
             )
@@ -288,6 +293,7 @@ class MotionCoordinator:
         self.config = config
         self.finish = finish
         self.resources = ExitStack()
+        self.conversion_slots: asyncio.Semaphore | None = None
         self.store = _NativeStore(config.directory, config.keep)
         self.hint: tuple[float, Source] | None = None
         self._hint_type: CameraEventType = "motion"
@@ -345,7 +351,7 @@ class MotionCoordinator:
 
     async def complete(self, capture: Capture) -> Path | None:
         try:
-            clip = await capture.close(self.store)
+            clip = await capture.close(self.store, self.conversion_slots)
         except DiscontinuousSet:
             self.error("rejected", stage="continuity")
         except Refuse:

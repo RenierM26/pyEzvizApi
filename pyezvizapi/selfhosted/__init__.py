@@ -8,6 +8,7 @@ from ._picture_http import AlarmPictureListener
 from ._pictures import AlarmPicture
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
 from ._settings import DevicePlan, MotionDetectionArea
+from .native_hub import NativeCameraConfig, NativeRecordingHub
 from .native_recording import NativeRecordingServer, NativeUploadStatus
 from .server import (
     DEFAULT_DAS_PORT,
@@ -38,8 +39,10 @@ __all__ = [
     "DeviceProfile",
     "DeviceState",
     "MotionDetectionArea",
+    "NativeCameraConfig",
     "NativeMotionClip",
     "NativeMotionConfig",
+    "NativeRecordingHub",
     "NativeRecordingServer",
     "NativeUploadStatus",
     "RecordingObservation",

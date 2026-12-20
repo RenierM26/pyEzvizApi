@@ -8,6 +8,7 @@ See [the self-hosted server guide](../../docs/selfhosted.md).
 | --- | --- |
 | `codec.py` | Pure frame builders/parsers: full and fast authentication, DAS redirect, MQTT packets, device XML |
 | `diagnostics.py` | [Offline camera route and payload inspection](../../docs/selfhosted.md#inspecting-camera-captures-offline), without values or device state |
+| `native_hub.py` | `NativeRecordingHub`: [shared ports, per-camera recording and lifetime](../../docs/native-motion.md#continuous-multi-camera-service) |
 | `server.py` | `SelfHostedServer`: public methods, listeners, handshakes and message dispatch |
 | `_events.py` | Normalize passive camera observations independently of media permissions |
 | `_pictures.py` | One-use motion picture replies, multipart validation, decryption and alarm correlation |

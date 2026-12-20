@@ -7,6 +7,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Run the [native recorder](docs/native-motion.md#continuous-multi-camera-service)
+  continuously for multiple cameras with shared listeners, independent
+  authentication, storage and retention, and bounded concurrent conversion.
+  `NativeRecordingHub` and `NativeCameraConfig` are receive-only; the
+  existing single-camera API and example configuration still work.
 - Make the native recording set limit configurable with `max_set_bytes` on
   the [receiver](docs/native-upload.md), recorder example and offline workers.
   The default increases from 16 to **64 MiB** for larger 4K recordings.

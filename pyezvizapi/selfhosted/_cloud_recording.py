@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict
 from dataclasses import dataclass
 import json
 import math
@@ -41,7 +41,7 @@ class RecordingEvidence:
     """Link-local receipt times. Never advance these on commands or keepalives."""
 
     def __init__(self) -> None:
-        self._recent: deque[int] = deque(maxlen=32)
+        self._recent: OrderedDict[int, dict[int, bool]] = OrderedDict()
         self._reported: dict[int, bool] = {}
         self._at: float | None = None
         self._confirmed: float | None = None
@@ -51,13 +51,16 @@ class RecordingEvidence:
         self._at = self._confirmed = None
 
     def report(self, sequence: int, channels: dict[int, bool]) -> None:
-        if sequence in self._recent:
-            # Do not refresh a retry, or expose a value if reports conflict.
-            if channels != self._reported:
+        previous = self._recent.get(sequence)
+        if previous is not None:
+            # A delayed retry belongs to its own sequence, not the latest report.
+            if channels != previous:
                 self._at = None
             return
-        self._recent.append(sequence)
         self._reported = channels.copy()
+        self._recent[sequence] = self._reported
+        if len(self._recent) > 32:
+            self._recent.popitem(last=False)
         self._at = monotonic()
 
     def confirm_part(self) -> None:

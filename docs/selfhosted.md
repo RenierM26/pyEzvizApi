@@ -93,8 +93,9 @@ if seen.confirmed_part_age_seconds is not None:
   receipt time is **not** the time the camera sampled its setting.
 - Only a valid `1002/10` Cloud report supplies a setting for channel 0 or 1.
   A new sequence can refresh the same value without a change notification.
-  A repeat of one of the last 32 report sequences cannot refresh it. A conflicting
-  repeat invalidates the observation. The historical `state()` view is unchanged.
+  A retry of one of the last 32 report sequences neither refreshes nor replaces
+  a newer observation. If it conflicts with the **original report for that
+  sequence**, the setting becomes unknown. The historical `state()` view is unchanged.
 - Only the native receiver can report video activity, on channel 1. A matching
   camera receipt for an accepted part is required. A request, HTTP success alone,
   a picture, or a command acknowledgment is insufficient. This evidence survives

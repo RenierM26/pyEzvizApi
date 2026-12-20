@@ -34,6 +34,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   previously omitted units in a retained H80x set. All 449 4K video frames and
   467 AAC frames now verify against the source without re-encoding. See
   [native recording limits](docs/native-recording.md#receiver-handoff).
+  Decode the source once and copy packets in timestamp order without buffering
+  the full packet list. An unsupported PyAV feature rejects that clip without
+  stopping subsequent captures. The native recorder no longer requires a
+  separate FFmpeg executable.
 - Accept the observed complete neutral person-picture metadata profile only
   when it binds the current issued reference and file ID. Preserve one-use
   tickets, explicit image credentials and matching DAS confirmation. The

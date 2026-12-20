@@ -1025,18 +1025,6 @@ class SelfHostedServer:
         link.upload = PictureUpload(serial, event_id, event_type=event_type)
         link.writer.write(link.upload.reply(config.hostname, link.key, sequence))
 
-    @staticmethod
-    def _pending_picture_report(
-        link: Connection, publish: codec.DevicePublish
-    ) -> tuple[CameraEvent, dict[str, object]] | None:
-        if publish.topic != _events.ALARM_REPORT or link.upload is None:
-            return None
-        data = _events.event_payload(publish)
-        if data is None:
-            return None
-        event = link.upload.report_event(data)
-        return (event, data) if event else None
-
     def _handle_event(self, session: Session, publish: codec.DevicePublish) -> None:
         connection = session.connection
         if (
@@ -1048,8 +1036,10 @@ class SelfHostedServer:
         ):
             return
         parsed = _events.parse_event(
-            publish, session.state.subserial
-        ) or self._pending_picture_report(connection, publish)
+            publish,
+            session.state.subserial,
+            pending_report=connection.upload.report_event if connection.upload else None,
+        )
         if parsed is None:
             return
         event, data = parsed

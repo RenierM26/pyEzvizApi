@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
 import hashlib
+from heapq import merge
 from importlib import import_module
 from io import BytesIO
+from operator import itemgetter
 import os
 from typing import Any
 
@@ -140,15 +143,20 @@ def clear_stream(raw: bytes, time: Timeline, media_key: str | bytes) -> bytes:
     return bytes(result)
 
 
-def _units(clear: bytes, time: Timeline) -> tuple[list[tuple[int, bytes]], list[tuple[int, bytes]]]:
-    """Preserve every timed access unit and all of its complete PES fragments."""
-    video = [
-        (stamp, b"".join(clear[a:b] for a, b in spans))
-        for stamp, spans in zip(time.video, time.video_payloads, strict=True)
-    ]
-    audio = [
-        (stamp, clear[a - 7 : b]) for stamp, (a, b) in zip(time.audio, time.payloads, strict=True)
-    ]
+# Clock, video frame index (None for AAC), complete access unit.
+_Units = Iterator[tuple[int, int | None, bytes]]
+
+
+def _units(clear: bytes, time: Timeline) -> tuple[_Units, _Units]:
+    """Assemble complete PES units on demand, not another copy of the entire set."""
+    video = (
+        (stamp, index, b"".join(clear[a:b] for a, b in spans))
+        for index, (stamp, spans) in enumerate(zip(time.video, time.video_payloads, strict=True))
+    )
+    audio = (
+        (stamp, None, clear[a - 7 : b])
+        for stamp, (a, b) in zip(time.audio, time.payloads, strict=True)
+    )
     return video, audio
 
 
@@ -178,7 +186,7 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
         context = av.CodecContext.create(codec, "r")
         context.thread_count = 1
         context.options = {"err_detect": "explode"}
-        for stamp, payload in units:
+        for stamp, _, payload in units:
             packet = av.Packet(payload)
             packet.pts = packet.dts = stamp
             packet.time_base = Fraction(1, CLOCK)
@@ -194,6 +202,21 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
         "Source frames do not match packet clocks",
     )
     return result
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Source:
+    data: bytes
+    time: Timeline
+    frames: _Decoded
+
+
+def prepare(data: bytes | _Source) -> _Source:
+    """Share one validated source decode across packet copy and output verification."""
+    if isinstance(data, _Source):
+        return data
+    time = timeline([data])
+    return _Source(data, time, _source(data, time))
 
 
 def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) -> None:
@@ -229,40 +252,38 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
                 audio.codec_context.extradata = _AAC_CONFIG
             video.metadata.clear()
             audio.metadata.clear()
-            packets = []
             origin = min(time.video[0], time.audio[0])
             keyframes = set(source.keyframes)
-            for stream, units in zip((video, audio), _units(clear, time), strict=True):
-                for index, (stamp, payload) in enumerate(units):
-                    packet = av.Packet(payload[7:] if short_edit and stream is audio else payload)
-                    packet.pts = packet.dts = stamp - origin
-                    packet.time_base = Fraction(1, CLOCK)
-                    packet.stream = stream
-                    if stream is audio:
-                        packet.duration = STEP
-                    else:
-                        packet.duration = (
-                            units[index + 1][0] - stamp
-                            if index + 1 < len(units)
-                            else stamp - units[index - 1][0]
-                        )
-                        packet.is_keyframe = index in keyframes
-                    packets.append(packet)
-            for packet in sorted(packets, key=lambda item: item.dts):
+            # Both clocks are strictly increasing. A stable merge preserves the
+            # video-first tie break without buffering every payload and Packet.
+            for stamp, index, payload in merge(*_units(clear, time), key=itemgetter(0)):
+                packet = av.Packet(payload[7:] if short_edit and index is None else payload)
+                packet.pts = packet.dts = stamp - origin
+                packet.time_base = Fraction(1, CLOCK)
+                if index is None:
+                    packet.stream = audio
+                    packet.duration = STEP
+                else:
+                    packet.stream = video
+                    packet.duration = (
+                        time.video[index + 1] - stamp
+                        if index + 1 < len(time.video)
+                        else stamp - time.video[index - 1]
+                    )
+                    packet.is_keyframe = index in keyframes
                 writer.mux(packet)
                 require(os.fstat(fd).st_size < limit, "Native MP4 size limit")
 
 
-def remux(clear: bytes) -> bytes:
+def remux(clear: bytes | _Source) -> bytes:
     """Copy complete PES access units, without re-encoding or dropping a timestamp."""
     # The length-preserving stream is smaller than the validated input set
     # (no IMKH headers). Never spend unused input quota on container overhead.
-    limit = min(MAX_MP4, len(clear) + _MP4_OVERHEAD)
-    time = timeline([clear])
-    source = _source(clear, time)
+    source = prepare(clear)
+    limit = min(MAX_MP4, len(source.data) + _MP4_OVERHEAD)
     fd = os.memfd_create("native-mp4")
     try:
-        _mux(clear, time, source, fd, limit)
+        _mux(source.data, source.time, source.frames, fd, limit)
         size = os.fstat(fd).st_size
         require(0 < size < limit, "Native MP4 remux failed")
         buf = os.pread(fd, size, 0)
@@ -332,25 +353,11 @@ class _Decoded:
 
 
 def _decode(data: bytes, fmt: str) -> _Decoded:
-    if fmt == "mpeg":
-        return _source(data, timeline([data]))
     av: Any = import_module("av")
 
     result = _Decoded()
     with av.open(BytesIO(data), format=fmt, options={"protocol_whitelist": "pipe"}) as reader:
-        require(
-            len(reader.streams) == 2
-            and len(reader.streams.audio) == len(reader.streams.video) == 1,
-            "Expected one audio and one video track",
-        )
-        video = reader.streams.video[0].codec_context
-        require(
-            video.name == "hevc"
-            and reader.streams.audio[0].codec_context.name == "aac"
-            and 0 < video.width <= MAX_WIDTH
-            and 0 < video.height <= MAX_HEIGHT,
-            "Unsupported codec or geometry",
-        )
+        _streams(reader)
         for stream in reader.streams:
             stream.codec_context.thread_count = 1
             stream.codec_context.options = {"err_detect": "explode"}
@@ -359,15 +366,15 @@ def _decode(data: bytes, fmt: str) -> _Decoded:
     return result
 
 
-def verify(clear: bytes, mp4: bytes, time: Timeline) -> tuple[int, int]:
-    src = _decode(clear, "mpeg")
+def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int]:
+    source = prepare(clear)
+    # The decoded units already match the clear PES clocks. Check those clocks
+    # against the original per-part timeline before comparing the decoded MP4.
     require(
-        [t * CLOCK for t in src.video] == time.video
-        and [t * CLOCK for t in src.audio] == time.audio
-        and bool(src.keyframes)
-        and src.keyframes[0] == 0,
+        source.time.video == time.video and source.time.audio == time.audio,
         "Source frames do not match packet clocks",
     )
+    src = source.frames
     out = _decode(mp4, "mp4")
     require(
         len(src.audio) == len(out.audio)

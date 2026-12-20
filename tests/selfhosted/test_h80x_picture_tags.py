@@ -383,3 +383,13 @@ def test_named_receipt_requires_camera_wall_time_not_an_assumed_utc_stamp():
         checksum=CHECKSUM.encode(),
         stamp=STAMP.replace(tzinfo=UTC),
     )
+
+
+@pytest.mark.parametrize(
+    "path", [("basic", "dateTime"), ("intelligentTag", "startTime"), ("intelligentTag", "endTime")]
+)
+def test_receipt_rejects_overflowing_offset_minutes(path):
+    section, field = path
+    # fromisoformat alone would normalize the malformed offset to +02:00.
+    wrong = receipt()[section][field].replace("+02:00", "+01:60")
+    assert not matched(publish(changed(path, wrong)))

@@ -279,3 +279,36 @@ def test_a_write_fences_activity_and_reports_on_both_channels(tmp_path, contexts
             await server.stop()
 
     asyncio.run(asyncio.wait_for(run(), 10))
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_delayed_report_retry_compares_its_own_sequence(now: list[float], retry: bool) -> None:
+    evidence = cloud.RecordingEvidence()
+    evidence.report(11, {1: True})
+    evidence.report(12, {1: False})
+    now[0] += 2
+    evidence.report(11, {1: retry})
+    observation = evidence.snapshot(1, 5)
+    if retry:
+        # A genuine delayed retry must not invalidate or refresh the later report.
+        assert observation.reported_enabled is False and observation.report_age_seconds == 2
+    else:
+        # This conflicts with sequence 11, despite matching sequence 12.
+        assert observation.reported_enabled is None and observation.report_age_seconds is None
+    evidence.report(13, {1: True})
+    assert evidence.snapshot(1, 5).reported_enabled is True
+
+
+def test_report_history_evicts_oldest_without_promoting_a_retry(now: list[float]) -> None:
+    evidence = cloud.RecordingEvidence()
+    for sequence in range(32):
+        evidence.report(sequence, {1: False})
+    now[0] += 1
+    evidence.report(0, {1: False})
+    assert evidence.snapshot(1, 5).report_age_seconds == 1
+    evidence.report(32, {1: False})
+    evidence.invalidate()
+    evidence.report(1, {1: False})
+    assert evidence.snapshot(1, 5).reported_enabled is None
+    evidence.report(0, {1: True})
+    assert evidence.snapshot(1, 5).reported_enabled is True

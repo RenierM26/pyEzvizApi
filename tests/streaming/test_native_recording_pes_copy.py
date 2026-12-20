@@ -103,3 +103,34 @@ def test_packet_copy_keeps_mp4_output_bounded(movie, monkeypatch):
     monkeypatch.setattr(native, "MAX_MP4", 256)
     with pytest.raises(PyEzvizError, match="MP4"):
         native.remux(clear)
+
+
+def test_conversion_decodes_source_and_mp4_once_each(movie, tmp_path, monkeypatch):
+    path = tmp_path / "event"
+    fixture._save(path, movie)
+    calls = []
+    source, output = native._source, native._decode
+
+    def decode_source(clear, time):
+        calls.append("source")
+        return source(clear, time)
+
+    def decode_output(data, fmt):
+        calls.append(fmt)
+        return output(data, fmt)
+
+    monkeypatch.setattr(native, "_source", decode_source)
+    monkeypatch.setattr(native, "_decode", decode_output)
+    info = record_native_clip(path, media_key=fixture._KEY)
+    assert info.verified_size == (160, 128)
+    assert calls == ["source", "mp4"]
+
+
+def test_prepared_source_still_has_to_match_the_original_packet_clocks(movie):
+    time = native.timeline([p[40:] for p in movie])
+    clear = native.clear_stream(b"".join(p[40:] for p in movie), time, fixture._KEY)
+    source = native.prepare(clear)
+    mp4 = native.remux(source)
+    time.audio[-1] += 1
+    with pytest.raises(PyEzvizError, match="packet clocks"):
+        native.verify(source, mp4, time)

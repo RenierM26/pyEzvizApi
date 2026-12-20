@@ -12,7 +12,6 @@ from importlib.util import find_spec
 import logging
 import os
 from pathlib import Path
-import shutil
 import stat
 from typing import Literal
 
@@ -95,8 +94,8 @@ class NativeMotionConfig:
             raise ValueError("Expected an owner-only 0700 recording directory")
         if self.retain_media and os.path.lexists(path / _DIAGNOSTIC):
             raise FileExistsError("Diagnostic media destination already occupied")
-        if find_spec("av") is None or not shutil.which("ffmpeg", path=os.defpath):
-            raise RuntimeError("Install the streaming extra and system FFmpeg")
+        if find_spec("av") is None:
+            raise RuntimeError("Install the streaming extra for native recording")
 
 
 class _NativeStore(ClipDirectory):

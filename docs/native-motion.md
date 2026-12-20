@@ -13,7 +13,8 @@ admission, automatic capture, conversion or deletion.
 ## Run the example
 
 Use the [source example](../examples/native_motion.py) from a matching checkout.
-Install the SDK's `streaming` extra and system FFmpeg with HEVC/AAC support.
+Install the SDK's `streaming` extra. PyAV's linked FFmpeg libraries must
+support HEVC and AAC. This recorder does not require the `ffmpeg` executable.
 Use a dedicated, unprivileged and resource-limited service account. Provide
 the [receiver prerequisites](native-upload.md#before-starting), including
 camera-specific routing to the local LBS/DAS service, direct HTTPS with a
@@ -300,7 +301,8 @@ interval or `"limit"` when the hard cutoff came first. Either may cover only
 part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or
 `stopped` (admission halted; inspect storage privately before restarting).
-The callback strings are unchanged. Read
+An unsupported codec feature rejects only that clip; the recorder can accept
+the next capture. The callback strings are unchanged. Read
 [`server.native_failure_counts()`](native-upload.md#diagnosing-failed-recordings)
 for fixed categories. For example, if a ready set returns `rejected`, compare
 the `continuity` and `seal` counts with the media-stage counts before

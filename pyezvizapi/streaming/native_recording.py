@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
-import subprocess
 import sys
 from typing import Literal
 
@@ -100,16 +99,21 @@ def _verified_mp4(
     raw = b"".join(parts)
     del parts
     try:
+        from av.error import FFmpegError  # noqa: PLC0415 - optional streaming dependency
+    except ImportError:
+        raise PyEzvizError("Install the streaming extra for native recording") from None
+    try:
         progress.stage = "decrypt"
         clear = av.clear_stream(raw, time, media_key)
         del raw
         progress.stage = "remux"
-        mp4 = av.remux(clear)
+        prepared = av.prepare(clear)
+        mp4 = av.remux(prepared)
         progress.stage = "decode"
-        size = av.verify(clear, mp4, time)
-    except ImportError:
-        raise PyEzvizError("Install the streaming extra for native recording") from None
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, EOFError, OverflowError):
+        size = av.verify(prepared, mp4, time)
+    except (FFmpegError, ImportError, OSError, ValueError, RuntimeError, EOFError, OverflowError):
+        # Unsupported PyAV features need not inherit OSError or ValueError.
+        # Reject this clip without stopping the automatic receiver.
         raise PyEzvizError("Cannot convert or verify the native recording") from None
     return _info(count, time, size, len(mp4)), mp4
 

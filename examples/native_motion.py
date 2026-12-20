@@ -19,6 +19,7 @@ import tomllib
 from typing import Any
 from urllib.parse import urlsplit
 
+from pyezvizapi.devices.camera_events import CameraEventType
 from pyezvizapi.selfhosted import (
     AlarmPicture,
     AlarmPictureListener,
@@ -95,6 +96,14 @@ def completed_picture(picture: AlarmPicture) -> None:
     )
 
 
+def _event_types(settings: dict[str, Any]) -> frozenset[CameraEventType]:
+    """Read one table independently; the SDK validates supported event names."""
+    values = settings.get("event_types", ["motion"])
+    if not isinstance(values, list) or any(type(kind) is not str for kind in values):
+        raise ValueError("Expected an event_types array of strings")
+    return frozenset(values)
+
+
 def picture_options(
     data: dict[str, Any], tls: ssl.SSLContext
 ) -> tuple[AlarmPictureListener | None, str | None]:
@@ -109,9 +118,6 @@ def picture_options(
         or not all(isinstance(raw[k], str) and raw[k] for k in required)
     ):
         raise ValueError("Expected explicit picture hostname and credential")
-    event_types = raw.get("event_types", ["motion"])
-    if not isinstance(event_types, list) or any(type(kind) is not str for kind in event_types):
-        raise ValueError("Expected picture event_types array")
     port = raw.get("port", 443)
     if type(port) is not int:
         raise ValueError("Expected an integer picture port")
@@ -121,7 +127,7 @@ def picture_options(
             host=data["listen_address"],
             port=port,
             ssl_context=tls,
-            event_types=frozenset(event_types),
+            event_types=_event_types(raw),
             on_picture=completed_picture,
         ),
         raw["image_password"],
@@ -145,16 +151,13 @@ def make_server(
         grants.add(DeviceCapability.RECEIVE_ALARM_PICTURES)
     if enable:
         grants.add(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
-    event_types = data.get("event_types", ["motion"])
-    if not isinstance(event_types, list) or any(type(kind) is not str for kind in event_types):
-        raise ValueError("Expected an event_types array")
     motion = NativeMotionConfig(
         directory=Path(data["directory"]),
         media_key=data["media_key"],
         keep=data.get("keep", 20),
         retain_media=retain_media,
         trigger=data.get("trigger", "motion"),
-        event_types=frozenset(event_types),
+        event_types=_event_types(data),
         idle_seconds=data.get("idle_seconds", 10),
         match_seconds=data.get("match_seconds", 30),
         on_clip=completed,

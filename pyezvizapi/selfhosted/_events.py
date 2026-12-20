@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from pyezvizapi.devices.camera_events import (
     CameraEvent,
     CameraEventType,
@@ -46,7 +48,10 @@ def event_payload(publish: DevicePublish) -> dict[str, object] | None:
 
 
 def parse_event(
-    publish: DevicePublish, serial: str
+    publish: DevicePublish,
+    serial: str,
+    *,
+    pending_report: Callable[[dict[str, object]], CameraEvent | None] | None = None,
 ) -> tuple[CameraEvent, dict[str, object]] | None:
     """Recognize observed requests; do not infer unsolicited person-report layouts."""
     data = event_payload(publish)
@@ -58,6 +63,8 @@ def parse_event(
         event = _picture_request(data, serial)
     else:
         event = alarm_report(data, serial)
+        if event is None and pending_report is not None:
+            event = pending_report(data)
     return (event, data) if event else None
 
 

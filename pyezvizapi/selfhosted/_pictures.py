@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass, field
-from functools import partial
 import json
 import re
 import secrets
@@ -139,7 +138,7 @@ def _decode(
     password: str,
     *,
     event_type: CameraEventType = "motion",
-) -> AlarmPicture:
+) -> tuple[AlarmPicture, bytes, bool]:
     """Validate bindings before decrypting the exact image record, off the event loop."""
     fields = _fields(body, boundary)
     file_id = event_id + "-2-1"
@@ -175,7 +174,7 @@ def _decode(
         or any(marker in tail for marker in (b"\xff\xd8", b"\xff\xd9"))
     ):
         raise ValueError("Unexpected JPEG alignment")
-    return AlarmPicture(
+    picture = AlarmPicture(
         event,
         file_id,
         jpeg,
@@ -184,6 +183,8 @@ def _decode(
         alignment_bytes=len(tail),
         declared_length=declared,
     )
+    # Retain the validated label and profile flag, never the original form.
+    return picture, label, event_type == "person" and "recordUrl" in data
 
 
 def _matches(data: dict[str, object], file_id: str) -> bool:
@@ -282,28 +283,15 @@ class PictureUpload:
                 body = await reader.readexactly(size)
                 if not self.active:
                     return False
-                decode = (
-                    partial(_decode, event_type=self.event_type)
-                    if self.event_type == "person"
-                    else _decode
+                picture, checksum, tagged = await asyncio.to_thread(
+                    _decode,
+                    body,
+                    boundary,
+                    self.serial,
+                    self.event_id,
+                    password,
+                    event_type=self.event_type,
                 )
-
-                def bound() -> tuple[AlarmPicture, bytes, bool]:
-                    picture = decode(body, boundary, self.serial, self.event_id, password)
-                    # Retain only an already validated label, never a credential.
-                    # The immutable form is parsed again; decryption runs once.
-                    fields = _fields(body, boundary)
-                    metadata = parse_camera_json(
-                        base64.b64decode(fields["businessbox"], validate=True).decode("utf-8")
-                    )
-                    tagged = (
-                        self.event_type == "person"
-                        and isinstance(metadata, dict)
-                        and "recordUrl" in metadata
-                    )
-                    return picture, fields["checksum"], tagged
-
-                picture, checksum, tagged = await asyncio.to_thread(bound)
             if not self.active:
                 return False
             self._timer.cancel()

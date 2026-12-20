@@ -51,6 +51,8 @@ a one-sample tolerance. No padding or gap repair is applied.
 The worker rechecks the input during conversion. It copies compressed tracks
 without re-encoding and places the MP4 index at the front. Before publishing,
 it compares decoded pixels, mono samples, dimensions and keyframe positions.
+The worker decodes the source once, copies packets in timestamp order without
+queuing the entire set, then independently decodes the resulting MP4.
 Every source access unit comes from complete, length-delimited PES packets;
 untimed video continuations remain attached to their original timed unit.
 The generic program-stream reader supplies codec parameters, not source

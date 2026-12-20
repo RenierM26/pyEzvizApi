@@ -110,7 +110,9 @@ container overhead. Allow additional memory for working copies and decoding.
   per audio packet. The set begins with a program-stream pack; later parts may
   begin on a complete supported audio or video PES packet boundary. No prefix
   scanning, byte skipping or packet repair is performed. The first picture of
-  the **set** must be a keyframe.
+  the **set** must be a keyframe. Each timestamped video PES starts a new
+  picture, including any repeated HEVC parameter sets. Untimed continuations
+  stay with that picture even when interleaved with audio.
 - Track timestamps must increase within 101 seconds, up to 3,200 points per
   track and 40,000 packet records. Each decode also has the previous aggregate
   video-work limit of 3,200 full-HD frames: at 4K this permits at most 800 frames.

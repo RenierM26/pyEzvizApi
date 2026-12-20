@@ -464,6 +464,8 @@ class NativeRecordingServer(SelfHostedServer):
                 raise Refuse("cannot open automatic window") from None
         try:
             window = self._active()
+            if motion and motion.capture:
+                check(motion.capture.accepts(pending=publish.topic == REPORT), "capture limit")
             replay = publish.sequence in window.sequences
             answer = window.handle(publish)
             if publish.topic == REPORT and session.connection is not None:
@@ -532,6 +534,12 @@ class NativeRecordingServer(SelfHostedServer):
             field = await reader.readexactly(len(prefix) + 29)
             check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
             window.lookup(field[len(prefix) : -2].decode("ascii"))
+            if self._motion:
+                capture = self._motion.capture
+                check(
+                    capture is not None and capture.window is window and capture.accepts(),
+                    "capture limit",
+                )
         progress.stage = "upload"
         window.incoming += 1
         if self._motion:

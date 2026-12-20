@@ -159,6 +159,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Give [automatic native recordings](docs/native-motion.md) up to four
+  seconds after the 55-second admission cutoff to finish pending uploads
+  and receive confirmations. The 60-second expiry is unchanged.
+- Preserve repeated HEVC parameter sets after large pictures in confirmed
+  [native recordings](docs/native-recording.md), including pictures split
+  across multiple PES packets.
 - Allow a progressing native upload to exceed six seconds only after ticket
   admission. Keep six-second idle and pre-admission limits, cap the request at
   20 seconds and never extend the original window. Preserve the last AAC block

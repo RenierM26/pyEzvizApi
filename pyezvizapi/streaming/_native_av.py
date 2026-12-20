@@ -9,6 +9,7 @@ import hashlib
 from heapq import merge
 from importlib import import_module
 from io import BytesIO
+from itertools import chain
 from operator import itemgetter
 import os
 from typing import Any
@@ -50,6 +51,7 @@ class Timeline:
     audio: list[int] = field(default_factory=list)
     payloads: list[tuple[int, int]] = field(default_factory=list)
     video_payloads: list[list[tuple[int, int]]] = field(default_factory=list)
+    video_starts: list[int] = field(default_factory=list)
 
 
 def _aac(data: bytes, start: int, end: int) -> None:
@@ -100,6 +102,7 @@ def _part(data: bytes, base: int, time: Timeline, budget: int) -> int:
                 time.payloads.append((base + i + 7, base + end))
             elif t is not None:
                 _add(time.video, t)
+                time.video_starts.append(base + start)
                 time.video_payloads.append([(base + i, base + end)])
             else:
                 require(
@@ -135,8 +138,15 @@ def clear_stream(raw: bytes, time: Timeline, media_key: str | bytes) -> bytes:
     if not isinstance(media_key, (str, bytes)) or not media_key:
         raise PyEzvizError("A configured media key is required")
     key = media_aes_key(media_key)
-    result = bytearray(decrypt_hikvision_ps_video(raw, key, nalu_header_size=2))
-    require(len(result) == len(raw), "Video transform changed packet lengths")
+    # Unlike a generic PS feed, each timed video PES starts a complete
+    # native access unit. Keep untimed continuations with it, but never let
+    # a large previous picture hide the next unit's repeated VPS/SPS.
+    result = bytearray()
+    start = 0
+    for end in chain(time.video_starts[1:], (len(raw),)):
+        result.extend(decrypt_hikvision_ps_video(raw[start:end], key, nalu_header_size=2))
+        require(len(result) == end, "Video transform changed packet lengths")
+        start = end
     for start, end in time.payloads:
         require(result[start - 7 : end] == raw[start - 7 : end], "Unexpected audio modification")
         result[start:end] = decrypt_aac_access_unit(raw[start:end], key)

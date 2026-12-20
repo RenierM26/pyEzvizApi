@@ -251,13 +251,19 @@ all-day command. Retention cannot be turned on via TOML in this example.
   expected gap between five-second parts. A late part can be missed; nearby
   events may share a set. Both timing options must be positive and less than
   55 seconds.
-- At **55 seconds** the recorder closes admission even if uploads have not
-  gone quiet. A ready set can be saved as a bounded segment, not proof that
-  the event ended. Unused destinations are not missing confirmations. The
-  recorder never publishes MP4s with a pending upload or write, a missing
-  confirmation, a gap, fewer than two parts or a missing required motion hint.
-  Integrity and decoded-media checks still apply. This does not extend the
-  60-second ticket lifetime or guarantee gapless recording across windows.
+- At **55 seconds** the recorder stops issuing grants and admitting uploads,
+  including unused tickets on existing HTTPS connections. An upload is admitted
+  only after the full ticket field passes validation. A matched set can take up
+  to **four more seconds** to finish already admitted transfers, writes and
+  their exact camera confirmations. It closes as soon as ready, without waiting
+  for another idle interval. Progress never resets this deadline. At **59 seconds**,
+  unfinished sets are discarded. Sealing must still pass the
+  original 60-second expiry check.
+- A limit-ended clip is a bounded segment, not proof the event ended or a
+  guarantee of gapless recording across windows. Unused destinations are not
+  missing confirmations. The recorder never publishes a pending, unconfirmed,
+  discontinuous or single-part set, or one missing its required motion hint.
+  Integrity and decoded-media checks still apply.
 - Replacing or losing the authenticated connection discards unsealed work,
   clears pending observations and requires fresh authentication. The next
   eligible request automatically opens a new window. No command is replayed.

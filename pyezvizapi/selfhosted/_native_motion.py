@@ -24,8 +24,10 @@ from pyezvizapi.streaming.native_recording import NativeRecordingInfo, _MediaPro
 from ._native_upload import TTL, DiscontinuousSet, Refuse, UploadWindow, exclusive, private_dir
 
 _LOGGER = logging.getLogger(__name__)
-# Leave time for the receiver to seal the set before its non-extendable expiry.
+# Close admission at 55 s. Allow pending work up to four more seconds,
+# leaving a second to seal before the independent, non-extendable expiry.
 _LIMIT = TTL - 5
+_DRAIN = 4
 _DIAGNOSTIC = "diagnostic-media"
 EndReason = Literal["idle", "limit"]
 Source = Literal["upload_request", "picture_request", "alarm_report", "native_request"]
@@ -174,7 +176,10 @@ class Capture:
         self.config = config
         self.window = window
         self.requested_at = datetime.now(UTC)
-        self.first = self.last = asyncio.get_running_loop().time()
+        self.last = asyncio.get_running_loop().time()
+        # Anchor to the original grant window, not the end of setup.
+        # Translate elapsed time since the two clocks can use different epochs.
+        self.first = self.last - (TTL - (window.deadline - window.clock()))
         self.source: Source | None = (
             "native_request" if config.trigger == "native_request" else None
         )
@@ -193,19 +198,30 @@ class Capture:
         self.last = asyncio.get_running_loop().time()
         self.schedule()
 
+    @property
+    def _limit(self) -> float:
+        return self.first + _LIMIT
+
+    def accepts(self, *, pending: bool = False) -> bool:
+        """Enforce admission even when a timer is queued behind network I/O."""
+        deadline = self._limit + (_DRAIN if pending else 0)
+        return asyncio.get_running_loop().time() < deadline
+
+    def _pending(self) -> bool:
+        return bool(self.window.incoming or self.window.reserved) or any(
+            s.meta is not None and not s.matched for s in self.window.slots.values()
+        )
+
     def ready(self) -> bool:
-        received = [s for s in self.window.slots.values() if s.meta is not None]
         return (
             self.source is not None
-            and not self.window.incoming
-            and not self.window.reserved
-            and len(received) >= 2
-            and all(s.matched for s in received)
+            and not self._pending()
+            and sum(s.meta is not None for s in self.window.slots.values()) >= 2
         )
 
     def schedule(self) -> None:
         self.cancel()
-        deadline = self.first + _LIMIT
+        deadline = self._limit
         if self.source is None:
             deadline = self.first + self.config.match_seconds
         elif self.ready():
@@ -217,13 +233,20 @@ class Capture:
         loop = asyncio.get_running_loop()
         if loop.time() < deadline:
             self.timer = loop.call_at(deadline, self._due, deadline)
-        else:
-            # Take the decision before detaching writers: an in-flight part
-            # must not become eligible just because teardown finished its I/O.
+            return
+        # Only work admitted before the limit can finish. A successful write
+        # or receipt calls activity(), which schedules an immediate recheck
+        # against the original limit. Neither activity nor hints buy more time.
+        end = self._limit + _DRAIN
+        if loop.time() < end:
+            if deadline >= self._limit and self.source is not None and self._pending():
+                self.timer = loop.call_at(end, self._due, end)
+                return
             if self.ready():
                 idle_at = self.last + self.config.idle_seconds
                 self.end_reason = "idle" if idle_at <= deadline else "limit"
-            self.finish()
+        # Decide before detaching writers; teardown cannot rescue a partial set.
+        self.finish()
 
     def cancel(self) -> None:
         if self.timer is not None:

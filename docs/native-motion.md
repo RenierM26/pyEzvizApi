@@ -425,6 +425,9 @@ all-day command. Retention cannot be turned on via TOML in this example.
   Use [request counters](native-upload.md#grant-retries-and-http-failures)
   to distinguish same-sequence replies from refused repeats and HTTP failures
   before ticket processing. None of those retries refreshes the idle timer.
+  For `http_window`, use the [window refusal breakdown](native-upload.md#http-window-refusals)
+  to distinguish a recorder still finalizing its last set from a connected
+  camera with no open set. A refused connection is not proof of a lost clip.
   Compare [header timeout counts](native-upload.md#http-header-timeouts)
   to distinguish an empty wait after HTTP 200 from a wait with bytes pending.
   Neither proves a part was lost.

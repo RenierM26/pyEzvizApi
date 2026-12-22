@@ -196,6 +196,29 @@ produce a verified clip if a second consecutive part is uploaded and confirmed
 in time. Equal retry and HTTP counts cannot pair those events, identify lost
 parts or explain why a camera stopped sending them.
 
+### HTTP window refusals
+
+For each `http_window`, the receiver records its state **before reading
+the header**. Read `server.native_window_refusal_counts()` or
+`hub.native_window_refusal_counts(serial)` on the server loop. The result is
+a copy of nonzero counts since construction, not additional failures. Each
+count saturates independently at 2,147,483,647.
+
+| Code | State at the failed window check, in priority order |
+| --- | --- |
+| `no_link` | No connected, authenticated camera link, even if cleanup is pending. |
+| `inactive` | A window was attached but failed validation, for example after expiry. |
+| `finalizing` | No attached window; the previous set was still closing. This includes discard, waiting for a conversion slot and conversion itself. |
+| `no_window` | The camera was connected with no attached window or pending cleanup. |
+
+For example, a camera can hit `finalizing` even while
+`hub.recording_available(serial)` is true. The recorder is running but cannot
+admit another set yet. A later `no_window` can occur before the first grant
+or between sets. Neither code proves the camera sent a grant request, or
+that one was withheld. Compare grant decisions and clip outcomes separately.
+An empty first connection **after** the window check passes can instead
+produce `http_empty` without any change of window.
+
 ### HTTP header timeouts
 
 To investigate `http_timeout`, compare snapshots of
@@ -214,7 +237,11 @@ timeouts**, not additional failures.
 | `unknown` | The reader state could not be classified safely. |
 
 For example, `reuse_empty` is consistent with an idle keep-alive connection.
-It does not prove the camera was finished. Buffered bytes do not establish
+The same timeout can occur between two successful parts, after the last
+confirmed part, or while a confirmation is missing. Do not subtract it
+from a zero-error check or count it as a lost clip. Check uploaded and
+confirmed parts while the window is active and use the final clip or error
+callback for the automatic capture outcome. Buffered bytes do not establish
 that a valid upload was in progress. The receiver checks only whether the
 standard asyncio reader's buffer is empty when the read times out; it does
 not read ahead or retain header contents for diagnostics. Unsupported reader

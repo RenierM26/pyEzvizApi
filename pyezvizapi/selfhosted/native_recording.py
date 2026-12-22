@@ -233,6 +233,7 @@ class NativeRecordingServer(SelfHostedServer):
         self._failures: dict[str, int] = {}
         self._requests: dict[str, int] = {}
         self._header_timeouts: dict[str, int] = {}
+        self._window_refusals: dict[str, int] = {}
         if motion is not None and not isinstance(motion, NativeMotionConfig):
             raise ValueError("Expected explicit native motion configuration")
         self._motion = (
@@ -374,6 +375,28 @@ class NativeRecordingServer(SelfHostedServer):
     def _record_request(self, code: str) -> None:
         if code in _REQUEST_CODES:
             self._requests[code] = min(self._requests.get(code, 0) + 1, 2**31 - 1)
+
+    def _record_window_refusal(self) -> None:
+        # Snapshot at refusal, before draining the error response can yield.
+        session = self._sessions.get(self._serial)
+        if session is None or session.connection is None or not session.state.connected:
+            key = "no_link"
+        elif self._window is not None:
+            key = "inactive"
+        elif self._cleanup is not None and not self._cleanup.done():
+            key = "finalizing"
+        else:
+            key = "no_window"
+        counts = self._window_refusals
+        counts[key] = min(counts.get(key, 0) + 1, 2**31 - 1)
+
+    def native_window_refusal_counts(self) -> dict[str, int]:
+        """Copy the breakdown of http_window since construction, on the server loop.
+
+        These are receiver states at the pre-header check, not counts of lost
+        parts or evidence that a particular grant request was refused.
+        """
+        return self._window_refusals.copy()
 
     def _record_header_timeout(
         self, progress: _RequestProgress, reader: asyncio.StreamReader, *, reused: bool
@@ -714,7 +737,9 @@ class NativeRecordingServer(SelfHostedServer):
                     if progress.stage == "http":
                         code = progress.http_failure(error)
                         self._record_request(code)
-                        if code == "http_timeout":
+                        if code == "http_window":
+                            self._record_window_refusal()
+                        elif code == "http_timeout":
                             self._record_header_timeout(
                                 progress, reader, reused=bool(request_number)
                             )

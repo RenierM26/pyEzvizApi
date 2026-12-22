@@ -237,12 +237,23 @@ retain inputs, or change what the recorder accepts.
 
 | `code` | Check |
 | --- | --- |
-| `source_layout`, `source_probe` | Preparing the joined stream or opening it to check tracks, codecs and dimensions. |
+| `source_layout` | Preparing the joined stream before opening it. |
+| `source_open`, `source_close` | Opening the source reader or closing it after its header checks passed. |
+| `source_tracks` | Checking for exactly one video and one audio track, with no extra streams. |
+| `source_codec` | Checking the codec named by `track`: HEVC for video, AAC for audio. |
+| `source_geometry` | Checking that the video width and height are positive and at most 3840 and 2160 respectively. |
+| `source_probe` | The initial probe failed without a more specific location. |
 | `source_decode`, `source_clock` | Decoding source access units or checking source timing and the initial keyframe. |
 | `frame_timing`, `audio_format`, `video_format` | Missing time or corrupt frame, or an unsupported decoded format or frame count. |
 | `pixel_work_limit` | The next frame would exceed the [decoded video budget](native-recording.md). |
 | `mp4_write`, `mp4_size`, `mp4_index` | Writing MP4 packets, checking output size, or reading the front index. |
 | `mp4_decode`, `mp4_media`, `mp4_clock` | Decoding the MP4, matching media to the source, or comparing track clocks. |
+
+The probe reports the check in progress, not the underlying cause. For
+example, `source_geometry` can mean a missing width, not necessarily an
+oversized picture. Codec names and unverified dimensions are not returned.
+The same header checks during packet copy or output verification retain
+`mp4_write` or `mp4_decode`, not an initial probe code.
 
 A frame check can fail while preparing the source (`remux`) or independently
 decoding the MP4 (`decode`). `track` names the affected track when known.

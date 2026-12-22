@@ -244,7 +244,12 @@ def _units(clear: bytes, time: Timeline) -> tuple[_Units, _Units]:
 
 ConversionCode = Literal[
     "source_layout",
+    "source_open",
     "source_probe",
+    "source_tracks",
+    "source_codec",
+    "source_geometry",
+    "source_close",
     "source_decode",
     "source_clock",
     "frame_timing",
@@ -300,27 +305,41 @@ def checking(
 
 
 def _streams(reader: Any) -> tuple[Any, Any]:
+    # Only refine the initial source probe. The muxer and the MP4 decoder
+    # repeat these checks and must retain their own failure locations.
+    progress = _cursor.get()
+    source = progress is not None and progress.code == "source_probe"
+    if source:
+        checking("source_tracks")
     require(
         len(reader.streams) == 2 and len(reader.streams.audio) == len(reader.streams.video) == 1,
         "Expected one audio and one video track",
     )
     video, audio = reader.streams.video[0], reader.streams.audio[0]
+    message = "Unsupported codec or geometry"
+    if source:
+        checking("source_codec", "video")
+    require(video.codec_context.name == "hevc", message)
+    if source:
+        checking("source_codec", "audio")
+    require(audio.codec_context.name == "aac", message)
+    if source:
+        checking("source_geometry", "video")
     require(
-        video.codec_context.name == "hevc"
-        and audio.codec_context.name == "aac"
-        and 0 < video.codec_context.width <= MAX_WIDTH
-        and 0 < video.codec_context.height <= MAX_HEIGHT,
-        "Unsupported codec or geometry",
+        0 < video.codec_context.width <= MAX_WIDTH and 0 < video.codec_context.height <= MAX_HEIGHT,
+        message,
     )
     return video, audio
 
 
 def _source(clear: bytes, time: Timeline) -> _Decoded:
     av: Any = import_module("av")
-    checking("source_probe")
+    checking("source_open")
     # Probe bounded codec parameters before allocating decoded image planes.
     with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
+        checking("source_probe")
         result = _Decoded.from_probe(reader)
+        checking("source_close")
     checking("source_decode")
     for codec, units in zip(("hevc", "aac"), _units(clear, time), strict=True):
         checking("source_decode", "video" if codec == "hevc" else "audio")

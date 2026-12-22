@@ -248,8 +248,8 @@ A frame check can fail while preparing the source (`remux`) or independently
 decoding the MP4 (`decode`). `track` names the affected track when known.
 `accepted_frames` counts previously accepted frames on that track when
 available. Only a pixel-work rejection includes `video_size` (width, height).
-Other details are `None`. For example, `pixel_work_limit`, `800` and
-`(3840, 2160)` mean that the **801st** 4K frame exceeded the budget.
+Other details are `None`. For example, `pixel_work_limit`, `900` and
+`(3840, 2160)` mean that the **901st** 4K frame exceeded the budget.
 The `remux` counter alone cannot establish that cause or implicate the writer.
 
 As with timeline failures, this is the last clip or error outcome per camera,

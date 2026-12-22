@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Bound the wait for [multi-camera shutdown](docs/native-motion.md#continuous-multi-camera-service)
+  with `NativeRecordingHub.stop(timeout=...)`. Close camera connections before
+  waiting for sealed clips. A timed-out caller can rejoin the same drain.
 - Inspect [native grant decisions and pre-ticket HTTP failures](docs/native-upload.md#grant-retries-and-http-failures)
   with `native_request_counts()` on a server or `native_request_counts(serial)`
   on a hub. These counters do not expose request values or change admission.
@@ -46,10 +49,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and consume each pending picture once. A real HTTP-accepted image/receipt
   pair is verified by offline replay; generated TLS peers cover callbacks.
 - Accept complete supported PES boundaries after the first native program-stream
-  part and validate up to 4K HEVC while retaining the previous aggregate decoded
-  pixel-work budget. Copy every timed access unit from strict PES boundaries
-  instead of relying on generic program-stream demuxing, preserving three
-  previously omitted units in a retained H80x set. All 449 4K video frames and
+  part and validate up to 4K HEVC. Raise the decoded 3840 × 2160 allowance
+  from 800 to 900 frames only when the probe and frame dimensions agree.
+  Keep the earlier pixel budget at other sizes. Copy every timed access unit
+  from strict PES boundaries instead of relying on generic program-stream
+  demuxing, preserving three previously omitted units in a retained H80x set.
+  All 449 4K video frames and
   467 AAC frames now verify against the source without re-encoding. See
   [native recording limits](docs/native-recording.md#receiver-handoff).
   Decode the source once and copy packets in timestamp order without buffering

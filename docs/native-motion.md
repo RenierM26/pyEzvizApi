@@ -160,12 +160,26 @@ UMask=0077
 ExecStart=/opt/recorder/venv/bin/python /opt/recorder/examples/native_motion.py /etc/recorder/private.toml
 Restart=on-failure
 RestartSec=10
+TimeoutStopSec=65s
 ```
 
-Use an appropriate shutdown timeout for all outstanding conversions. SIGTERM
-closes admission, discards unfinished uploads and waits for sealed conversions
-before unlocking storage. The example exits with an error on failed startup
-or if all recorders halt. Do not run two processes over the same directories.
+On SIGTERM the example closes admission and camera connections, discards
+unfinished uploads and waits for sealed conversions before unlocking storage.
+Size the supervisor's hard timeout for **all** queued and active conversions.
+For example, 65 seconds leaves five seconds beyond a 60-second drain budget
+for a tested 1080p and 4K pair. Allow more for slower hardware or more cameras.
+A forced stop may lose pending clips and leave private staging data. Confirm
+process exit and inspect storage before reusing it. Never run two processes
+over the same directories.
+
+In an application, `await hub.stop(timeout=60)` bounds the wait for the
+**whole hub**, not each camera. On `TimeoutError` the original drain continues:
+keep the loop running and call `await hub.stop()` to join it before restarting.
+Concurrent callers share one drain. Timing out does not kill a codec thread,
+release its lock or prove a clip was saved. Use a separate process supervisor
+for a hard deadline. The default `await hub.stop()` waits for full cleanup.
+
+The example exits with an error on failed startup or if all recorders halt.
 A service manager, network routes and certificates are not installed by the SDK.
 
 ### Enable on connection

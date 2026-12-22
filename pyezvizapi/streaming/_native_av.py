@@ -37,8 +37,11 @@ _AAC_CONFIG = b"\x14\x08"
 MAX_FRAMES = 3200
 MAX_WIDTH = 3840
 MAX_HEIGHT = 2160
-# Preserve the previous aggregate 1080p decode-work bound for larger frames.
+# Keep the general work ceiling. Only a matching UHD probe and decoded
+# geometry get one minute at 15 fps, independently for source and output.
 MAX_PIXEL_WORK = MAX_FRAMES * 1920 * 1080
+_UHD = (3840, 2160)
+_UHD_PIXEL_WORK = 900 * _UHD[0] * _UHD[1]
 MAX_PACKETS = 40000
 MAX_TICKS = CLOCK * 101
 _MP4_OVERHEAD = 2 * 1024**2
@@ -317,8 +320,7 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
     checking("source_probe")
     # Probe bounded codec parameters before allocating decoded image planes.
     with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
-        _streams(reader)
-    result = _Decoded()
+        result = _Decoded.from_probe(reader)
     checking("source_decode")
     for codec, units in zip(("hevc", "aac"), _units(clear, time), strict=True):
         checking("source_decode", "video" if codec == "hevc" else "audio")
@@ -450,6 +452,13 @@ class _Decoded:
     samples: Any = field(default_factory=hashlib.sha256)
     size: tuple[int, int] = (0, 0)
     pixel_work: int = 0
+    probed_size: tuple[int, int] | None = None
+
+    @classmethod
+    def from_probe(cls, reader: Any) -> _Decoded:
+        video, _ = _streams(reader)
+        codec = video.codec_context
+        return cls(probed_size=(codec.width, codec.height))
 
     def accept(self, frame: Any) -> None:
         pts = frame.pts
@@ -480,7 +489,8 @@ class _Decoded:
         ):
             checking("video_format", "video", len(self.video))
             raise PyEzvizError("Unexpected video format")
-        if self.pixel_work + size[0] * size[1] > MAX_PIXEL_WORK:
+        limit = _UHD_PIXEL_WORK if self.probed_size == size == _UHD else MAX_PIXEL_WORK
+        if self.pixel_work + size[0] * size[1] > limit:
             checking("pixel_work_limit", "video", len(self.video), size)
             raise PyEzvizError("Decoded video pixel-work limit exceeded")
         self.pixel_work += size[0] * size[1]
@@ -502,9 +512,8 @@ class _Decoded:
 def _decode(data: bytes, fmt: str) -> _Decoded:
     av: Any = import_module("av")
 
-    result = _Decoded()
     with av.open(BytesIO(data), format=fmt, options={"protocol_whitelist": "pipe"}) as reader:
-        _streams(reader)
+        result = _Decoded.from_probe(reader)
         for stream in reader.streams:
             stream.codec_context.thread_count = 1
             stream.codec_context.options = {"err_detect": "explode"}

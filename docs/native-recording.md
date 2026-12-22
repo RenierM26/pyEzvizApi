@@ -114,9 +114,13 @@ container overhead. Allow additional memory for working copies and decoding.
   picture, including any repeated HEVC parameter sets. Untimed continuations
   stay with that picture even when interleaved with audio.
 - Track timestamps must increase within 101 seconds, up to 3,200 points per
-  track and 40,000 packet records. Each decode also has the previous aggregate
-  video-work limit of 3,200 full-HD frames: at 4K this permits at most 800 frames.
-  No wraparound or reordering is supported.
+  track and 40,000 packet records. No wraparound or reordering is supported.
+- When the stream probe and decoded frames both report **3840 × 2160**,
+  allow up to **900 video frames** (one minute at 15 fps), up from 800.
+  Check the source and the MP4 separately. Other sizes keep the aggregate
+  limit of 3,200 full-HD frames' worth of pixels per decode. Exceeding a
+  limit rejects the whole recording, not just the excess frames. This
+  allowance does not extend the [upload window](native-motion.md) or tickets.
 
 ## Evidence and camera compatibility
 

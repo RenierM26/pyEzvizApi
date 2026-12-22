@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from ipaddress import ip_address
+import math
 from pathlib import Path
 import ssl
 from typing import Literal
@@ -139,6 +140,8 @@ class _Receiver(NativeRecordingServer):
         # A partially completed login cannot attach to a subsequent service run.
         self._sessions[self._serial].pending_keys.clear()
         self._revoke_native()
+        # Do not keep DAS or pending logins alive behind a sealed conversion.
+        self._close_connections()
 
     async def stop(self) -> None:
         if self._enable_task is not None:
@@ -213,6 +216,7 @@ class NativeRecordingHub:
         self._listeners: dict[_Service, asyncio.Server] = {}
         self._generation: object | None = None
         self._lifecycle = asyncio.Lock()
+        self._stopping: asyncio.Task[None] | None = None
         self._max_conversions = max_conversions
         directories: set[Path] = set()
         pictures_used = False
@@ -347,6 +351,8 @@ class NativeRecordingHub:
 
     async def start(self) -> None:
         """Acquire all listeners and directory locks, or release them all."""
+        if self._stopping is not None:
+            raise RuntimeError("Join the pending stop before starting the recording hub")
         async with self._lifecycle:
             if self._generation is not None:
                 raise ValueError("Recording hub already started")
@@ -364,8 +370,45 @@ class NativeRecordingHub:
                 await self._shutdown()
                 raise
 
-    async def stop(self) -> None:
-        """Stop admission for every camera and drain sealed work before returning."""
+    async def stop(self, *, timeout: float | None = None) -> None:
+        """Revoke admission and join all sealed work, optionally bounding this wait.
+
+        TimeoutError leaves the drain running with its directory locks. Keep
+        the loop alive and call stop again before restarting. Waiting without
+        a timeout retains the original full-drain behavior.
+        """
+        if timeout is not None and (
+            type(timeout) not in (int, float) or timeout <= 0 or not math.isfinite(timeout)
+        ):
+            raise ValueError("Expected a positive finite shutdown timeout")
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout is None else loop.time() + timeout
+        if self._stopping is None:
+            self._stopping = asyncio.create_task(self._stop_once())
+        task = self._stopping
+        try:
+            # A timeout or cancellation must never unlock a directory under
+            # its converter. Concurrent callers all join the same operation.
+            done, _ = await asyncio.wait({task}, timeout=timeout)
+        except asyncio.CancelledError:
+            remaining = None if deadline is None else max(0.0, deadline - loop.time())
+            await asyncio.wait({task}, timeout=remaining)
+            # Keep late failures for the next joiner, not a cancelled one.
+            if (
+                self._stopping is task
+                and task.done()
+                and not task.cancelled()
+                and task.exception() is None
+            ):
+                self._stopping = None
+            raise
+        if not done:
+            raise TimeoutError("Recording hub shutdown still pending")
+        if self._stopping is task:
+            self._stopping = None
+        task.result()
+
+    async def _stop_once(self) -> None:
         async with self._lifecycle:
             if self._listeners:
                 await self._shutdown()

@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Inspect [native grant decisions and pre-ticket HTTP failures](docs/native-upload.md#grant-retries-and-http-failures)
+  with `native_request_counts()` on a server or `native_request_counts(serial)`
+  on a hub. These counters do not expose request values or change admission.
 - Distinguish [native recording conversion failures](docs/native-upload.md#locating-a-conversion-rejection)
   with `native_conversion_failure()` on the server or `native_conversion_failure(serial)`
   on the hub. Report the failing check, including decoded pixel limits, without

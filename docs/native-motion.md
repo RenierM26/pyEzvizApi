@@ -408,6 +408,9 @@ all-day command. Retention cannot be turned on via TOML in this example.
   apply. HTTP success alone never produces a clip. Invalid requests do not arm
   a capture. On a given link the last 32 grant fingerprints guard against
   starting another set from a retransmission.
+  Use [request counters](native-upload.md#grant-retries-and-http-failures)
+  to distinguish same-sequence replies from refused repeats and HTTP failures
+  before ticket processing. None of those retries refreshes the idle timer.
 - After at least two consecutive matched parts and `idle_seconds` without
   new grant, part or confirmation activity, the server closes the window.
   There is **no** camera end marker. Choose an idle interval longer than the

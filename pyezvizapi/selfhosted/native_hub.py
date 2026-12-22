@@ -313,6 +313,10 @@ class NativeRecordingHub:
         """Conversion rejection for this camera only, cleared on its next outcome."""
         return self._cameras[subserial].native_conversion_failure()
 
+    def native_request_counts(self, subserial: str) -> dict[str, int]:
+        """Grant decisions and pre-ticket HTTP failures for this camera only."""
+        return self._cameras[subserial].native_request_counts()
+
     def native_failure_counts(self, subserial: str) -> dict[str, int]:
         return self._cameras[subserial].native_failure_counts()
 

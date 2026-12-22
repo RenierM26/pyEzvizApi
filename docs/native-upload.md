@@ -160,6 +160,42 @@ For a private, one-shot copy of automatic inputs, see
 [diagnostic retention](native-motion.md#retain-one-input-set-for-diagnosis).
 It is off by default. Manual retention still requires a contiguous set.
 
+### Grant retries and HTTP failures
+
+Read `server.native_request_counts()` or `hub.native_request_counts(serial)`
+on the server loop. Compare snapshots for one camera. The returned dictionary
+is a copy of nonzero counts since construction, including after a window
+closes or the camera reconnects. Each counter saturates at 2,147,483,647.
+No headers, identifiers, fingerprints, tickets or media are returned.
+
+- `grant_new`: accepted a new destination request. `grant_replay`: accepted
+  the same request with the same sequence in this window and reused its
+  original answer. Neither proves delivery or creates a confirmed upload.
+- In automatic mode, `repeat_current` and `repeat_previous` split the existing
+  `repeat_grant` failures. The request matched a grant in the current window
+  under another sequence, or a recent grant in a previous window on this
+  connection, respectively. Neither refusal extends the recording window
+  or by itself invalidates an unused ticket.
+- The following codes split the existing `http` failures **before ticket
+  processing**. Failures after that still use `ticket`, `reused_ticket` and
+  `upload` in `native_failure_counts()`.
+
+| Code | Check |
+| --- | --- |
+| `http_window` | No usable authenticated upload window when the request started. |
+| `http_empty`, `http_partial` | EOF before any first-request bytes, or during an unfinished header. A clean close between keep-alive requests is not a failure. |
+| `http_timeout`, `http_read` | Deadline while waiting for the header, or another header read error. |
+| `http_header_limit`, `http_request` | Header too large, or an unsupported request line. |
+| `http_header`, `http_host` | Malformed or repeated header, or a missing or mismatched Host. |
+| `http_unsupported` | A disallowed request header was present. |
+| `http_multipart`, `http_size` | Invalid multipart type, boundary or length syntax, or a length outside the permitted form bounds. |
+
+These are independent observations. For example, one confirmed part followed
+by a repeated grant and a connection closed without a request can still
+produce a verified clip if a second consecutive part is uploaded and confirmed
+in time. Equal retry and HTTP counts cannot pair those events, identify lost
+parts or explain why a camera stopped sending them.
+
 ### Locating a timeline rejection
 
 Inside the automatic recorder's `on_error` callback, read

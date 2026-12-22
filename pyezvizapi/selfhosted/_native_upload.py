@@ -74,7 +74,11 @@ class Refuse(ValueError):
 
 
 class RepeatedGrant(Refuse):
-    """The same grant fingerprint arrived under a different sequence."""
+    """The request was already granted on this link, not necessarily this window."""
+
+    def __init__(self, *, current: bool) -> None:
+        super().__init__("retired grant")
+        self.current = current
 
 
 class ReusedTicket(Refuse):
@@ -320,7 +324,10 @@ class UploadWindow:
             check(prev == fp and answer is not None, "sequence")
             return answer
         if fp in self.recent:
-            raise RepeatedGrant("retired grant")
+            # The recent history spans automatic windows on this connection.
+            # Use the live window's grants only to classify, never to reissue.
+            current = any(saved == fp for saved, _ in self.sequences.values())
+            raise RepeatedGrant(current=current)
         check(
             len(self.sequences) < 32
             and sum((answer is not None for _, answer in self.sequences.values())) < 4,

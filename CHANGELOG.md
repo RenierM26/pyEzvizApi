@@ -10,6 +10,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Bound the wait for [multi-camera shutdown](docs/native-motion.md#continuous-multi-camera-service)
   with `NativeRecordingHub.stop(timeout=...)`. Close camera connections before
   waiting for sealed clips. A timed-out caller can rejoin the same drain.
+- Break down [HTTP header timeouts](docs/native-upload.md#http-header-timeouts)
+  by first or reused HTTPS request and whether bytes were pending, with
+  `native_header_timeout_counts()` on a server or
+  `native_header_timeout_counts(serial)` on a hub. Existing totals are unchanged.
 - Inspect [native grant decisions and pre-ticket HTTP failures](docs/native-upload.md#grant-retries-and-http-failures)
   with `native_request_counts()` on a server or `native_request_counts(serial)`
   on a hub. These counters do not expose request values or change admission.

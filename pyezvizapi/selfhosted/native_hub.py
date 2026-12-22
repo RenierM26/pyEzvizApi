@@ -317,6 +317,10 @@ class NativeRecordingHub:
         """Conversion rejection for this camera only, cleared on its next outcome."""
         return self._cameras[subserial].native_conversion_failure()
 
+    def native_header_timeout_counts(self, subserial: str) -> dict[str, int]:
+        """Break down existing HTTP header timeouts for this camera only."""
+        return self._cameras[subserial].native_header_timeout_counts()
+
     def native_request_counts(self, subserial: str) -> dict[str, int]:
         """Grant decisions and pre-ticket HTTP failures for this camera only."""
         return self._cameras[subserial].native_request_counts()

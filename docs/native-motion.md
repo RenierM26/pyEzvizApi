@@ -425,6 +425,9 @@ all-day command. Retention cannot be turned on via TOML in this example.
   Use [request counters](native-upload.md#grant-retries-and-http-failures)
   to distinguish same-sequence replies from refused repeats and HTTP failures
   before ticket processing. None of those retries refreshes the idle timer.
+  Compare [header timeout counts](native-upload.md#http-header-timeouts)
+  to distinguish an empty wait after HTTP 200 from a wait with bytes pending.
+  Neither proves a part was lost.
 - After at least two consecutive matched parts and `idle_seconds` without
   new grant, part or confirmation activity, the server closes the window.
   There is **no** camera end marker. Choose an idle interval longer than the

@@ -196,6 +196,32 @@ produce a verified clip if a second consecutive part is uploaded and confirmed
 in time. Equal retry and HTTP counts cannot pair those events, identify lost
 parts or explain why a camera stopped sending them.
 
+### HTTP header timeouts
+
+To investigate `http_timeout`, compare snapshots of
+`server.native_header_timeout_counts()` or
+`hub.native_header_timeout_counts(serial)` on the server loop. The method
+returns a copy of nonzero per-camera counts since construction. Each count
+saturates independently at 2,147,483,647. These are **details of existing
+timeouts**, not additional failures.
+
+| Code | What the receiver observed at the deadline |
+| --- | --- |
+| `first_empty` | No bytes buffered for the first request on this HTTPS connection. |
+| `first_buffered` | Bytes pending while waiting for the first header. |
+| `reuse_empty` | The server sent HTTP 200 on this connection and no bytes were buffered for the next request. |
+| `reuse_buffered` | Bytes pending for another header after HTTP 200 on this connection. |
+| `unknown` | The reader state could not be classified safely. |
+
+For example, `reuse_empty` is consistent with an idle keep-alive connection.
+It does not prove the camera was finished. Buffered bytes do not establish
+that a valid upload was in progress. The receiver checks only whether the
+standard asyncio reader's buffer is empty when the read times out; it does
+not read ahead or retain header contents for diagnostics. Unsupported reader
+layouts report `unknown`. Deadlines and HTTP 400 handling do not change.
+A clean close between requests and a timeout during ticket processing are
+not header timeouts.
+
 ### Locating a timeline rejection
 
 Inside the automatic recorder's `on_error` callback, read

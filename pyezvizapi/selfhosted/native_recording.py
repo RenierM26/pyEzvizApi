@@ -122,6 +122,20 @@ class _RequestProgress:
             return "http_timeout"
         return self.http_step
 
+    def header_timeout(self, reader: asyncio.StreamReader, *, reused: bool) -> str:
+        """Classify only an already-counted timeout. Do not advance the stream."""
+        if self.http_step != "http_read" or type(reader) is not asyncio.StreamReader:
+            return "unknown"
+        # StreamReader has no public peek. On cancellation asyncio's readuntil
+        # leaves pending bytes in place. Only observe emptiness for the known
+        # buffer layout; never copy bytes, retry a read or infer intent.
+        pending = getattr(reader, "_buffer", None)
+        if type(pending) is not bytearray or reader.exception() is not None:
+            return "unknown"
+        if reused:
+            return "reuse_buffered" if pending else "reuse_empty"
+        return "first_buffered" if pending else "first_empty"
+
 
 def _recording_body(answer: str) -> bytes:
     raw = answer.encode("utf-8")
@@ -218,6 +232,7 @@ class NativeRecordingServer(SelfHostedServer):
         self._refused = 0
         self._failures: dict[str, int] = {}
         self._requests: dict[str, int] = {}
+        self._header_timeouts: dict[str, int] = {}
         if motion is not None and not isinstance(motion, NativeMotionConfig):
             raise ValueError("Expected explicit native motion configuration")
         self._motion = (
@@ -359,6 +374,22 @@ class NativeRecordingServer(SelfHostedServer):
     def _record_request(self, code: str) -> None:
         if code in _REQUEST_CODES:
             self._requests[code] = min(self._requests.get(code, 0) + 1, 2**31 - 1)
+
+    def _record_header_timeout(
+        self, progress: _RequestProgress, reader: asyncio.StreamReader, *, reused: bool
+    ) -> None:
+        key = progress.header_timeout(reader, reused=reused)
+        counts = self._header_timeouts
+        counts[key] = min(counts.get(key, 0) + 1, 2**31 - 1)
+
+    def native_header_timeout_counts(self) -> dict[str, int]:
+        """Copy the breakdown of http_timeout since construction, on the server loop.
+
+        first/reuse refers to this HTTPS connection. empty/buffered describes
+        the reader at timeout, not why the peer waited. Unknown state counts
+        as unknown. These are not additional failures.
+        """
+        return self._header_timeouts.copy()
 
     def native_request_counts(self) -> dict[str, int]:
         """Copy grant decisions and pre-ticket HTTP failures on the server loop.
@@ -681,7 +712,12 @@ class NativeRecordingServer(SelfHostedServer):
                         break
                     self._refused += 1
                     if progress.stage == "http":
-                        self._record_request(progress.http_failure(error))
+                        code = progress.http_failure(error)
+                        self._record_request(code)
+                        if code == "http_timeout":
+                            self._record_header_timeout(
+                                progress, reader, reused=bool(request_number)
+                            )
                     self._record_failure(
                         "reused_ticket" if isinstance(error, ReusedTicket) else progress.stage
                     )

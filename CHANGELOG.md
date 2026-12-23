@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Locate native source decoding failures during setup, packet preparation,
+  decoding or flush. Report how many frames the affected track had already
+  accepted without retaining media or returning decoder messages.
 - Opt into [rolling native recordings](docs/native-motion.md#rolling-recordings)
   with `segment_parts` on an idle-based, native-request recorder. Keep
   receiving while a confirmed prefix converts. Each file must pass playback

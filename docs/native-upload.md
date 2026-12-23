@@ -427,7 +427,12 @@ retain inputs, or change what the recorder accepts.
 | `source_geometry` | Invalid picture dimensions or a known axis disagrees with the recovered size. |
 | `source_size_limit` | The source size exceeds the [per-picture allocation limits](native-recording.md). |
 | `source_probe` | The initial probe failed without a more specific location. |
-| `source_decode`, `source_clock` | Decoding source access units or checking source timing and the initial keyframe. |
+| `source_decode` | Starting source decoding without a more specific checkpoint. |
+| `source_decode_setup` | Creating or configuring the track decoder. |
+| `source_decode_unit` | Assembling the next source access unit or preparing its packet. |
+| `source_decode_packet` | Decoding a source packet. |
+| `source_decode_flush` | Draining buffered frames after the last source packet. |
+| `source_clock` | Checking source timing and the initial keyframe. |
 | `frame_timing`, `audio_format`, `video_format` | Missing time or corrupt frame, or an unsupported decoded format or frame count. |
 | `pixel_work_limit` | The next frame would exceed the [decoded video budget](native-recording.md). |
 | `mp4_write`, `mp4_size`, `mp4_index` | Writing MP4 packets, checking output size, or reading the front index. |
@@ -448,8 +453,14 @@ The same header checks during packet copy or output verification retain
 
 A frame check can fail while preparing the source (`remux`) or independently
 decoding the MP4 (`decode`). `track` names the affected track when known.
-`accepted_frames` counts previously accepted frames on that track when
-available. Only a pixel-work rejection includes `video_size` (width, height).
+`accepted_frames` counts output frames already accepted on that track.
+For example, `source_decode_packet`, `video`, `7` means the decoder failed
+after seven accepted video frames. It does not identify the input packet:
+a decoder can buffer packets before emitting any frames. Zero means no
+frames were accepted yet; `None` means no count is available. Older
+`source_decode` results cannot distinguish these steps retroactively.
+
+Only a pixel-work rejection includes `video_size` (width, height).
 Other details are `None`. For example, `pixel_work_limit`, `900` and
 `(3840, 2160)` mean that the **901st** 4K frame exceeded the budget.
 The `remux` counter alone cannot establish that cause or implicate the writer.

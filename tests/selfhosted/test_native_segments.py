@@ -89,14 +89,16 @@ def stream(movie, count, *, codec="hevc", with_audio=True):
     return result
 
 
+async def offer_slot(server, peer, bucket, idx, grant):
+    if not server._window or bucket not in server._window.slots:
+        await wire.offer(server, peer, now=bucket * 5000, sequence=idx + 1, sliceNum=grant)
+
+
 async def feed(server, peer, client, parts, *, offset=0, start=None, grant=7):
     if start is None:
         start = int(time.time() // 5) - 15
     for idx, part in enumerate(parts, offset):
-        if not server._window or start + idx not in server._window.slots:
-            await wire.offer(
-                server, peer, now=(start + idx) * 5000, sequence=idx + 1, sliceNum=grant
-            )
+        await offer_slot(server, peer, start + idx, idx, grant)
         await send_part(server, peer, client, start + idx, part, 100 + idx)
 
 
@@ -117,9 +119,21 @@ def test_one_link_exceeds_slot_and_report_limits_without_reusing_grants(
             w = server._window
             ticket = w.slots[first].ticket
             for idx, part in enumerate(parts):
-                await feed(server, peer, client, [part], offset=idx, start=first, grant=grant)
+                bucket = first + idx
+                await offer_slot(server, peer, bucket, idx, grant)
+                meta = wire.metadata(w, bucket, part)
+                body = wire.form(w.slots[bucket].ticket, meta, part)
+                assert (await wire.post(server, client, wire.http(body))).startswith(
+                    b"HTTP/1.1 200 "
+                )
+                # Waiting between confirmed uploads can legitimately close the
+                # window on a slow runner. Wait with a real receipt pending.
                 if idx == 9:
+                    assert w.slots[bucket].meta is not None and not w.slots[bucket].matched
                     await asyncio.wait_for(asyncio.shield(server._cleanup), 4)
+                await wire.send(peer, native.REPORT, wire.report(meta), sequence=100 + idx)
+                await wire.barrier(peer)
+                if idx == 9:
                     assert clips and w is server._window and not w.closed
                     with pytest.raises(native.Refuse, match="unknown"):
                         w.lookup(ticket)

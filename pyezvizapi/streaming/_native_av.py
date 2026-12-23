@@ -423,6 +423,10 @@ ConversionCode = Literal[
     "source_size_limit",
     "source_close",
     "source_decode",
+    "source_decode_setup",
+    "source_decode_unit",
+    "source_decode_packet",
+    "source_decode_flush",
     "source_clock",
     "frame_timing",
     "audio_format",
@@ -612,16 +616,25 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
     for codec, units in zip((result.video_codec, "aac"), _units(clear, time), strict=True):
         if codec == "aac" and not time.audio_required:
             continue
-        checking("source_decode", "audio" if codec == "aac" else "video")
+        track: _Track = "audio" if codec == "aac" else "video"
+        # Delayed decoders can consume packets without emitting a frame. Report
+        # only output already accepted on this track, never a packet ordinal.
+        accepted = result.audio if track == "audio" else result.video
+        checking("source_decode_setup", track, len(accepted))
         context = av.CodecContext.create(codec, "r")
         context.thread_count = 1
         context.options = {"err_detect": "explode", **_DECODE_OPTIONS}
+        checking("source_decode_unit", track, len(accepted))
         for stamp, _, payload in units:
             packet = av.Packet(payload)
             packet.pts = packet.dts = stamp
             packet.time_base = Fraction(1, CLOCK)
+            checking("source_decode_packet", track, len(accepted))
             for frame in context.decode(packet):
                 result.accept(frame)
+            # Advancing the lazy iterator also assembles the next complete unit.
+            checking("source_decode_unit", track, len(accepted))
+        checking("source_decode_flush", track, len(accepted))
         for frame in context.decode(None):
             result.accept(frame)
     checking("source_clock")

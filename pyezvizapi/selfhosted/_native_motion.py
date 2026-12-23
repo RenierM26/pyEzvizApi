@@ -60,8 +60,9 @@ class NativeTimelineFailure:
 class NativeConversionFailure:
     """First failed conversion check. No exception messages or media.
 
-    Counts are accepted frames of the indicated track before the rejecting
-    frame. Dimensions are included only for a validated pixel-work refusal.
+    Counts are frames already accepted on the indicated track before the
+    failure, not input packet numbers. Only a pixel-work refusal includes
+    validated dimensions.
     """
 
     stage: Literal["remux", "decode"]

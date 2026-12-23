@@ -692,7 +692,8 @@ class UploadWindow:
             return None
         # Only after the rejection is certain, off the server loop. No manifest
         # is produced and a failed measurement must not hide the original code.
-        video = audio = None
+        video: BoundaryStep | None
+        audio: BoundaryStep | None
         try:
             check(a.meta["crypt"] == b.meta["crypt"], "inline metadata")
             left, header = self._verified_part(a, None)
@@ -706,7 +707,9 @@ class UploadWindow:
                 audio_required=header.audio_codec == "aac",
             )
         except (ValueError, OSError, PyEzvizError):
-            pass
+            # Preserve the original label rejection. Neither packet step is
+            # trustworthy when the optional measurement failed.
+            video = audio = None
         return NativeLabelBoundary(
             previous_end_early_seconds=(a.bucket * 5000 + 4000 - a.meta["endtime"]) // 1000,
             start_late_seconds=(b.meta["begintime"] - b.bucket * 5000) // 1000,

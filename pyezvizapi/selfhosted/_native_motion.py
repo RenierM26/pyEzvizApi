@@ -33,7 +33,7 @@ from ._native_upload import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-# Close admission at 55 s. Allow pending work up to four more seconds,
+# Bounded policy only: close admission at 55 s. Allow pending work up to four more seconds,
 # leaving a second to seal before the independent, non-extendable expiry.
 _LIMIT = TTL - 5
 _DRAIN = 4
@@ -93,6 +93,8 @@ class NativeMotionConfig:
     Motion mode requires a selected channel-1 indication near the first grant.
     event_types defaults to motion; person matching is a separate explicit opt-in.
     The alternate native_request mode accepts recordings without event evidence.
+    finish_policy="on_idle" uses confirmed parts and quiet time rather than
+    a fixed set lifetime. The bounded policy preserves the one-minute window.
     Neither grants permission to change a camera's recording configuration.
     retain_media separately opts into one private raw diagnostic set, even
     on a continuity or conversion failure. The owner must remove it manually.
@@ -106,6 +108,7 @@ class NativeMotionConfig:
     event_types: frozenset[CameraEventType] = frozenset({"motion"})
     match_seconds: float = 30
     idle_seconds: float = 10
+    finish_policy: Literal["bounded", "on_idle"] = "bounded"
     on_clip: Callable[[NativeMotionClip], None] | None = field(default=None, repr=False)
     on_error: Callable[[str], None] | None = field(default=None, repr=False)
 
@@ -121,6 +124,8 @@ class NativeMotionConfig:
             raise ValueError("Expected a positive retention count up to 10000")
         if self.trigger not in ("motion", "native_request"):
             raise ValueError("Unknown native recording trigger")
+        if self.finish_policy not in ("bounded", "on_idle"):
+            raise ValueError("Unknown native recording finish policy")
         for delay in (self.match_seconds, self.idle_seconds):
             if type(delay) not in (int, float) or not 0 < delay < _LIMIT:
                 raise ValueError("Expected a finite delay below the capture limit")
@@ -217,7 +222,7 @@ class Capture:
         self.last = asyncio.get_running_loop().time()
         # Anchor to the original grant window, not the end of setup.
         # Translate elapsed time since the two clocks can use different epochs.
-        self.first = self.last - (TTL - (window.deadline - window.clock()))
+        self.first = self.last - (window.clock() - window.started)
         self.source: Source | None = (
             "native_request" if config.trigger == "native_request" else None
         )
@@ -243,8 +248,10 @@ class Capture:
 
     def accepts(self, *, pending: bool = False) -> bool:
         """Enforce admission even when a timer is queued behind network I/O."""
-        deadline = self._limit + (_DRAIN if pending else 0)
-        return asyncio.get_running_loop().time() < deadline
+        if self.config.finish_policy == "on_idle":
+            deadline = self._idle_deadline()
+            return deadline is None or asyncio.get_running_loop().time() < deadline
+        return asyncio.get_running_loop().time() < self._limit + (_DRAIN if pending else 0)
 
     def _pending(self) -> bool:
         return bool(self.window.incoming or self.window.reserved) or any(
@@ -258,13 +265,36 @@ class Capture:
             and sum(s.meta is not None for s in self.window.slots.values()) >= 2
         )
 
+    def _idle_deadline(self) -> float | None:
+        """No set-age cutoff. Only admitted bodies suspend the quiet timer."""
+        if self.source is None:
+            return self.first + self.config.match_seconds
+        if self.window.incoming or self.window.reserved:
+            # Admission, body and storage already have per-request deadlines.
+            return None
+        if self.ready():
+            return self.last + self.config.idle_seconds
+        # No complete set yet. A missing receipt cannot be matched after its
+        # ticket expires. Otherwise retire abandoned grants/singletons on silence.
+        pending = [
+            s.expires_at for s in self.window.slots.values() if s.meta is not None and not s.matched
+        ]
+        if pending:
+            return self.first + (min(pending) - self.window.started)
+        return self.last + TTL
+
     def schedule(self) -> None:
         self.cancel()
-        deadline = self._limit
-        if self.source is None:
+        if self.config.finish_policy == "on_idle":
+            deadline = self._idle_deadline()
+            if deadline is None:
+                return
+        elif self.source is None:
             deadline = self.first + self.config.match_seconds
         elif self.ready():
-            deadline = min(deadline, self.last + self.config.idle_seconds)
+            deadline = min(self._limit, self.last + self.config.idle_seconds)
+        else:
+            deadline = self._limit
         self.timer = asyncio.get_running_loop().call_at(deadline, self._due, deadline)
 
     def _due(self, deadline: float) -> None:
@@ -272,6 +302,19 @@ class Capture:
         loop = asyncio.get_running_loop()
         if loop.time() < deadline:
             self.timer = loop.call_at(deadline, self._due, deadline)
+            return
+        if self.config.finish_policy == "on_idle":
+            current = self._idle_deadline()
+            if current is None or loop.time() < current:
+                self.schedule()
+                return
+            if self.ready():
+                self.end_reason = "idle"
+            elif self.source is not None:
+                self.failure = self.window.set_failure(
+                    "confirmation_expired" if self._pending() else "insufficient_parts"
+                )
+            self.finish()
             return
         # Only work admitted before the limit can finish. A successful write
         # or receipt calls activity(), which schedules an immediate recheck

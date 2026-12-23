@@ -271,7 +271,7 @@ ticket refusals or `reused_ticket`.
 | `body_idle` | The six-second idle timer expired waiting for more body bytes. |
 | `body_eof` | The stream ended before the declared body size was reached. |
 | `body_read` | The body read otherwise failed. |
-| `request_timeout`, `window_timeout` | The outer timer expired. It was bounded by the request limit or by the remaining window lifetime, respectively. |
+| `request_timeout`, `window_timeout` | The outer timer expired. It was bounded by the request limit or by the remaining window or ticket lifetime, respectively. |
 | `window_changed` | The active window or connection check failed, including possible expiry. |
 | `multipart`, `ticket_recheck` | The completed form or its second ticket lookup failed. |
 | `metadata`, `inline_header`, `set_limit` | Part metadata, the inline video header or the total recording size check failed. |
@@ -297,7 +297,9 @@ failure totals or [closing rules](native-motion.md).
 For an `incomplete` callback the snapshot precedes closing the upload sockets:
 
 - `insufficient_parts`: the capture closed without the two required uploads.
-- `drain_expired`: the timer ran at or beyond the end of the four-second
+- `confirmation_expired`: under `on_idle`, an uploaded part still lacked its
+  exact confirmation at ticket expiry. No confirmed prefix is published.
+- `drain_expired`: the bounded policy ran at or beyond the end of the four-second
   drain. Check the snapshot for outstanding work. A delayed timer can also
   reach this boundary with nothing pending.
 - `upload_failed`: an admitted upload aborted the still-attached set. This
@@ -418,10 +420,15 @@ and when there is no conversion detail. A timeline rejection is reported by
   The existing optional string `seclabels` remains supported. Partial, nonzero,
   Boolean and unrelated report extensions are refused before exact receipt
   matching. HTTP success still cannot replace a matching confirmation.
-- Limit one window to 60 seconds, four grants, seven video slots per grant,
-  twenty video slots, 4 MiB per object and the configured set budget (64 MiB
-  by default). Replies stop at an hour boundary rather than producing
-  out-of-range indexes.
+- Manual and bounded automatic windows expire after 60 seconds. The
+  [continuous recorder](native-motion.md) with `finish_policy="on_idle"`
+  instead limits each new destination to 60 seconds from issue, including
+  staging and confirmation. Overlapping grants never extend a ticket. A reply
+  cannot be replayed after any of its video destinations expires.
+- All modes limit a set to four grants, seven video slots per grant, twenty
+  video slots overall, 4 MiB per object and the configured set budget (64 MiB
+  by default). Replies stop at an hour boundary. The idle policy also shortens
+  the last grant to fit the remaining slots; it never adds a 21st slot.
 - Use opaque single-use tickets, fresh request times, a consistent profile,
   exact callback fields and explicit HTTP lengths. Reject ambiguous JSON,
   multipart fields, transfer encodings, authentication/cookie headers,
@@ -431,8 +438,8 @@ and when there is no conversion detail. A timeline rejection is reported by
   Only after a valid ticket lookup may a native body keep progressing for
   longer. Each read must return data within six seconds. The whole request,
   including admission, body validation and storage, has a 20-second limit
-  or the remaining window time, whichever is shorter. Progress never renews
-  a grant or extends the recording window. This does not change JPEG deadlines.
+  or the remaining window or ticket time, whichever is shorter. Progress
+  never renews a grant or extends a bounded window. This does not change JPEG deadlines.
 - An identical request sequence can replay its original reply. A different
   request under that sequence is refused. A new overlapping request can skip
   only its already-confirmed prefix; it cannot overwrite a pending, busy or

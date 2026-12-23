@@ -117,6 +117,16 @@ class _RequestProgress:
     idle_timer: asyncio.Timeout | None = None
     window_limited: bool = False
 
+    def limit_to_ticket(self, remaining: float) -> None:
+        """Narrow the running request timer, never restart or extend it."""
+        timer = self.request_timer
+        if timer is not None:
+            until = asyncio.get_running_loop().time() + remaining
+            scheduled = timer.when()
+            if scheduled is not None and until < scheduled:
+                self.window_limited = True
+                timer.reschedule(until)
+
     def upload_failure(self, error: Exception) -> str:
         # A read or disk operation can itself raise TimeoutError. Only report
         # a receiver deadline if that particular asyncio timeout expired.
@@ -371,12 +381,14 @@ class NativeRecordingServer(SelfHostedServer):
         if not isinstance(session.profile, DevicePolicy):
             raise ValueError("Native reception requires an explicit camera policy")
         session.profile.require(DeviceCapability.RECEIVE_NATIVE_RECORDINGS)
+        per_grant = self._motion is not None and self._motion.config.finish_policy == "on_idle"
         window = UploadWindow(
             parent,
             self._serial,
             session.device_id,
             self._origin,
             recent=self._motion.recent if self._motion else (),
+            per_grant=per_grant,
             max_set_bytes=self._max_set_bytes,
         )
         if self._motion is None:
@@ -384,7 +396,8 @@ class NativeRecordingServer(SelfHostedServer):
         self._window = window
         self._owner = session.connection
         self._refused = 0
-        self._timer = asyncio.get_running_loop().call_later(TTL, self._revoke_native)
+        if not per_grant:
+            self._timer = asyncio.get_running_loop().call_later(TTL, self._revoke_native)
 
     def _record_failure(self, stage: str) -> None:
         if stage in _FAILURE_STAGES:
@@ -700,7 +713,9 @@ class NativeRecordingServer(SelfHostedServer):
             progress.stage = "ticket"
             field = await reader.readexactly(len(prefix) + 29)
             check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
-            window.lookup(field[len(prefix) : -2].decode("ascii"))
+            slot = window.lookup(field[len(prefix) : -2].decode("ascii"))
+            if window.per_grant:
+                progress.limit_to_ticket(slot.expires_at - window.clock())
             if self._motion:
                 capture = self._motion.capture
                 check(

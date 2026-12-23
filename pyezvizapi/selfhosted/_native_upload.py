@@ -12,6 +12,7 @@ import hashlib
 import hmac
 from itertools import pairwise
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -89,6 +90,7 @@ class ReusedTicket(Refuse):
 type SetFailureCode = Literal[
     "insufficient_parts",
     "drain_expired",
+    "confirmation_expired",
     "upload_failed",
     "first_slot",
     "slot_gap",
@@ -248,6 +250,7 @@ class UploadProgress:
 @dataclass(repr=False)
 class Slot:
     bucket: int
+    expires_at: float = 0.0
     ticket: str = field(default_factory=lambda: secrets.token_urlsafe(20))
     meta: dict | None = None
     digest: str | None = None
@@ -299,6 +302,7 @@ class UploadWindow:
         clock=time.monotonic,
         wall=time.time,
         recent=(),
+        per_grant=False,
         max_set_bytes=TOTAL,
     ):
         self.max_set_bytes: int = validate_max_set_bytes(max_set_bytes)
@@ -310,7 +314,11 @@ class UploadWindow:
         self.endpoint = endpoint
         self.authority = u.netloc
         self.clock, self.wall = (clock, wall)
-        self.deadline = clock() + TTL
+        self.per_grant = per_grant
+        self.started = clock()
+        # Only the automatic idle policy owns the lifetime of a set. Its
+        # tickets still have finite, non-renewable deadlines of their own.
+        self.deadline = math.inf if per_grant else self.started + TTL
         self.seg = secrets.token_hex(12)
         self.recent = recent
         self._private: Path | None = None
@@ -333,6 +341,42 @@ class UploadWindow:
 
     def active(self):
         check(not self.closed and self.clock() < self.deadline, "expired")
+
+    def _active_slot(self, slot: Slot) -> None:
+        self.active()
+        check(self.clock() < slot.expires_at, "expired ticket")
+
+    def _grant_range(self, first: int, count: int, now: float) -> tuple[int, int]:
+        """Return the usable half-open range without allocating or renewing slots."""
+        if self.slots:
+            lo = min(k for k in self.slots if k != HEADER)
+            if self.per_grant:
+                # As at the hour boundary, offer only the slots that still fit.
+                count = min(count, lo + MAX_SLOTS - first)
+            check(lo <= first <= max(self.slots) + 1 and first + count <= lo + MAX_SLOTS, "range")
+        end = first + count
+        init = self.slots.get(HEADER)
+        check(not init or (init.meta is None and (not init.busy)), "overlap")
+        while first < end:
+            prior = self.slots.get(first)
+            if prior is None or not prior.matched:
+                break
+            check(prior.meta is not None and (not prior.busy), "overlap")
+            first += 1
+        check(first < end, "overlap")
+        check(
+            all(
+                k not in self.slots or (self.slots[k].meta is None and (not self.slots[k].busy))
+                for k in range(first, end)
+            ),
+            "overlap",
+        )
+        # Overlaps can share unused destinations but never renew them.
+        check(
+            all(k not in self.slots or now < self.slots[k].expires_at for k in range(first, end)),
+            "expired overlap",
+        )
+        return first, end
 
     def request(self, seq, d):
         self.active()
@@ -360,17 +404,18 @@ class UploadWindow:
         )
         fp = hashlib.sha256(encode(sorted(d.items())).encode()).digest()
         if seq in self.sequences:
-            prev, answer = self.sequences[seq]
+            prev, answer, expires_at = self.sequences[seq]
             check(prev == fp and answer is not None, "sequence")
+            check(self.clock() < expires_at, "expired grant")
             return answer
         if fp in self.recent:
             # The recent history spans automatic windows on this connection.
             # Use the live window's grants only to classify, never to reissue.
-            current = any(saved == fp for saved, _ in self.sequences.values())
+            current = any(saved == fp for saved, _, _ in self.sequences.values())
             raise RepeatedGrant(current=current)
         check(
             len(self.sequences) < 32
-            and sum((answer is not None for _, answer in self.sequences.values())) < 4,
+            and sum(answer is not None for _, answer, _ in self.sequences.values()) < 4,
             "limit",
         )
         profile = (d["devId"], d["storageMode"], size, d["tzoffset"])
@@ -384,33 +429,15 @@ class UploadWindow:
         first = d["requestTime"] // (size * 1000)
         per_hour = 3600 // size
         count = min(count, per_hour - first % per_hour)
-        if self.slots:
-            lo = min(k for k in self.slots if k != HEADER)
-            check(lo <= first <= max(self.slots) + 1 and first + count <= lo + MAX_SLOTS, "range")
-        end = first + count
-        init = self.slots.get(HEADER)
-        check(not init or (init.meta is None and (not init.busy)), "overlap")
-        while first < end:
-            prior = self.slots.get(first)
-            if prior is None or not prior.matched:
-                break
-            check(prior.meta is not None and (not prior.busy), "overlap")
-            first += 1
-        check(first < end, "overlap")
-        check(
-            all(
-                k not in self.slots or (self.slots[k].meta is None and (not self.slots[k].busy))
-                for k in range(first, end)
-            ),
-            "overlap",
-        )
-        count = end - first
+        now = self.clock()
+        first, end = self._grant_range(first, count, now)
+        expires_at = min(now + TTL, self.deadline)
         self.profile = profile
         self._extended_request = extended
 
         def dest(k):
-            if k not in self.slots:
-                self.slots[k] = Slot(k)
+            if k not in self.slots or (k == HEADER and now >= self.slots[k].expires_at):
+                self.slots[k] = Slot(k, expires_at=expires_at)
             return dict(
                 url=self.endpoint,
                 index=k % per_hour if k >= 0 else HEADER,
@@ -422,16 +449,17 @@ class UploadWindow:
             channel=1,
             cloudType=4,
             beginIndex=first % per_hour,
-            endIndex=first % per_hour + count - 1,
+            endIndex=first % per_hour + (end - first) - 1,
             segId=self.seg,
             expireAfterDays=1,
             extjson="{}",
             callbackPrefix="x:",
             headerUrlInfo=dest(HEADER),
-            uploadVideoUrlInfos=[dest(k) for k in range(first, first + count)],
+            uploadVideoUrlInfos=[dest(k) for k in range(first, end)],
         )
         answer = encode(dict(resultCode=10000, resultMessage="OK", responseJson=encode(inner)))
-        self.sequences[seq] = (fp, answer)
+        replay_until = min(self.slots[k].expires_at for k in range(first, end))
+        self.sequences[seq] = (fp, answer, replay_until)
         return answer
 
     def lookup(self, token):
@@ -440,6 +468,7 @@ class UploadWindow:
         slot = next((s for s in self.slots.values() if hmac.compare_digest(token, s.ticket)), None)
         if slot is None:
             raise Refuse("unavailable: unknown")
+        self._active_slot(slot)
         if slot.busy:
             raise ReusedTicket("unavailable: busy")
         if slot.matched:
@@ -505,13 +534,13 @@ class UploadWindow:
         try:
             async with self.io:
                 progress.step = "window_changed"
-                self.active()
+                self._active_slot(slot)
                 progress.step = "storage"
                 job = asyncio.create_task(asyncio.to_thread(exclusive, path, blob))
                 try:
                     await asyncio.shield(job)
                     progress.step = "window_changed"
-                    self.active()
+                    self._active_slot(slot)
                 except asyncio.CancelledError:
                     await job
                     path.unlink(missing_ok=True)
@@ -562,8 +591,9 @@ class UploadWindow:
             and all(d[k] == slot.meta[k] for k in CALLBACK),
             "report mismatch",
         )
+        self._active_slot(slot)
         slot.matched = True
-        self.sequences[seq] = (None, None)
+        self.sequences[seq] = (None, None, None)
 
     def handle(self, pub):
         self.active()

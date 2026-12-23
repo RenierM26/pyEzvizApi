@@ -65,7 +65,15 @@ def read_config(path: Path) -> dict[str, Any]:
         data = tomllib.load(stream)
     shared = {"listen_address", "upload_origin", "certificate", "private_key"}
     identity = {"serial", "verification_code", "media_key", "camera_address", "directory"}
-    tuning = {"keep", "trigger", "idle_seconds", "match_seconds", "event_types", "max_set_bytes"}
+    tuning = {
+        "keep",
+        "trigger",
+        "finish_policy",
+        "idle_seconds",
+        "match_seconds",
+        "event_types",
+        "max_set_bytes",
+    }
     if "cameras" in data:
         _settings(data, shared, {"cameras", "max_conversions", "pictures"})
         cameras = data["cameras"]
@@ -157,6 +165,7 @@ def _motion(
         trigger=data.get("trigger", "motion"),
         event_types=_event_types(data),
         idle_seconds=data.get("idle_seconds", 10),
+        finish_policy=data.get("finish_policy", "on_idle"),
         match_seconds=data.get("match_seconds", 30),
         on_clip=completed if not prefix else partial(completed, prefix=prefix),
         on_error=error,

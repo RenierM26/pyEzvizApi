@@ -43,6 +43,7 @@ trigger = "motion"
 event_types = ["motion"]
 match_seconds = 30
 idle_seconds = 10
+finish_policy = "on_idle"  # example default; "bounded" for a short trial
 ```
 
 Set `max_set_bytes` at the TOML root or pass it to `NativeRecordingServer`
@@ -94,8 +95,8 @@ Each camera still has to request uploads; the per-clip timing, size,
 There is no promise of gapless coverage.
 
 Use the same owner-only TOML file and commands as above, but put shared
-settings first and give each camera its own `[[cameras]]` table. Do not mix
-the two file layouts. For example:
+settings first and give each camera its own `[[cameras]]` table. Set
+`finish_policy` per camera, not in the shared settings. Do not mix the two file layouts. For example:
 
 ```toml
 listen_address = "<specific private server IP>"
@@ -432,13 +433,31 @@ all-day command. Retention cannot be turned on via TOML in this example.
   Compare [header timeout counts](native-upload.md#http-header-timeouts)
   to distinguish an empty wait after HTTP 200 from a wait with bytes pending.
   Neither proves a part was lost.
-- After at least two consecutive matched parts and `idle_seconds` without
-  new grant, part or confirmation activity, the server closes the window.
-  There is **no** camera end marker. Choose an idle interval longer than the
-  expected gap between five-second parts. A late part can be missed; nearby
-  events may share a set. Both timing options must be positive and less than
-  55 seconds.
-- At **55 seconds** the recorder stops issuing grants and admitting uploads,
+- **Completion:** the supported camera messages have no verified end-of-recording
+  marker. A confirmation covers one part. A requested destination count is not
+  a promised clip length, and an HTTPS connection can close between parts.
+  Neither a short final time label nor use of every destination establishes
+  that no more parts are coming.
+- **Continuous example default: `finish_policy = "on_idle"`.** There is no
+  fixed cutoff measured from the first grant. After at least two uploads,
+  wait for every admitted body and write to finish, every stored part to
+  receive its exact confirmation and then `idle_seconds` of quiet (default 10).
+  A new accepted grant, upload or confirmation restarts the quiet interval.
+  The server closes admission before checking continuity, integrity and
+  playback. Choose an interval longer than typical gaps between five-second
+  parts. This is a heuristic: a late part can be missed, and nearby events can
+  share a set. Both timing options must be positive and less than 55 seconds;
+  these bounds on delay settings are not a clip duration limit.
+- Each new destination in this mode has its own non-renewable 60-second
+  lifetime. Confirmed parts can still be sealed after their tickets expire.
+  An expired outstanding confirmation discards the set, as does 60 seconds
+  of inactivity with fewer than two parts. Motion matching, individual HTTP
+  deadlines, the 20-slot and byte budgets, and [decoder work limits](native-recording.md#receiver-handoff)
+  still apply. For example, the verified 3840 × 2160 profile allows 900 frames,
+  regardless of upload time.
+- **Bounded option: `finish_policy = "bounded"`.** This is still the default
+  for direct `NativeMotionConfig` callers for compatibility. At **55 seconds**
+  the recorder stops issuing grants and admitting uploads,
   including unused tickets on existing HTTPS connections. An upload is admitted
   only after the full ticket field passes validation. A matched set can take up
   to **four more seconds** to finish already admitted transfers, writes and
@@ -489,7 +508,11 @@ def completed(clip: NativeMotionClip) -> None:
 
 def recorder_options(private_directory, media_key):
     return NativeMotionConfig(
-        directory=private_directory, media_key=media_key, keep=20, on_clip=completed
+        directory=private_directory,
+        media_key=media_key,
+        keep=20,
+        finish_policy="on_idle",
+        on_clip=completed,
     )
 ```
 
@@ -498,7 +521,7 @@ source (`upload_request`, `picture_request`, `alarm_report` or `native_request`)
 `NativeRecordingInfo`. Its keyword-only `event_type` is `"motion"` or `"person"`
 for the matched indication, and `None` in request-only mode; a video request alone
 does not establish an event type. Its `end_reason` is `"idle"` after the configured quiet
-interval or `"limit"` when the hard cutoff came first. Either may cover only
+interval or `"limit"` when the bounded policy’s hard cutoff came first. Either may cover only
 part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or
 `stopped` (admission halted; inspect storage privately before restarting).

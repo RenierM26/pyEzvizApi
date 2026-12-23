@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Finish [automatic native recordings](docs/native-motion.md) after confirmed
+  uploads go quiet with `NativeMotionConfig(finish_policy="on_idle", ...)`.
+  The continuous example defaults to this policy. Manual reception and the
+  SDK's default bounded policy retain their original deadlines.
 - Select H.264 or HEVC for each [native recording](docs/native-recording.md)
   from its inline header. Copy video with optional mono or stereo AAC-LC to
   MP4 without transcoding. Report `verified_video_codec`, `verified_audio_sample_rate`

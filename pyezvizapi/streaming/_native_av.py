@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -35,13 +35,18 @@ STEP = CLOCK * BLOCK // RATE
 # AAC-LC (2), 16 kHz (index 8), mono (1), 1024 samples.
 _AAC_CONFIG = b"\x14\x08"
 MAX_FRAMES = 3200
-MAX_WIDTH = 3840
-MAX_HEIGHT = 2160
-# Keep the general work ceiling. Only a matching UHD probe and decoded
-# geometry get one minute at 15 fps, independently for source and output.
+# Protect each allocation independently of orientation or camera model.
+# FFmpeg also counts padding and codec alignment against max_pixels.
+MAX_FRAME_PIXELS = 16 * 1024**2
+_MAX_EDGE = 8192
+_DECODE_OPTIONS = {"max_pixels": str(20 * 1024**2)}
+_INPUT_OPTIONS = {"protocol_whitelist": "pipe", **_DECODE_OPTIONS}
+# Keep the general work ceiling. For corroborated large pictures, allow up
+# to one minute at 15 fps, never more work than the previous UHD allowance.
 MAX_PIXEL_WORK = MAX_FRAMES * 1920 * 1080
-_UHD = (3840, 2160)
-_UHD_PIXEL_WORK = 900 * _UHD[0] * _UHD[1]
+_TARGET_FRAMES = 900
+_LARGE_FRAME_PIXELS = MAX_PIXEL_WORK // _TARGET_FRAMES
+_MAX_VERIFIED_WORK = MAX_PIXEL_WORK * 9 // 8
 MAX_PACKETS = 40000
 MAX_TICKS = CLOCK * 101
 _MP4_OVERHEAD = 2 * 1024**2
@@ -249,6 +254,8 @@ ConversionCode = Literal[
     "source_tracks",
     "source_codec",
     "source_geometry",
+    "source_size_unavailable",
+    "source_size_limit",
     "source_close",
     "source_decode",
     "source_clock",
@@ -304,7 +311,50 @@ def checking(
         progress.video_size = video_size
 
 
-def _streams(reader: Any) -> tuple[Any, Any]:
+_Size = tuple[int, int]
+
+
+def _within_limits(width: int, height: int) -> bool:
+    return max(width, height) <= _MAX_EDGE and width * height <= MAX_FRAME_PIXELS
+
+
+def _valid_size(width: int, height: int) -> bool:
+    # HEVC 4:2:0 conformance-window offsets are in two-pixel units.
+    return width > 0 and height > 0 and not (width % 2 or height % 2)
+
+
+def _first_picture_size(clear: bytes, time: Timeline) -> _Size:
+    """Parse only the first complete HEVC unit; don't allocate image planes."""
+    parser = import_module("av").CodecContext.create("hevc", "r")
+    _, _, unit = next(_units(clear, time)[0])
+    count = len(parser.parse(unit)) + len(parser.parse(None))
+    require(count == 1, "Missing HEVC picture parameters")
+    return parser.width, parser.height
+
+
+def _geometry(codec: Any, source: bool, recover: Callable[[], _Size] | None) -> _Size:
+    message = "Unsupported codec or geometry"
+    width, height = codec.width, codec.height
+    if source:
+        checking("source_geometry", "video")
+    if (not width or not height) and recover is not None:
+        if source:
+            checking("source_size_unavailable", "video")
+        w, h = recover()
+        require(w > 0 and h > 0, message)
+        if source:
+            checking("source_geometry", "video")
+        require((not width or width == w) and (not height or height == h), message)
+        width, height = w, h
+    require(_valid_size(width, height), message)
+    if not _within_limits(width, height):
+        if source:
+            checking("source_size_limit", "video")
+        raise PyEzvizError(message)
+    return width, height
+
+
+def _streams(reader: Any, recover: Callable[[], _Size] | None = None) -> tuple[Any, Any, _Size]:
     # Only refine the initial source probe. The muxer and the MP4 decoder
     # repeat these checks and must retain their own failure locations.
     progress = _cursor.get()
@@ -323,29 +373,25 @@ def _streams(reader: Any) -> tuple[Any, Any]:
     if source:
         checking("source_codec", "audio")
     require(audio.codec_context.name == "aac", message)
-    if source:
-        checking("source_geometry", "video")
-    require(
-        0 < video.codec_context.width <= MAX_WIDTH and 0 < video.codec_context.height <= MAX_HEIGHT,
-        message,
-    )
-    return video, audio
+    return video, audio, _geometry(video.codec_context, source, recover)
 
 
 def _source(clear: bytes, time: Timeline) -> _Decoded:
     av: Any = import_module("av")
     checking("source_open")
     # Probe bounded codec parameters before allocating decoded image planes.
-    with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
+    with av.open(BytesIO(clear), format="mpeg", options=_INPUT_OPTIONS) as reader:
         checking("source_probe")
-        result = _Decoded.from_probe(reader)
+        result = _Decoded.from_probe(
+            reader, (lambda: _first_picture_size(clear, time)) if clear else None
+        )
         checking("source_close")
     checking("source_decode")
     for codec, units in zip(("hevc", "aac"), _units(clear, time), strict=True):
         checking("source_decode", "video" if codec == "hevc" else "audio")
         context = av.CodecContext.create(codec, "r")
         context.thread_count = 1
-        context.options = {"err_detect": "explode"}
+        context.options = {"err_detect": "explode", **_DECODE_OPTIONS}
         for stamp, _, payload in units:
             packet = av.Packet(payload)
             packet.pts = packet.dts = stamp
@@ -384,8 +430,8 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
     av: Any = import_module("av")
     # The generic PS reader supplies codec parameters only. Its packet demuxer
     # can omit otherwise complete vendor PES units; it never owns source frames.
-    with av.open(BytesIO(clear), format="mpeg", options={"protocol_whitelist": "pipe"}) as reader:
-        input_video, input_audio = _streams(reader)
+    with av.open(BytesIO(clear), format="mpeg", options=_INPUT_OPTIONS) as reader:
+        input_video, input_audio, size = _streams(reader, lambda: source.size)
         # A flat MP4 with a positive edit shorter than one AAC block can make
         # MOV readers discard the offset from the *last* frame. Delay the
         # fragmented header until both tracks have timestamps in that case.
@@ -403,6 +449,8 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
         }
         with av.open(f"/proc/self/fd/{fd}", mode="w", format="mp4", options=options) as writer:
             video = writer.add_stream_from_template(input_video)
+            if not video.codec_context.width or not video.codec_context.height:
+                video.codec_context.width, video.codec_context.height = size
             video.time_base = Fraction(1, CLOCK)
             video.codec_context.codec_tag = "hvc1"
             audio = writer.add_stream_from_template(input_audio)
@@ -474,10 +522,9 @@ class _Decoded:
     probed_size: tuple[int, int] | None = None
 
     @classmethod
-    def from_probe(cls, reader: Any) -> _Decoded:
-        video, _ = _streams(reader)
-        codec = video.codec_context
-        return cls(probed_size=(codec.width, codec.height))
+    def from_probe(cls, reader: Any, recover: Callable[[], _Size] | None = None) -> _Decoded:
+        _, _, size = _streams(reader, recover)
+        return cls(probed_size=size)
 
     def accept(self, frame: Any) -> None:
         pts = frame.pts
@@ -499,20 +546,25 @@ class _Decoded:
             self.samples.update(memoryview(frame.planes[0])[: BLOCK * 4])
             return
         size = frame.width, frame.height
+        fmt = getattr(frame, "format", None)
         if not (
             len(self.video) < MAX_FRAMES
-            and 0 < size[0] <= MAX_WIDTH
-            and 0 < size[1] <= MAX_HEIGHT
+            and _valid_size(*size)
+            and _within_limits(*size)
             and (not self.video or size == self.size)
-            and frame.format.name in {"yuv420p", "yuvj420p"}
+            and fmt is not None
+            and fmt.name in {"yuv420p", "yuvj420p"}
         ):
             checking("video_format", "video", len(self.video))
             raise PyEzvizError("Unexpected video format")
-        limit = _UHD_PIXEL_WORK if self.probed_size == size == _UHD else MAX_PIXEL_WORK
-        if self.pixel_work + size[0] * size[1] > limit:
+        pixels = size[0] * size[1]
+        limit = MAX_PIXEL_WORK
+        if self.probed_size == size and pixels > _LARGE_FRAME_PIXELS:
+            limit = min(_TARGET_FRAMES * pixels, _MAX_VERIFIED_WORK)
+        if self.pixel_work + pixels > limit:
             checking("pixel_work_limit", "video", len(self.video), size)
             raise PyEzvizError("Decoded video pixel-work limit exceeded")
-        self.pixel_work += size[0] * size[1]
+        self.pixel_work += pixels
         self.size = size
         if frame.key_frame:
             self.keyframes.append(len(self.video))
@@ -531,11 +583,11 @@ class _Decoded:
 def _decode(data: bytes, fmt: str) -> _Decoded:
     av: Any = import_module("av")
 
-    with av.open(BytesIO(data), format=fmt, options={"protocol_whitelist": "pipe"}) as reader:
+    with av.open(BytesIO(data), format=fmt, options=_INPUT_OPTIONS) as reader:
         result = _Decoded.from_probe(reader)
         for stream in reader.streams:
             stream.codec_context.thread_count = 1
-            stream.codec_context.options = {"err_detect": "explode"}
+            stream.codec_context.options = {"err_detect": "explode", **_DECODE_OPTIONS}
         for frame in reader.decode():
             result.accept(frame)
     return result

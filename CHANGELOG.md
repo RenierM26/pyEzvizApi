@@ -58,9 +58,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and consume each pending picture once. A real HTTP-accepted image/receipt
   pair is verified by offline replay; generated TLS peers cover callbacks.
 - Accept complete supported PES boundaries after the first native program-stream
-  part and validate up to 4K HEVC. Raise the decoded 3840 × 2160 allowance
-  from 800 to 900 frames only when the probe and frame dimensions agree.
-  Keep the earlier pixel budget at other sizes. Copy every timed access unit
+  part. Validate HEVC pictures by pixel count and decode work instead of
+  landscape resolution limits or a special 4K profile. Recover missing
+  source dimensions from the first picture, while keeping independent MP4
+  verification. The same work ceiling allows 900 frames at 3840 × 2160
+  in either orientation. Copy every timed access unit
   from strict PES boundaries instead of relying on generic program-stream
   demuxing, preserving three previously omitted units in a retained H80x set.
   All 449 4K video frames and

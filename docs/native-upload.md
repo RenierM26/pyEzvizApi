@@ -294,7 +294,9 @@ retain inputs, or change what the recorder accepts.
 | `source_open`, `source_close` | Opening the source reader or closing it after its header checks passed. |
 | `source_tracks` | Checking for exactly one video and one audio track, with no extra streams. |
 | `source_codec` | Checking the codec named by `track`: HEVC for video, AAC for audio. |
-| `source_geometry` | Checking that the video width and height are positive and at most 3840 and 2160 respectively. |
+| `source_size_unavailable` | A source dimension was missing and the first HEVC picture did not supply usable parameters. |
+| `source_geometry` | Invalid picture dimensions or a known axis disagrees with the recovered size. |
+| `source_size_limit` | The source size exceeds the [per-picture allocation limits](native-recording.md). |
 | `source_probe` | The initial probe failed without a more specific location. |
 | `source_decode`, `source_clock` | Decoding source access units or checking source timing and the initial keyframe. |
 | `frame_timing`, `audio_format`, `video_format` | Missing time or corrupt frame, or an unsupported decoded format or frame count. |
@@ -302,9 +304,10 @@ retain inputs, or change what the recorder accepts.
 | `mp4_write`, `mp4_size`, `mp4_index` | Writing MP4 packets, checking output size, or reading the front index. |
 | `mp4_decode`, `mp4_media`, `mp4_clock` | Decoding the MP4, matching media to the source, or comparing track clocks. |
 
-The probe reports the check in progress, not the underlying cause. For
-example, `source_geometry` can mean a missing width, not necessarily an
-oversized picture. Codec names and unverified dimensions are not returned.
+The probe reports the check in progress, not the underlying cause.
+Earlier versions used `source_geometry` for both missing dimensions and
+pictures outside the old bounds; that code alone cannot distinguish them.
+Codec names and unverified dimensions are not returned.
 The same header checks during packet copy or output verification retain
 `mp4_write` or `mp4_decode`, not an initial probe code.
 

@@ -105,7 +105,7 @@ container overhead. Allow additional memory for working copies and decoding.
   set the playback clock or prove decoded duration.
 - Each part has the same parsed 40-byte IMKH media description followed by
   complete length-delimited MPEG program-stream packets. The supported profile
-  is HEVC up to 3840 × 2160 and mono 16 kHz AAC-LC: a timed picture with
+  is HEVC 4:2:0 and mono 16 kHz AAC-LC: a timed picture with
   optional untimed continuations and one ADTS frame with a seven-byte header
   per audio packet. The set begins with a program-stream pack; later parts may
   begin on a complete supported audio or video PES packet boundary. No prefix
@@ -115,12 +115,25 @@ container overhead. Allow additional memory for working copies and decoding.
   stay with that picture even when interleaved with audio.
 - Track timestamps must increase within 101 seconds, up to 3,200 points per
   track and 40,000 packet records. No wraparound or reordering is supported.
-- When the stream probe and decoded frames both report **3840 × 2160**,
-  allow up to **900 video frames** (one minute at 15 fps), up from 800.
-  Check the source and the MP4 separately. Other sizes keep the aggregate
-  limit of 3,200 full-HD frames' worth of pixels per decode. Exceeding a
-  limit rejects the whole recording, not just the excess frames. This
-  allowance does not extend the [upload window](native-motion.md) or tickets.
+- Dimensions come from the recording, not the model. Portrait, panoramic,
+  square and landscape clips use the same rules. If the program stream
+  omits a dimension, parse the first complete HEVC picture without decoding
+  image planes. It must supply a usable size consistent with any known axis.
+  Never skip pictures, guess a default size or reuse a previous clip's size.
+  The MP4 must report its own dimensions and pass the full comparison.
+- A clip has one fixed decoded size. Apply the same resource limits in either
+  orientation: at most 16,777,216 visible pixels per picture and 8,192 on
+  either edge. The supported HEVC 4:2:0 picture has positive even dimensions.
+  The decoder has a separate pixel ceiling allowing for padding. These are
+  allocation limits, not a list of supported camera resolutions.
+- Count actual width × height for every frame, separately for source and MP4.
+  The base budget is 6,635,520,000 pixels (3,200 full-HD frames). If the
+  probed or recovered size matches the decoded pictures, allow up to 900
+  frames when the base would allow fewer, subject to an absolute ceiling of
+  7,464,960,000 pixels. For example, 3840 × 2160, 2160 × 3840 and
+  5120 × 1620 each allow 900 frames; 4000 × 3000 allows 622.
+  Exceeding a limit rejects the whole recording, not just the excess frames.
+  This does not extend the [upload window](native-motion.md) or tickets.
 
 ## Evidence and camera compatibility
 

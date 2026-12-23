@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections.abc import Callable
+from functools import partial
 import logging
 import os
 from pathlib import Path
@@ -26,8 +27,10 @@ from pyezvizapi.selfhosted import (
     DeviceCapability,
     DeviceCategory,
     DevicePolicy,
+    NativeCameraConfig,
     NativeMotionClip,
     NativeMotionConfig,
+    NativeRecordingHub,
     NativeRecordingServer,
 )
 from pyezvizapi.streaming.native_recording import DEFAULT_MAX_SET_BYTES
@@ -43,6 +46,15 @@ def _private(info: os.stat_result) -> None:
         raise PermissionError("Expected a private file")
 
 
+def _settings(data: dict[str, Any], required: set[str], optional: set[str]) -> None:
+    if (
+        not isinstance(data, dict)
+        or not required <= data.keys() <= required | optional
+        or not all(isinstance(data[k], str) and data[k] for k in required)
+    ):
+        raise ValueError("Expected explicit recorder settings")
+
+
 def read_config(path: Path) -> dict[str, Any]:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -51,38 +63,42 @@ def read_config(path: Path) -> dict[str, Any]:
         if info.st_size > 16384:
             raise ValueError("Configuration too large")
         data = tomllib.load(stream)
-    required = {
-        "serial",
-        "verification_code",
-        "media_key",
-        "listen_address",
-        "camera_address",
-        "upload_origin",
-        "certificate",
-        "private_key",
-        "directory",
-    }
-    optional = {
+    shared = {"listen_address", "upload_origin", "certificate", "private_key"}
+    identity = {"serial", "verification_code", "media_key", "camera_address", "directory"}
+    tuning = {
         "keep",
         "trigger",
+        "finish_policy",
+        "segment_parts",
+        "save_before_gap",
         "idle_seconds",
         "match_seconds",
         "event_types",
-        "pictures",
         "max_set_bytes",
     }
-    if not required <= data.keys() <= required | optional or not all(
-        isinstance(data[k], str) and data[k] for k in required
-    ):
-        raise ValueError("Expected explicit recorder settings")
+    if "cameras" in data:
+        _settings(data, shared, {"cameras", "max_conversions", "pictures"})
+        cameras = data["cameras"]
+        if not isinstance(cameras, list) or not cameras:
+            raise ValueError("Expected one or more camera tables")
+        for camera in cameras:
+            _settings(
+                camera,
+                identity,
+                tuning | {"image_password", "c1c_ecdh", "enable_all_day_on_connect"},
+            )
+            if type(camera.get("enable_all_day_on_connect", False)) is not bool:
+                raise ValueError("Expected a boolean enable_all_day_on_connect")
+    else:
+        _settings(data, shared | identity, tuning | {"pictures"})
     _private(Path(data["private_key"]).lstat())
     return data
 
 
-def completed(clip: NativeMotionClip) -> None:
+def completed(clip: NativeMotionClip, *, prefix: str = "") -> None:
     # Do not print paths or device identifiers. This event runs on the server loop.
     print(
-        f"Verified MP4 ({clip.end_reason}): {clip.info.parts} parts, {clip.info.mp4_bytes} bytes",
+        f"{prefix}Verified MP4 ({clip.end_reason}): {clip.info.parts} parts, {clip.info.mp4_bytes} bytes",
         flush=True,
     )
 
@@ -111,13 +127,8 @@ def picture_options(
     if "pictures" not in data:
         return None, None
     raw = data["pictures"]
-    required = {"hostname", "image_password"}
-    if (
-        not isinstance(raw, dict)
-        or not required <= raw.keys() <= required | {"port", "event_types"}
-        or not all(isinstance(raw[k], str) and raw[k] for k in required)
-    ):
-        raise ValueError("Expected explicit picture hostname and credential")
+    required = {"hostname"} if "cameras" in data else {"hostname", "image_password"}
+    _settings(raw, required, {"port", "event_types"})
     port = raw.get("port", 443)
     if type(port) is not int:
         raise ValueError("Expected an integer picture port")
@@ -130,8 +141,41 @@ def picture_options(
             event_types=_event_types(raw),
             on_picture=completed_picture,
         ),
-        raw["image_password"],
+        raw.get("image_password"),
     )
+
+
+def _tls(data: dict[str, Any]) -> ssl.SSLContext:
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(data["certificate"], data["private_key"], password=b"")
+    return tls
+
+
+def _motion(
+    data: dict[str, Any],
+    error: Callable[[str], None],
+    *,
+    retain_media: bool = False,
+    prefix: str = "",
+) -> NativeMotionConfig:
+    motion = NativeMotionConfig(
+        directory=Path(data["directory"]),
+        media_key=data["media_key"],
+        keep=data.get("keep", 20),
+        retain_media=retain_media,
+        trigger=data.get("trigger", "motion"),
+        event_types=_event_types(data),
+        idle_seconds=data.get("idle_seconds", 10),
+        finish_policy=data.get("finish_policy", "on_idle"),
+        segment_parts=data.get("segment_parts"),
+        save_before_gap=data.get("save_before_gap", False),
+        match_seconds=data.get("match_seconds", 30),
+        on_clip=completed if not prefix else partial(completed, prefix=prefix),
+        on_error=error,
+    )
+    motion.check_environment()
+    return motion
 
 
 def make_server(
@@ -142,28 +186,14 @@ def make_server(
     error: Callable[[str], None],
     retain_media: bool = False,
 ) -> NativeRecordingServer:
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.minimum_version = ssl.TLSVersion.TLSv1_2
-    tls.load_cert_chain(data["certificate"], data["private_key"], password=b"")
+    tls = _tls(data)
     pictures, image_password = picture_options(data, tls)
     grants = {DeviceCapability.RECEIVE_NATIVE_RECORDINGS}
     if pictures is not None:
         grants.add(DeviceCapability.RECEIVE_ALARM_PICTURES)
     if enable:
         grants.add(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
-    motion = NativeMotionConfig(
-        directory=Path(data["directory"]),
-        media_key=data["media_key"],
-        keep=data.get("keep", 20),
-        retain_media=retain_media,
-        trigger=data.get("trigger", "motion"),
-        event_types=_event_types(data),
-        idle_seconds=data.get("idle_seconds", 10),
-        match_seconds=data.get("match_seconds", 30),
-        on_clip=completed,
-        on_error=error,
-    )
-    motion.check_environment()
+    motion = _motion(data, error, retain_media=retain_media)
     return NativeRecordingServer(
         data["serial"],
         data["verification_code"],
@@ -182,6 +212,61 @@ def make_server(
     )
 
 
+def make_hub(data: dict[str, Any], *, error: Callable[[int, str], None]) -> NativeRecordingHub:
+    """One direct listener per service. Only explicitly selected cameras get enables."""
+    tls = _tls(data)
+    pictures, _ = picture_options(data, tls)
+    cameras = []
+    selected: dict[str, int] = {}
+    last: dict[str, str | None] = {}
+
+    def updated(serial: str) -> None:
+        if serial not in selected:
+            return
+        status = hub.recording_enable_status(serial)
+        if last.get(serial) != status:
+            last[serial] = status
+            if status is not None:
+                print(f"Camera {selected[serial]}: all-day enable {status}.", flush=True)
+
+    for index, row in enumerate(data["cameras"], 1):
+        grants = {DeviceCapability.RECEIVE_NATIVE_RECORDINGS}
+        if "image_password" in row:
+            grants.add(DeviceCapability.RECEIVE_ALARM_PICTURES)
+        enable = row.get("enable_all_day_on_connect", False)
+        if enable is True:
+            grants.add(DeviceCapability.SET_CLOUD_RECORDING_ALL_DAY)
+            selected[row["serial"]] = index
+            print(
+                f"Camera {index}: configured to REPLACE the channel-1 schedule on every login.",
+                flush=True,
+            )
+        cameras.append(
+            NativeCameraConfig(
+                subserial=row["serial"],
+                verification_code=row["verification_code"],
+                peer_address=row["camera_address"],
+                c1c_ecdh=row.get("c1c_ecdh", True),
+                enable_all_day_on_connect=enable,
+                motion=_motion(row, partial(error, index), prefix=f"Camera {index}: "),
+                policy=DevicePolicy(DeviceCategory.CAMERA, grants),
+                image_password=row.get("image_password"),
+                max_set_bytes=row.get("max_set_bytes", DEFAULT_MAX_SET_BYTES),
+            )
+        )
+    hub = NativeRecordingHub(
+        cameras,
+        on_update=updated if selected else None,
+        host=data["listen_address"],
+        upload_origin=data["upload_origin"],
+        http_port=urlsplit(data["upload_origin"]).port or 443,
+        ssl_context=tls,
+        alarm_pictures=pictures,
+        max_conversions=data.get("max_conversions", 1),
+    )
+    return hub
+
+
 async def serve(
     data: dict[str, Any], *, enable: bool, check: bool, retain_media: bool = False
 ) -> None:
@@ -197,9 +282,26 @@ async def serve(
             failed = True
             stop.set()
 
-    server = make_server(
-        data, enable=enable, connected=connected, error=error, retain_media=retain_media
-    )
+    server: NativeRecordingHub | NativeRecordingServer
+    if "cameras" in data:
+        if enable or retain_media:
+            raise ValueError(
+                "Hub is receive-only by default; single-camera flags are not supported"
+            )
+        halted: set[int] = set()
+
+        def camera_error(index: int, reason: str) -> None:
+            if reason == "stopped":
+                print(f"Camera {index}: recording halted; check private storage.", file=sys.stderr)
+                halted.add(index)
+                if len(halted) == len(data["cameras"]):
+                    error(reason)
+
+        server = make_hub(data, error=camera_error)
+    else:
+        server = make_server(
+            data, enable=enable, connected=connected, error=error, retain_media=retain_media
+        )
     if check:
         print("Private settings and TLS configuration parsed; no listeners or commands.")
         return
@@ -212,7 +314,7 @@ async def serve(
     loop.add_signal_handler(signal.SIGTERM, stop.set)
     try:
         await server.start()
-        if enable:
+        if enable and isinstance(server, NativeRecordingServer):
             async with asyncio.timeout(60):
                 while not ready.is_set() and not stop.is_set():
                     try:
@@ -237,7 +339,7 @@ def main() -> int:
     parser.add_argument(
         "--retain-media",
         action="store_true",
-        help="Keep the first eligible raw upload set for private diagnostics, even on conversion failure",
+        help="Single camera only: keep one raw set even on conversion failure",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -246,7 +348,7 @@ def main() -> int:
     mode.add_argument(
         "--enable-all-day-once",
         action="store_true",
-        help="REPLACE the channel-1 recording schedule with all-day recording on first connection",
+        help="Single camera only: REPLACE the channel-1 recording schedule on first connection",
     )
     args = parser.parse_args()
     # The underlying protocol logger may contain peer addresses or device identifiers.

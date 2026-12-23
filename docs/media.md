@@ -14,7 +14,7 @@ successful remux is not evidence of HA/browser playback or audible audio.
 | Camera SD-card recording download | `save clip --source cloud-playback` | Explicit UTC range, MPEG-PS, byte/time budgets; [SD playback](cloud-sd-playback.md) |
 | Automatically save camera-uploaded audio and video | [Native motion recorder](native-motion.md) | Linux, isolated LAN, private direct TLS, media key, PyAV and FFmpeg |
 | Receive one bounded native recording set | [Native upload receiver](native-upload.md) | Linux, isolated LAN, explicit camera grant, direct TLS and private storage; no automatic enable or decode |
-| Convert a closed, confirmed HEVC/AAC set | [Offline native recorder](native-recording.md) | Linux, PyAV, FFmpeg, configured media key; no receiver or plan management |
+| Convert a closed, confirmed H.264 or HEVC set with optional AAC | [Offline native recorder](native-recording.md) | Linux, PyAV, FFmpeg, configured media key; no receiver or plan management |
 | Catalog and resume a batch of SD downloads | `recordings list` / `recordings download` | Choose LAN or cloud-mediated routes explicitly; [catalog guide](recording-catalog.md) |
 | Decode or split multi-image responses | `pyezvizapi.devices.images` | Pillow for image processing, not for basic decryption; [image formats and helpers](image-decryption.md) |
 | Cloud replay download | `cloud_video_download` | Account recording access and ticket/replay metadata; [CLI](cli.md#cloud_videos) |

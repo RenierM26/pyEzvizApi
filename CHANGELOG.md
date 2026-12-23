@@ -7,6 +7,72 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Optionally [save verified footage before a forward gap](docs/native-motion.md#saving-footage-before-a-gap)
+  in rolling native recordings. `save_before_gap` defaults to off. The partial
+  MP4 is marked `gap_prefix`; the original continuity rejection still fires.
+- Locate native source decoding failures during setup, packet preparation,
+  decoding or flush. Report how many frames the affected track had already
+  accepted without retaining media or returning decoder messages.
+- Opt into [rolling native recordings](docs/native-motion.md#rolling-recordings)
+  with `segment_parts` on an idle-based, native-request recorder. Keep
+  receiving while a confirmed prefix converts. Each file must pass playback
+  on its own; a later rejection does not undo a verified file.
+- Recover missing native video dimensions when the first picture parser
+  emits a separate trailing access unit delimiter. Distinguish parser,
+  packet and header failures in [conversion diagnostics](docs/native-upload.md#locating-a-conversion-rejection)
+  without skipping frames or publishing unverified output.
+- Inspect [native upload refusals](docs/native-upload.md#diagnosing-failed-recordings)
+  with per-camera form-size excess counts and opt-in relative packet timing
+  for rejected slot labels (`NativeMotionConfig(observe_boundaries=True)`).
+  Neither check changes admission or saves rejected video.
+- Finish [automatic native recordings](docs/native-motion.md) after confirmed
+  uploads go quiet with `NativeMotionConfig(finish_policy="on_idle", ...)`.
+  The continuous example defaults to this policy. Manual reception and the
+  SDK's default bounded policy retain their original deadlines.
+- Select H.264 or HEVC for each [native recording](docs/native-recording.md)
+  from its inline header. Copy video with optional mono or stereo AAC-LC to
+  MP4 without transcoding. Report `verified_video_codec`, `verified_audio_sample_rate`
+  and `verified_audio_channels` after playback checks. For video-only clips
+  `audio_offset_seconds` is `None`; missing declared audio is still an error.
+- Bound the wait for [multi-camera shutdown](docs/native-motion.md#continuous-multi-camera-service)
+  with `NativeRecordingHub.stop(timeout=...)`. Close camera connections before
+  waiting for sealed clips. A timed-out caller can rejoin the same drain.
+- Inspect [incomplete and discontinuous native sets](docs/native-upload.md#automatic-set-failures)
+  with `native_set_failure()` and distinguish too-large and too-short HTTP
+  forms with `native_http_size_counts()`. Both methods also accept a camera
+  serial on the hub. No changes to admission, deadlines or retention.
+- Inspect [failures after ticket admission](docs/native-upload.md#failures-after-ticket-admission)
+  with `native_upload_failure_counts()` on a server or
+  `native_upload_failure_counts(serial)` on a hub. Distinguish stalled or
+  interrupted transfers, window changes and rejected parts without recording
+  request contents or changing upload limits.
+- Distinguish [HTTP window refusals](docs/native-upload.md#http-window-refusals)
+  during finalization, between windows, without a camera link or with an
+  unusable window. Read `native_window_refusal_counts()` on a server or
+  `native_window_refusal_counts(serial)` on a hub. Admission is unchanged.
+- Break down [HTTP header timeouts](docs/native-upload.md#http-header-timeouts)
+  by first or reused HTTPS request and whether bytes were pending, with
+  `native_header_timeout_counts()` on a server or
+  `native_header_timeout_counts(serial)` on a hub. Existing totals are unchanged.
+- Inspect [native grant decisions and pre-ticket HTTP failures](docs/native-upload.md#grant-retries-and-http-failures)
+  with `native_request_counts()` on a server or `native_request_counts(serial)`
+  on a hub. These counters do not expose request values or change admission.
+- Distinguish [native recording conversion failures](docs/native-upload.md#locating-a-conversion-rejection)
+  with `native_conversion_failure()` on the server or `native_conversion_failure(serial)`
+  on the hub. Distinguish source opening, track layout, per-track codec,
+  video dimensions, reader close and decoded pixel limits without changing
+  recording acceptance, callback reasons or failure counters.
+- Identify the first failed [recording timeline check](docs/native-upload.md#locating-a-timeline-rejection)
+  with `native_timeline_failure()` on the server or `native_timeline_failure(serial)`
+  on the hub. Return a fixed code, track and relative part and packet numbers
+  when available, without retaining media or changing callback reasons.
+- Run the [native recorder](docs/native-motion.md#continuous-multi-camera-service)
+  continuously for multiple cameras with shared listeners, independent
+  authentication, storage and retention, and bounded concurrent conversion.
+  `NativeRecordingHub` defaults to receive-only. Opt in per camera with
+  [`enable_all_day_on_connect`](docs/native-motion.md#enable-on-connection)
+  to replace its channel-1 schedule two seconds after each authenticated
+  login. The existing single-camera API and example configuration still work.
 - Make the native recording set limit configurable with `max_set_bytes` on
   the [receiver](docs/native-upload.md), recorder example and offline workers.
   The default increases from 16 to **64 MiB** for larger 4K recordings.
@@ -28,10 +94,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and consume each pending picture once. A real HTTP-accepted image/receipt
   pair is verified by offline replay; generated TLS peers cover callbacks.
 - Accept complete supported PES boundaries after the first native program-stream
-  part and validate up to 4K HEVC while retaining the previous aggregate decoded
-  pixel-work budget. Copy every timed access unit from strict PES boundaries
-  instead of relying on generic program-stream demuxing, preserving three
-  previously omitted units in a retained H80x set. All 449 4K video frames and
+  part. Validate pictures by pixel count and decode work instead of
+  landscape resolution limits or a special 4K profile. Recover missing
+  source dimensions from the first picture, while keeping independent MP4
+  verification. The same work ceiling allows 900 frames at 3840 × 2160
+  in either orientation. Copy every timed access unit
+  from strict PES boundaries instead of relying on generic program-stream
+  demuxing, preserving three previously omitted units in a retained H80x set.
+  All 449 4K video frames and
   467 AAC frames now verify against the source without re-encoding. See
   [native recording limits](docs/native-recording.md#receiver-handoff).
   Decode the source once and copy packets in timestamp order without buffering
@@ -64,7 +134,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   Existing opt-in native/LAN recorders and the still example accept it. Keep
   picture-upload replies limited to `4103`, leave recording state untouched,
   and treat `cloudEnable` as an opaque integer rather than a boolean flag.
-- Automatically save verified HEVC/AAC MP4s with opt-in [native motion recording](docs/native-motion.md).
+- Automatically save verified H.264 or HEVC MP4s with optional AAC using [native motion recording](docs/native-motion.md).
   Match motion before or after the video request or explicitly choose request-only
   capture. Add private count-based retention, completion callbacks, automatic
   rearming and a runnable Linux example. Verified segments can close on idle
@@ -89,7 +159,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   configurable pre/post-roll and count-based retention. Add an optional
   connection callback for authenticated link changes, including replacements.
 - Inspect and convert [confirmed native recordings](docs/native-recording.md)
-  on Linux. Verify an existing HEVC/AAC set in memory, or explicitly save a
+  on Linux. Verify an existing set in memory, or explicitly save a
   private MP4 without overwriting another file. Reception remains a separate, explicit API.
 - Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
   and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).
@@ -159,6 +229,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Give [automatic native recordings](docs/native-motion.md) up to four
+  seconds after the 55-second admission cutoff to finish pending uploads
+  and receive confirmations. The 60-second expiry is unchanged.
+- Preserve repeated HEVC parameter sets after large pictures in confirmed
+  [native recordings](docs/native-recording.md), including pictures split
+  across multiple PES packets.
 - Allow a progressing native upload to exceed six seconds only after ticket
   admission. Keep six-second idle and pre-admission limits, cap the request at
   20 seconds and never extend the original window. Preserve the last AAC block

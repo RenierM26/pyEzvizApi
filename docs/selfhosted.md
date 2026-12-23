@@ -170,6 +170,12 @@ of that new set was not verified. The original service and OFF flags were
 checked after scoped cleanup. This extends the evidence to confirmed uploads,
 not the full OFF → reported ON → playable-new-clip chain.
 
+For an always-on receiver with shared ports and per-camera recording state,
+see the [multi-camera service](native-motion.md#continuous-multi-camera-service).
+It can [enable on connection](native-motion.md#enable-on-connection) for
+individually selected cameras, including on re-authentication. This replaces
+the channel-1 schedule at every login and is off by default.
+
 For repeated capture, [native motion recording](native-motion.md) coordinates
 grants, confirmed uploads, verified conversion and rearming. It does not
 issue this command. The runnable example can request it separately.

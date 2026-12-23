@@ -1,8 +1,8 @@
-"""Opt-in offline recorder for confirmed inline IMKH HEVC/AAC sets on Linux."""
+"""Opt-in offline recorder for confirmed inline IMKH H.264 or HEVC sets with optional AAC on Linux."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
 import sys
@@ -12,6 +12,7 @@ from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming import _native_av as av
 from pyezvizapi.streaming._native_parts import (
     DEFAULT_MAX_SET_BYTES,
+    VideoCodec,
     publish,
     read_parts,
     validate_max_set_bytes,
@@ -20,34 +21,43 @@ from pyezvizapi.streaming._native_parts import (
 
 @dataclass(frozen=True, slots=True)
 class NativeRecordingInfo:
-    """Counts and relative timing only. No key, media, file name or device ID."""
+    """Counts, relative timing and verified video format. No key, media, file name or device ID."""
 
     parts: int
     video_points: int
     audio_blocks: int
     video_span_seconds: float
-    audio_offset_seconds: float
+    audio_offset_seconds: float | None
     audio_gaps_seconds: tuple[float, ...]
     verified_size: tuple[int, int] | None = None
     mp4_bytes: int = 0
+    verified_video_codec: VideoCodec | None = None
+    verified_audio_sample_rate: int | None = None
+    verified_audio_channels: int | None = None
 
 
 def _info(
     parts: int, t: av.Timeline, size: tuple[int, int] | None = None, length: int = 0
 ) -> NativeRecordingInfo:
+    audio = t.audio_format
     return NativeRecordingInfo(
         parts,
         len(t.video),
         len(t.audio),
         (t.video[-1] - t.video[0]) / av.CLOCK,
-        (t.audio[0] - t.video[0]) / av.CLOCK,
+        (t.audio[0] - t.video[0]) / av.CLOCK if t.audio else None,
         tuple(
-            (b - a - av.STEP) / av.CLOCK
+            float((b - a - audio.step) / av.CLOCK)
             for a, b in pairwise(t.audio)
-            if b - a > av.STEP + av.CLOCK / av.RATE
-        ),
+            if (b - a) * audio.rate > (av.BLOCK + 1) * av.CLOCK
+        )
+        if audio is not None
+        else (),
         size,
         length,
+        t.video_codec if size is not None else None,
+        audio.rate if size is not None and audio else None,
+        audio.channels if size is not None and audio else None,
     )
 
 
@@ -56,6 +66,8 @@ class _MediaProgress:
     """One worker's last operation. Read only after the worker has returned."""
 
     stage: Literal["manifest", "timeline", "decrypt", "remux", "decode"] = "manifest"
+    timeline: av.TimelineProgress = field(default_factory=av.TimelineProgress)
+    conversion: av.ConversionProgress = field(default_factory=av.ConversionProgress)
 
 
 def _load(
@@ -65,9 +77,21 @@ def _load(
     if not sys.platform.startswith("linux"):
         raise PyEzvizError("Native recording currently requires Linux")
     try:
-        parts = read_parts(source, max_set_bytes)
+        parts, header = read_parts(source, max_set_bytes)
         progress.stage = "timeline"
-        return parts, av.timeline(parts)
+        time = av.timeline(
+            parts,
+            progress.timeline,
+            "h264" if header.video_codec == "h264" else "hevc",
+            audio_required=header.audio_codec == "aac",
+        )
+        if time.audio_format and (
+            header.audio_sample_rate not in (None, time.audio_format.rate)
+            or header.audio_channels not in (None, time.audio_format.channels)
+        ):
+            progress.timeline.track = "audio"
+            progress.timeline.reject("audio_profile", "Unsupported or changed media format")
+        return parts, time
     except (OSError, ValueError, TypeError, RecursionError):
         raise PyEzvizError("Cannot read the confirmed native recording") from None
 
@@ -94,6 +118,8 @@ def _verified_mp4(
 ) -> tuple[NativeRecordingInfo, bytes]:
     """Shared in-memory conversion. Only the caller owns publication and retention."""
     progress = progress or _MediaProgress()
+    progress.stage = "manifest"
+    progress.conversion = av.ConversionProgress()
     parts, time = _load(source, progress, max_set_bytes)
     count = len(parts)
     raw = b"".join(parts)
@@ -106,11 +132,16 @@ def _verified_mp4(
         progress.stage = "decrypt"
         clear = av.clear_stream(raw, time, media_key)
         del raw
-        progress.stage = "remux"
-        prepared = av.prepare(clear)
-        mp4 = av.remux(prepared)
-        progress.stage = "decode"
-        size = av.verify(prepared, mp4, time)
+        with av.conversion_checks(progress.conversion):
+            progress.stage = "remux"
+            av.checking("source_layout")
+            prepared = av.prepare(clear, time)
+            av.checking("mp4_write")
+            mp4 = av.remux(prepared)
+            progress.stage = "decode"
+            av.checking("mp4_decode")
+            size = av.verify(prepared, mp4, time)
+        progress.conversion = av.ConversionProgress()
     except (FFmpegError, ImportError, OSError, ValueError, RuntimeError, EOFError, OverflowError):
         # Unsupported PyAV features need not inherit OSError or ValueError.
         # Reject this clip without stopping the automatic receiver.
@@ -125,7 +156,7 @@ def record_native_clip(
     destination: Path | None = None,
     max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
 ) -> NativeRecordingInfo:
-    """Verify an ordered native HEVC/AAC sample, optionally saving a clear MP4.
+    """Verify an ordered native H.264 or HEVC clip with optional AAC, optionally saving a clear MP4.
 
     This synchronous operation belongs in a bounded offline worker after the
     receiver closes the set. The default is a memory-only check. Supply a new

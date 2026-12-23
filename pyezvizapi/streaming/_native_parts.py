@@ -12,10 +12,12 @@ from pathlib import Path
 import re
 import secrets
 import stat
-from typing import Any
+from typing import Any, Literal
 
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
+from pyezvizapi.streaming.media.header import EzvizStreamHeader, parse_ezviz_stream_header
+
+VideoCodec = Literal["h264", "hevc"]
 
 MAX_PART = 4 * 1024**2
 MAX_PARTS = 20
@@ -128,7 +130,7 @@ def _manifest(folder: int, max_set_bytes: int) -> list[dict[str, Any]]:
     return objects
 
 
-def read_parts(source: Path, max_set_bytes: int) -> list[bytes]:
+def read_parts(source: Path, max_set_bytes: int) -> tuple[list[bytes], EzvizStreamHeader]:
     """Validate the exact byte snapshots used by the decoder, not a prior read."""
     result = []
     previous = None
@@ -140,17 +142,27 @@ def read_parts(source: Path, max_set_bytes: int) -> list[bytes]:
                 "Recording integrity mismatch",
             )
             header = parse_ezviz_stream_header(raw[:_HEADER])
+            # An unknown codec or a damaged AAC track is not a silent recording.
+            no_audio = not any(
+                (
+                    header.audio_codec_code,
+                    header.audio_channels,
+                    header.audio_sample_rate,
+                    header.audio_bitrate_bps,
+                    header.audio_bits_per_sample,
+                )
+            )
             require(
-                header.video_codec == "hevc"
-                and header.audio_codec == "aac"
-                and header.audio_channels == 1
-                and header.audio_sample_rate == 16000
+                header.video_codec in ("hevc", "h264")
+                and (header.audio_codec == "aac" or no_audio)
                 and (previous is None or previous == header),
                 "Unsupported or changed media format",
             )
             previous = header
             result.append(raw[_HEADER:])
-    return result
+    if previous is None:
+        raise PyEzvizError("Empty native recording")
+    return result, previous
 
 
 def publish(target: Path, data: bytes) -> None:

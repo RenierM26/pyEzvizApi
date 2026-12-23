@@ -7,6 +7,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Opt into [rolling native recordings](docs/native-motion.md#rolling-recordings)
+  with `segment_parts` on an idle-based, native-request recorder. Keep
+  receiving while a confirmed prefix converts. Each file must pass playback
+  on its own; a later rejection does not undo a verified file.
+- Recover missing native video dimensions when the first picture parser
+  emits a separate trailing access unit delimiter. Distinguish parser,
+  packet and header failures in [conversion diagnostics](docs/native-upload.md#locating-a-conversion-rejection)
+  without skipping frames or publishing unverified output.
 - Inspect [native upload refusals](docs/native-upload.md#diagnosing-failed-recordings)
   with per-camera form-size excess counts and opt-in relative packet timing
   for rejected slot labels (`NativeMotionConfig(observe_boundaries=True)`).

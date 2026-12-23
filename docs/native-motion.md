@@ -85,8 +85,10 @@ cannot be combined with raw diagnostic retention.
 - Each camera can receive another bounded batch while its previous one
   converts. Allow up to twice the configured raw set budget per camera plus
   conversion space and retained files. A slow worker can fill the 20-slot
-  active window. When fewer than seven free slots would remain, the receiver\n  can wait up to 250 ms per incoming part for conversion to catch up, within\n  the original request deadline. If another set closes while the first is still processing,
-  no new set can open until both drain. This is not a guarantee of gapless
+  active window. When fewer than seven free slots would remain, the receiver
+  can wait up to 250 ms per incoming part for conversion to catch up, within
+  the original request deadline. If another set closes while the first is
+  still processing, no new set can open until both drain. This is not a guarantee of gapless
   capture. `native_upload_status()` counts only the active, unsealed tail.
 - Normal quiet time closes the final tail. Disconnect or stop discards
   unsealed data but waits for sealed work. Already verified MP4s remain

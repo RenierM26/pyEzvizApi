@@ -151,6 +151,11 @@ container overhead. Allow additional memory for working copies and decoding.
   square and landscape clips use the same rules. If the program stream
   omits a dimension, parse the first complete video picture without decoding
   image planes. It must supply a usable size consistent with any known axis.
+  PyAV can emit the picture and then a separate access unit delimiter (AUD)
+  on parser flush. Only one exact trailing H.264 or base-layer HEVC AUD is
+  allowed as that second packet, not another picture or extra parameters.
+  This affects only the size check: decoding and MP4 copy still receive
+  the original complete unit. See [first-picture diagnostics](native-upload.md#locating-a-conversion-rejection).
   Never skip pictures, guess a default size or reuse a previous clip's size.
   The MP4 must report its own dimensions and pass the full comparison.
 - A clip has one fixed decoded size. Apply the same resource limits in either

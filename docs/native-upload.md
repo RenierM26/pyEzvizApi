@@ -418,7 +418,12 @@ retain inputs, or change what the recorder accepts.
 | `source_open`, `source_close` | Opening the source reader or closing it after its header checks passed. |
 | `source_tracks` | Checking for one video track and exactly the declared audio track, if any. No extra streams. |
 | `source_codec` | Checking the codec named by `track`: declared H.264 or HEVC for video, AAC for audio. |
-| `source_size_unavailable` | A source dimension was missing and the first video picture did not supply usable parameters. |
+| `source_picture_parse` | Creating or running the first-picture parser failed. |
+| `source_picture_packets` | The parser did not return one packet or one packet followed by a single supported access unit delimiter on flush. |
+| `source_picture_parameters` | No size. A slice header was visible without all required parameter types before it. |
+| `source_picture_slice` | No size. All parameter types were visible, but no slice header was found. |
+| `source_picture_unresolved` | No size despite seeing all parameter types before a slice header. |
+| `source_size_unavailable` | Missing source dimension without a more specific first-picture diagnosis. |
 | `source_geometry` | Invalid picture dimensions or a known axis disagrees with the recovered size. |
 | `source_size_limit` | The source size exceeds the [per-picture allocation limits](native-recording.md). |
 | `source_probe` | The initial probe failed without a more specific location. |
@@ -429,6 +434,12 @@ retain inputs, or change what the recorder accepts.
 | `mp4_decode`, `mp4_media`, `mp4_clock` | Decoding the MP4, matching media to the source, or comparing track clocks. |
 
 The probe reports the check in progress, not the underlying cause.
+The `source_picture_*` checks apply only when the initial probe lacks a
+dimension. They use the **first** timed video unit and its untimed
+continuations. Parameter types are SPS and PPS for H.264, plus VPS for
+HEVC. Seeing these NAL types does not prove the headers or slices were
+valid. No later keyframe is used. Older `source_size_unavailable` results
+cannot distinguish these cases retroactively.
 Earlier versions used `source_geometry` for both missing dimensions and
 pictures outside the old bounds; that code alone cannot distinguish them.
 Codec names and unverified dimensions are not returned.

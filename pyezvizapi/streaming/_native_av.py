@@ -287,6 +287,22 @@ class PartEdge:
         return 0 < self.audio[0] - previous.audio[1] < CLOCK
 
 
+def _first_slice(unit: bytes, codec: VideoCodec) -> tuple[int | None, bool]:
+    """Return the first slice NAL type and whether parameter types precede it.
+
+    Visible Annex B headers are hints, not evidence of valid parameters.
+    """
+    needed = {7, 8} if codec == "h264" else {32, 33, 34}
+    start = 0
+    while (pos := unit.find(b"\x00\x00\x01", start)) >= 0 and pos + 3 < len(unit):
+        start = pos + 3
+        kind = unit[start] & 31 if codec == "h264" else (unit[start] >> 1) & 63
+        needed.discard(kind)
+        if (codec == "h264" and 1 <= kind <= 5) or (codec == "hevc" and kind < 32):
+            return kind, not needed
+    return None, not needed
+
+
 def part_edge(data: bytes, codec: VideoCodec, *, audio_required: bool) -> PartEdge:
     """Inspect only PS timing and visible NAL headers, off the receiver loop."""
     time = Timeline(video_codec=codec, audio_required=audio_required)
@@ -294,26 +310,13 @@ def part_edge(data: bytes, codec: VideoCodec, *, audio_required: bool) -> PartEd
     _part(data, 1, time, MAX_PACKETS, TimelineProgress())
     packed = data.startswith(b"\x00\x00\x01\xba")
     first = b"".join(data[a - 1 : b - 1] for a, b in time.video_payloads[0])
-    # Require in-band parameter sets before the first random access picture.
-    # The ordinary full-stream decoder must still prove independence.
-    needed = {7, 8} if codec == "h264" else {32, 33, 34}
-    candidate = False
-    start = 0
-    while (pos := first.find(b"\x00\x00\x01", start)) >= 0 and pos + 3 < len(first):
-        start = pos + 3
-        kind = first[start] & 31 if codec == "h264" else (first[start] >> 1) & 63
-        needed.discard(kind)
-        if codec == "h264" and 1 <= kind <= 5:
-            candidate = kind == 5
-            break
-        if codec == "hevc" and kind < 32:
-            candidate = 16 <= kind <= 21
-            break
+    kind, parameters = _first_slice(first, codec)
+    candidate = kind == 5 if codec == "h264" else kind is not None and 16 <= kind <= 21
     return PartEdge(
         (time.video[0], time.video[-1]),
         (time.audio[0], time.audio[-1]) if time.audio else None,
         time.audio_format,
-        packed and candidate and not needed,
+        packed and candidate and parameters,
     )
 
 
@@ -412,6 +415,11 @@ ConversionCode = Literal[
     "source_codec",
     "source_geometry",
     "source_size_unavailable",
+    "source_picture_parse",
+    "source_picture_packets",
+    "source_picture_parameters",
+    "source_picture_slice",
+    "source_picture_unresolved",
     "source_size_limit",
     "source_close",
     "source_decode",
@@ -480,12 +488,53 @@ def _valid_size(width: int, height: int) -> bool:
     return width > 0 and height > 0 and not (width % 2 or height % 2)
 
 
+def _trailing_delimiter(unit: bytes, packet: Any, codec: VideoCodec) -> bool:
+    """One Annex B access unit delimiter, including the RBSP stop bit."""
+    if not 5 <= packet.size <= 7:
+        return False
+    data = bytes(packet)
+    if not unit.endswith(data):
+        return False
+    if data.startswith(b"\x00\x00\x00\x01"):
+        nal = data[4:]
+    elif data.startswith(b"\x00\x00\x01"):
+        nal = data[3:]
+    else:
+        return False
+    if codec == "h264":
+        # nal_ref_idc = 0, primary_pic_type = 0..7.
+        return len(nal) == 2 and nal[0] == 9 and nal[1] & 0x1F == 0x10
+    # HEVC base layer, temporal_id_plus1 = 1, pic_type = 0..2.
+    return len(nal) == 3 and nal.startswith(b"\x46\x01") and nal[2] in (0x10, 0x30, 0x50)
+
+
+def _unresolved_picture(unit: bytes, codec: VideoCodec) -> ConversionCode:
+    kind, parameters = _first_slice(unit, codec)
+    if kind is None:
+        return "source_picture_slice" if parameters else "source_size_unavailable"
+    return "source_picture_unresolved" if parameters else "source_picture_parameters"
+
+
 def _first_picture_size(clear: bytes, time: Timeline, codec: VideoCodec) -> _Size:
     """Parse only the first complete video unit; don't allocate image planes."""
-    parser = import_module("av").CodecContext.create(codec, "r")
     _, _, unit = next(_units(clear, time)[0])
-    count = len(parser.parse(unit)) + len(parser.parse(None))
-    require(count == 1, "Missing video picture parameters")
+    checking("source_picture_parse", "video")
+    parser = import_module("av").CodecContext.create(codec, "r")
+    packets = parser.parse(unit)
+    tail = parser.parse(None)
+    # With audio first, a short PS probe may have no dimensions. FFmpeg
+    # can return the picture on input and just its trailing AUD on flush.
+    # Account for that exact split only; never trim the decoder/muxer input.
+    if len(packets) + len(tail) != 1:
+        checking("source_picture_packets", "video")
+        require(
+            len(packets) == len(tail) == 1
+            and packets[0].size + tail[0].size == len(unit)
+            and _trailing_delimiter(unit, tail[0], codec),
+            "Missing video picture parameters",
+        )
+    if parser.width <= 0 or parser.height <= 0:
+        checking(_unresolved_picture(unit, codec), "video")
     return parser.width, parser.height
 
 

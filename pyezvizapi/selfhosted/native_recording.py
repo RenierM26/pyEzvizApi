@@ -11,7 +11,7 @@ import asyncio
 import base64
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import ip_address
 from pathlib import Path
 import ssl
@@ -37,6 +37,7 @@ from ._native_upload import (
     Refuse,
     RepeatedGrant,
     ReusedTicket,
+    UploadProgress,
     UploadWindow,
     check,
     validate_origin,
@@ -110,6 +111,20 @@ class _RequestProgress:
 
     stage: str = "http"
     http_step: str = "http_window"
+    upload: UploadProgress = field(default_factory=UploadProgress)
+    request_timer: asyncio.Timeout | None = None
+    idle_timer: asyncio.Timeout | None = None
+    window_limited: bool = False
+
+    def upload_failure(self, error: Exception) -> str:
+        # A read or disk operation can itself raise TimeoutError. Only report
+        # a receiver deadline if that particular asyncio timeout expired.
+        if isinstance(error, TimeoutError):
+            if self.request_timer is not None and self.request_timer.expired():
+                return "window_timeout" if self.window_limited else "request_timeout"
+            if self.idle_timer is not None and self.idle_timer.expired():
+                return "body_idle"
+        return self.upload.step
 
     def http_failure(self, error: Exception) -> str:
         if isinstance(error, HeaderRefusal):
@@ -234,6 +249,7 @@ class NativeRecordingServer(SelfHostedServer):
         self._requests: dict[str, int] = {}
         self._header_timeouts: dict[str, int] = {}
         self._window_refusals: dict[str, int] = {}
+        self._upload_failures: dict[str, int] = {}
         if motion is not None and not isinstance(motion, NativeMotionConfig):
             raise ValueError("Expected explicit native motion configuration")
         self._motion = (
@@ -413,6 +429,14 @@ class NativeRecordingServer(SelfHostedServer):
         as unknown. These are not additional failures.
         """
         return self._header_timeouts.copy()
+
+    def native_upload_failure_counts(self) -> dict[str, int]:
+        """Copy the breakdown of existing upload failures on the server loop.
+
+        Cumulative since construction. Read after the request handler settles:
+        a resulting incomplete callback can run before the upload is counted.
+        """
+        return self._upload_failures.copy()
 
     def native_request_counts(self) -> dict[str, int]:
         """Copy grant decisions and pre-ticket HTTP failures on the server loop.
@@ -674,12 +698,16 @@ class NativeRecordingServer(SelfHostedServer):
             # Refresh only the idle timer, never the request or window deadline.
             body = bytearray(field)
             while len(body) < size:
-                async with asyncio.timeout(_IDLE_SECONDS):
+                async with asyncio.timeout(_IDLE_SECONDS) as progress.idle_timer:
                     chunk = await reader.read(min(_READ_CHUNK, size - len(body)))
-                check(bool(chunk), "short native upload")
+                if not chunk:
+                    progress.upload.step = "body_eof"
+                    raise Refuse("short native upload")
                 body.extend(chunk)
+            progress.upload.step = "window_changed"
             check(window is self._active(), "native connection changed")
-            await window.ingest(bytes(body), boundary)
+            await window.ingest(bytes(body), boundary, progress=progress.upload)
+            progress.upload.step = "window_changed"
             check(window is self._active(), "native connection changed")
         except BaseException:
             if self._motion and self._window is window:
@@ -714,7 +742,10 @@ class NativeRecordingServer(SelfHostedServer):
                 try:
                     window = self._active()
                     remaining = window.deadline - window.clock()
-                    async with asyncio.timeout(min(_REQUEST_SECONDS, remaining)):
+                    progress.window_limited = remaining <= _REQUEST_SECONDS
+                    async with asyncio.timeout(
+                        min(_REQUEST_SECONDS, remaining)
+                    ) as progress.request_timer:
                         await self._receive_part(reader, window, progress)
                 except (
                     ValueError,
@@ -743,9 +774,12 @@ class NativeRecordingServer(SelfHostedServer):
                             self._record_header_timeout(
                                 progress, reader, reused=bool(request_number)
                             )
-                    self._record_failure(
-                        "reused_ticket" if isinstance(error, ReusedTicket) else progress.stage
-                    )
+                    stage = "reused_ticket" if isinstance(error, ReusedTicket) else progress.stage
+                    if stage == "upload":
+                        detail = progress.upload_failure(error)
+                        counts = self._upload_failures
+                        counts[detail] = min(counts.get(detail, 0) + 1, 2**31 - 1)
+                    self._record_failure(stage)
                     if not writer.is_closing():
                         writer.write(
                             b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

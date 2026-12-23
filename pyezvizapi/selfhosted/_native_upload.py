@@ -205,6 +205,13 @@ def parse_form(data, boundary):
     return (token, info, blob)
 
 
+@dataclass(slots=True)
+class UploadProgress:
+    """Fixed operation labels only. Each admitted request has its own instance."""
+
+    step: str = "body_read"
+
+
 @dataclass(repr=False)
 class Slot:
     bucket: int
@@ -445,21 +452,32 @@ class UploadWindow:
         else:
             check(event == -1 or abs(event - t) <= 120000, "event")
 
-    async def ingest(self, body, boundary):
+    async def ingest(self, body, boundary, *, progress: UploadProgress | None = None):
+        if progress is None:
+            progress = UploadProgress()
+        progress.step = "multipart"
         token, meta, blob = parse_form(body, boundary)
+        progress.step = "ticket_recheck"
         slot = self.lookup(token)
+        progress.step = "metadata"
         self.validate(slot, meta)
+        progress.step = "inline_header"
         inline_header(blob)
+        progress.step = "set_limit"
         check(self.committed + self.reserved + len(blob) <= self.max_set_bytes, "budget")
+        progress.step = "storage"
         self.reserved += len(blob)
         slot.busy = True
         path = self.private / self.name(slot)
         try:
             async with self.io:
+                progress.step = "window_changed"
                 self.active()
+                progress.step = "storage"
                 job = asyncio.create_task(asyncio.to_thread(exclusive, path, blob))
                 try:
                     await asyncio.shield(job)
+                    progress.step = "window_changed"
                     self.active()
                 except asyncio.CancelledError:
                     await job

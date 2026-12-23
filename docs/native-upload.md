@@ -249,6 +249,35 @@ layouts report `unknown`. Deadlines and HTTP 400 handling do not change.
 A clean close between requests and a timeout during ticket processing are
 not header timeouts.
 
+### Failures after ticket admission
+
+Read `server.native_upload_failure_counts()` or
+`hub.native_upload_failure_counts(serial)` on the server loop after the
+request handler settles. An automatic `incomplete` callback can run **before**
+the corresponding `upload` failure is counted. Each snapshot is a copy of
+nonzero totals since construction, capped independently at 2,147,483,647.
+These are details of `upload`, not extra errors. They do not include initial
+ticket refusals or `reused_ticket`.
+
+| Code | Observation |
+| --- | --- |
+| `body_idle` | The six-second idle timer expired waiting for more body bytes. |
+| `body_eof` | The stream ended before the declared body size was reached. |
+| `body_read` | The body read otherwise failed. |
+| `request_timeout`, `window_timeout` | The outer timer expired. It was bounded by the request limit or by the remaining window lifetime, respectively. |
+| `window_changed` | The active window or connection check failed, including possible expiry. |
+| `multipart`, `ticket_recheck` | The completed form or its second ticket lookup failed. |
+| `metadata`, `inline_header`, `set_limit` | Part metadata, the inline video header or the total recording size check failed. |
+| `storage` | The part could not be staged in private storage. |
+
+These codes describe the failed operation, not the cause on the camera.
+For example, a camera can request space before a matching motion or person
+event. In motion-triggered mode, an unmatched set that simply ages out
+does not count as an upload failure. Conversely, an admitted part can fail
+even without an event. A confirmed earlier part does not make the remaining
+prefix publishable. Check event selection, part confirmations and upload
+errors separately; none establishes what triggered the camera.
+
 ### Locating a timeline rejection
 
 Inside the automatic recorder's `on_error` callback, read

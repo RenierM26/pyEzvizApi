@@ -38,7 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 _LIMIT = TTL - 5
 _DRAIN = 4
 _DIAGNOSTIC = "diagnostic-media"
-EndReason = Literal["idle", "limit", "segment"]
+EndReason = Literal["idle", "limit", "segment", "gap_prefix"]
 Source = Literal["upload_request", "picture_request", "alarm_report", "native_request"]
 
 
@@ -101,7 +101,8 @@ class NativeMotionConfig:
     a fixed set lifetime. The bounded policy preserves the one-minute window.
     segment_parts opts the native_request idle policy into rolling, independently
     verified files. The target counts parts, not seconds or frames.
-    Neither grants permission to change a camera's recording configuration.
+    save_before_gap can publish a verified prefix at idle before reporting
+    a forward gap. These options do not change camera settings.
     observe_boundaries examines packet timing at a rejected label boundary
     without decrypting, decoding or retaining the rejected recording.
     retain_media separately opts into one private raw diagnostic set, even
@@ -119,6 +120,7 @@ class NativeMotionConfig:
     idle_seconds: float = 10
     finish_policy: Literal["bounded", "on_idle"] = "bounded"
     segment_parts: int | None = None
+    save_before_gap: bool = False
     on_clip: Callable[[NativeMotionClip], None] | None = field(default=None, repr=False)
     on_error: Callable[[str], None] | None = field(default=None, repr=False)
 
@@ -147,6 +149,12 @@ class NativeMotionConfig:
         ):
             raise ValueError(
                 "Expected segment_parts 2..10 with native_request, on_idle and no raw retention"
+            )
+        if type(self.save_before_gap) is not bool or (
+            self.save_before_gap and self.segment_parts is None
+        ):
+            raise ValueError(
+                "Expected a boolean save_before_gap; enabling it requires segment_parts"
             )
         for delay in (self.match_seconds, self.idle_seconds):
             if type(delay) not in (int, float) or not 0 < delay < _LIMIT:
@@ -387,7 +395,11 @@ class Capture:
             if self.config.retain_media and not store.diagnostic_saved
             else None
         )
-        async with self.window.sealed(retain=retain, save_diagnostic=save) as source:
+        async with self.window.sealed(
+            retain=retain,
+            save_diagnostic=save,
+            save_before_gap=self.config.save_before_gap and reason == "idle",
+        ) as source:
             if not retain or self.source is None or reason is None:
                 return None
             # The server shields this whole operation and drains it on stop.
@@ -407,7 +419,7 @@ class Capture:
                 self.requested_at,
                 self.source,
                 info,
-                reason,
+                "gap_prefix" if self.window.gap_failure is not None else reason,
                 event_type=self.event_type,
                 segment_index=self.segment_index,
             )
@@ -540,7 +552,15 @@ class MotionCoordinator:
                 conversion = NativeConversionFailure(
                     progress.stage, check.code, check.track, check.accepted_frames, check.video_size
                 )
-            self.error("rejected", stage=progress.stage, timeline=failure, conversion=conversion)
+            if capture.window.gap_failure is not None:
+                self.record("continuity")
+            self.error(
+                "rejected",
+                stage=progress.stage,
+                set_failure=capture.window.gap_failure,
+                timeline=failure,
+                conversion=conversion,
+            )
         except Exception:
             # Storage or cleanup failure: do not accumulate further pending data.
             self.failed = True
@@ -552,6 +572,10 @@ class MotionCoordinator:
                 self.timeline_failure = None
                 self.conversion_failure = None
                 _notify(self.config.on_clip, clip)
+                if capture.window.gap_failure is not None:
+                    self.error(
+                        "rejected", stage="continuity", set_failure=capture.window.gap_failure
+                    )
             elif capture.source is not None:
                 self.error("incomplete", set_failure=capture.failure)
 

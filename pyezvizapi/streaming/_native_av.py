@@ -286,6 +286,14 @@ class PartEdge:
             return self.audio is previous.audio
         return 0 < self.audio[0] - previous.audio[1] < CLOCK
 
+    def forward_gap(self, previous: PartEdge) -> bool:
+        """Require a positive step of at least one second on every present track."""
+        if self.profile != previous.profile or self.video[0] - previous.video[1] < CLOCK:
+            return False
+        if self.audio is None or previous.audio is None:
+            return self.audio is previous.audio
+        return self.audio[0] - previous.audio[1] >= CLOCK
+
 
 def _first_slice(unit: bytes, codec: VideoCodec) -> tuple[int | None, bool]:
     """Return the first slice NAL type and whether parameter types precede it.

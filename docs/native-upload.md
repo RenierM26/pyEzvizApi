@@ -342,8 +342,18 @@ index or an arrival position. It is `None` for an incomplete set.
 | `start_label` | This noninitial part does not start on the slot boundary. |
 | `end_label` | This part does not end one second before the next part starts. |
 
-No missing slot is filled or skipped. A continuity rejection comes before
-decoding, even if every received part has a matching confirmation.
+No missing slot is filled or skipped. A discontinuous set is never decoded
+as one recording, even if every received part has a matching confirmation.
+
+With [`save_before_gap`](native-motion.md#saving-footage-before-a-gap)
+(default off), a single forward jump at `start_label` or `packet_gap` can
+leave an independently verified prefix. The `rejected` callback follows any
+`gap_prefix` clip. Read the original failure here: counts and positions
+include the discarded suffix and exclude any earlier rolling segments.
+If the prefix itself fails media verification, there is no new clip; the
+same single rejection reports the original gap and the media-stage detail
+when available. Both `continuity` and that media stage count once. The
+optional boundary measurement below does not enable prefix publication.
 
 #### Distinguishing label offsets from packet timing
 

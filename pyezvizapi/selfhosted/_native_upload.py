@@ -334,6 +334,7 @@ class UploadWindow:
         self.clock, self.wall = (clock, wall)
         self.per_grant = per_grant
         self.segmented = False
+        self.gap_failure: NativeSetFailure | None = None
         self._positions: dict[int, tuple[int, int]] = {}
         self._retired: deque[int] = deque(maxlen=32)
         self._staged_from: Path | None = None
@@ -722,6 +723,9 @@ class UploadWindow:
         return (
             a.meta is not None
             and b.meta is not None
+            and b.bucket == a.bucket + 1
+            and b.meta["begintime"] == b.bucket * 5000
+            and a.meta["endtime"] == b.bucket * 5000 - 1000
             and a.meta["crypt"] == b.meta["crypt"]
             and a.signature == b.signature
             and a.edge is not None
@@ -741,13 +745,7 @@ class UploadWindow:
                 break
             if prefix:
                 prev = prefix[-1]
-                if (
-                    k != prev.bucket + 1
-                    or slot.meta["begintime"] != k * 5000
-                    or prev.meta is None
-                    or prev.meta["endtime"] != k * 5000 - 1000
-                    or not self._continuous(prev, slot)
-                ):
+                if not self._continuous(prev, slot):
                     break
                 if len(prefix) > target and prev.edge is not None and prev.edge.candidate:
                     return prefix[:-1]
@@ -859,7 +857,34 @@ class UploadWindow:
             index["issue"] = "first slot" if issue.code == "first_slot" else "gap"
         return encode(index).encode()
 
-    def _prepare(self, diagnostic=False):
+    def _gap_cut(self, slots: list[Slot], issue: NativeSetFailure) -> int:
+        """Only one forward break, after at least two complete, contiguous parts."""
+        if (
+            not self.segmented
+            or issue.code not in ("start_label", "packet_gap")
+            or issue.part is None
+            or issue.part < 3
+            or slots[0].edge is None
+            or not slots[0].edge.candidate
+        ):
+            return 0
+        cut = issue.part - 1
+        for pos, (a, b) in enumerate(pairwise(slots), 1):
+            if pos != cut:
+                if not self._continuous(a, b):
+                    return 0
+            elif (
+                b.bucket != a.bucket + 1
+                or a.meta is None
+                or a.meta["endtime"] != a.bucket * 5000 + 4000
+                or a.edge is None
+                or b.edge is None
+                or not b.edge.forward_gap(a.edge)
+            ):
+                return 0
+        return cut
+
+    def _prepare(self, diagnostic=False, save_before_gap=False):
         self._stage_prefix()
         slots = [s for k, s in sorted(self.slots.items()) if k >= 0 and s.meta]
         init = self.slots.get(HEADER)
@@ -867,7 +892,8 @@ class UploadWindow:
             raise Refuse("unconfirmed")
         check(init.meta is None and len(slots) >= 2 and self.profile[2] == 5, "inline profile")
         issue = self._discontinuity(slots)
-        if issue and not diagnostic:
+        cut = self._gap_cut(slots, issue) if issue and save_before_gap and not diagnostic else 0
+        if issue and not diagnostic and not cut:
             raise DiscontinuousSet(issue)
         check(all(s.meta["crypt"] == slots[0].meta["crypt"] for s in slots), "inline metadata")
         check(
@@ -881,13 +907,19 @@ class UploadWindow:
             data, signature = self._verified_part(slot, signature)
             if diagnostic:
                 snapshot[self.name(slot, relative_to=slots[0].bucket)] = data
-        if not issue:
+        if cut:
+            # Check every original object above, including the rejected suffix.
+            # Only the verified prefix may enter the ordinary decoder handoff.
+            for slot in slots[cut:]:
+                (self.private / self.name(slot)).unlink()
+            slots = slots[:cut]
+        if not issue or cut:
             exclusive(self.private / "manifest.json", self._index(slots))
         if diagnostic:
             # Keep the index last. Gaps never produce a decoder-readable handoff.
             name = "diagnostic.json" if issue else "manifest.json"
             snapshot[name] = self._index(slots, diagnostic=True, issue=issue)
-        return issue, snapshot
+        return issue, snapshot, cut
 
     @staticmethod
     async def _worker(fn, *args):
@@ -899,7 +931,7 @@ class UploadWindow:
             raise
 
     @asynccontextmanager
-    async def sealed(self, *, retain: bool, save_diagnostic=None):
+    async def sealed(self, *, retain: bool, save_diagnostic=None, save_before_gap=False):
         """Close admission and validate before handing off; remove only our files."""
         valid = not self.closed and self.clock() < self.deadline and (not self.reserved)
         self.revoke()
@@ -907,13 +939,17 @@ class UploadWindow:
             try:
                 if retain:
                     check(valid, "closed")
-                    issue, snapshot = await self._worker(self._prepare, save_diagnostic is not None)
+                    issue, snapshot, cut = await self._worker(
+                        self._prepare, save_diagnostic is not None, save_before_gap
+                    )
                     check(self.clock() < self.deadline, "expired")
                     if save_diagnostic is not None:
                         await self._worker(save_diagnostic, snapshot)
                         del snapshot
                     if issue:
-                        raise DiscontinuousSet(issue)
+                        if not cut:
+                            raise DiscontinuousSet(issue)
+                        self.gap_failure = issue
                 yield self.private
             finally:
                 if self._private is not None and self.private.exists():

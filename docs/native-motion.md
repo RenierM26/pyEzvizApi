@@ -96,6 +96,30 @@ cannot be combined with raw diagnostic retention.
   invalidate a previous file or imply the whole event was recorded. Do not
   concatenate across a rejection or infer an end-of-event message.
 
+#### Saving footage before a gap
+
+By default a discontinuity rejects the whole remaining set. For rolling
+recordings only, add `save_before_gap = true` (SDK: `save_before_gap=True`)
+to try saving the continuous part **before** a single forward jump. This
+does not change normal rolling cuts or allow recording across a gap.
+
+At normal idle close, every uploaded part must have its exact confirmation.
+The recorder checks the entire remaining set, including the files it will
+discard. It requires consecutive slots, consistent profiles, a random-access
+hint at the start and at least two whole parts before the jump. The previous
+part must end on its expected label. Video and audio (if present) must each
+step forward by at least one second at the same boundary. A late start label
+alone, a clock reset, a second bad join or missing timing is not enough.
+
+For example, if both tracks jump between parts four and five of nine, only
+parts one through four are eligible. They must pass the usual independent
+playback checks. The recorder never shifts timestamps to close the gap or
+publishes parts five through nine. On success, `on_clip` receives
+`end_reason="gap_prefix"` **before** `on_error("rejected")` reports the
+original gap. This partial file counts toward `keep`. See
+[automatic set failures](native-upload.md#automatic-set-failures) for the
+diagnostics, including what happens if the prefix fails verification.
+
 The example requires a private owner-only TLS key file. The HTTPS listener
 uses the origin's port (443 if omitted); the camera must support that port.
 The label code authenticates the camera. The independently supplied media key
@@ -565,8 +589,9 @@ source (`upload_request`, `picture_request`, `alarm_report` or `native_request`)
 `NativeRecordingInfo`. Its keyword-only `event_type` is `"motion"` or `"person"`
 for the matched indication, and `None` in request-only mode; a video request alone
 does not establish an event type. Its `end_reason` is `"idle"` after the configured quiet
-interval, `"limit"` when the bounded policy’s hard cutoff came first, or
-`"segment"` at a rolling cut. Segments of the same upload share `requested_at`
+interval, `"limit"` when the bounded policy’s hard cutoff came first,
+`"segment"` at a rolling cut, or `"gap_prefix"` for a verified partial file
+[before a gap](#saving-footage-before-a-gap). Segments of the same upload share `requested_at`
 and have a one-based `segment_index` (one for an unsegmented clip). A failed
 segment may leave an index missing. Any file may cover only part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or

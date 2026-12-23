@@ -260,6 +260,7 @@ class NativeRecordingServer(SelfHostedServer):
         self._requests: dict[str, int] = {}
         self._header_timeouts: dict[str, int] = {}
         self._http_sizes: dict[str, int] = {}
+        self._http_oversizes: dict[str, int] = {}
         self._window_refusals: dict[str, int] = {}
         self._upload_failures: dict[str, int] = {}
         if motion is not None and not isinstance(motion, NativeMotionConfig):
@@ -389,6 +390,7 @@ class NativeRecordingServer(SelfHostedServer):
             self._origin,
             recent=self._motion.recent if self._motion else (),
             per_grant=per_grant,
+            observe_boundaries=self._motion is not None and self._motion.config.observe_boundaries,
             max_set_bytes=self._max_set_bytes,
         )
         if self._motion is None:
@@ -448,6 +450,25 @@ class NativeRecordingServer(SelfHostedServer):
     def native_http_size_counts(self) -> dict[str, int]:
         """Copy pre-ticket form size refusals, not object sizes or additional failures."""
         return self._http_sizes.copy()
+
+    def native_http_oversize_counts(self) -> dict[str, int]:
+        """Copy the excess-length bands within too_large, never a measured part size."""
+        return self._http_oversizes.copy()
+
+    def _record_oversize(self, excess: int) -> None:
+        if excess <= 8192:
+            band = "up_to_8_kib"
+        elif excess <= 65536:
+            band = "over_8_to_64_kib"
+        elif excess <= 262144:
+            band = "over_64_to_256_kib"
+        elif excess <= 1048576:
+            band = "over_256_kib_to_1_mib"
+        else:
+            band = "over_1_mib"
+        counts = self._http_oversizes
+        counts[band] = min(counts.get(band, 0) + 1, 2**31 - 1)
+        self._http_sizes["too_large"] = min(self._http_sizes.get("too_large", 0) + 1, 2**31 - 1)
 
     def native_set_failure(self) -> NativeSetFailure | None:
         """Read inside on_error. Cleared on the next automatic clip or unrelated error."""
@@ -700,9 +721,7 @@ class NativeRecordingServer(SelfHostedServer):
             boundary, size = multipart_headers(head, window.authority)
             progress.http_step = "http_size"
             if size > MAX_FORM_BYTES:
-                self._http_sizes["too_large"] = min(
-                    self._http_sizes.get("too_large", 0) + 1, 2**31 - 1
-                )
+                self._record_oversize(size - MAX_FORM_BYTES)
                 raise Refuse("HTTP size")
             prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
             if size <= len(prefix) + 29:

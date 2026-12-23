@@ -203,6 +203,23 @@ exceeded the **whole form** limit; `too_short` means it could not accommodate
 the ticket field plus more data. Neither measures the video object. Invalid
 length syntax remains `http_multipart`. These are not additional failures.
 
+To see **how far above the form limit** a declared length was, read
+`server.native_http_oversize_counts()` or
+`hub.native_http_oversize_counts(serial)`. These cumulative, saturating counts
+subdivide `too_large`; do **not** add them to the HTTP total. Each key is a
+range of **excess bytes above 4 MiB + 8 KiB**, with the upper endpoint included:
+`up_to_8_kib`, `over_8_to_64_kib`, `over_64_to_256_kib`,
+`over_256_kib_to_1_mib` or `over_1_mib`. The body has not been read and no
+ticket has been identified. This does not measure the actual video size or
+associate the request with a particular part.
+
+A pre-ticket refusal does not consume a ticket or restart quiet time. A
+still-valid ticket can be retried with a compliant form. Without a retry,
+an already confirmed sequence can finish on idle, so a playable clip is not
+evidence that every intended part arrived. In contrast, a form that passes
+the length check but contains an object over 4 MiB fails **after admission**
+at `multipart` and aborts the automatic set. Neither limit is extended.
+
 ### HTTP window refusals
 
 For each `http_window`, the receiver records its state **before reading
@@ -326,6 +343,32 @@ index or an arrival position. It is `None` for an incomplete set.
 
 No missing slot is filled or skipped. A continuity rejection comes before
 decoding, even if every received part has a matching confirmation.
+
+#### Distinguishing label offsets from packet timing
+
+For a metadata-only investigation set `observe_boundaries=True` on the
+camera's `NativeMotionConfig` (SDK, default off). For a `start_label` or
+`end_label` failure, read `failure.boundary` inside the error callback. This
+optional `NativeLabelBoundary` describes the same adjacent pair, in slot
+order. It is `None` for other failures or when disabled.
+
+- `previous_end_early_seconds` and `start_late_seconds` are deviations from
+  the two inclusive five-second slot labels (0 through 4 each). The first
+  failed check still determines `code` and `part`.
+- `video_step` and `audio_step` each classify the difference from the last
+  timed packet on the left to the first on the right: `nonpositive`,
+  `under_250_ms`, `250_ms_to_under_1_s` or `at_least_1_s`. These are not
+  missing-frame counts. A short step cannot prove seamless playback, and
+  a clock reset or wrap can give a nonpositive step. Absent audio has no
+  step; if the measurement cannot be made, both steps are `None`.
+
+The recorder checks only the two confirmed objects at the rejected join
+(up to 4 MiB each) on its sealing worker. It checks file integrity and
+parses packet headers under a shared packet budget. It does not decrypt,
+decode, repair timestamps, publish a clip, or save media for this check.
+No absolute timestamps, packet bytes or identities are returned.
+[Raw diagnostic retention](native-motion.md#retain-one-input-set-for-diagnosis)
+remains a separate opt-in.
 
 ### Locating a timeline rejection
 

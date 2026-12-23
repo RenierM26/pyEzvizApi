@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Inspect [native upload refusals](docs/native-upload.md#diagnosing-failed-recordings)
+  with per-camera form-size excess counts and opt-in relative packet timing
+  for rejected slot labels (`NativeMotionConfig(observe_boundaries=True)`).
+  Neither check changes admission or saves rejected video.
 - Finish [automatic native recordings](docs/native-motion.md) after confirmed
   uploads go quiet with `NativeMotionConfig(finish_policy="on_idle", ...)`.
   The continuous example defaults to this policy. Manual reception and the

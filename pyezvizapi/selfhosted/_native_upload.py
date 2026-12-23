@@ -20,14 +20,16 @@ import secrets
 import stat
 import tempfile
 import time
-from typing import Literal
+from typing import Literal, cast
 from urllib.parse import urlsplit
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.streaming._native_av import BoundaryStep, boundary_steps
 from pyezvizapi.streaming._native_parts import (
     DEFAULT_MAX_SET_BYTES,
     MAX_PART,
     MAX_PARTS,
+    VideoCodec,
     validate_max_set_bytes,
 )
 from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
@@ -100,6 +102,16 @@ type SetFailureCode = Literal[
 
 
 @dataclass(frozen=True, slots=True)
+class NativeLabelBoundary:
+    """Inclusive label deviations and coarse PES steps, not evidence of playability."""
+
+    previous_end_early_seconds: int
+    start_late_seconds: int
+    video_step: BoundaryStep | None
+    audio_step: BoundaryStep | None
+
+
+@dataclass(frozen=True, slots=True)
 class NativeSetFailure:
     """State at an incomplete or discontinuous automatic set decision.
 
@@ -114,6 +126,7 @@ class NativeSetFailure:
     incoming: int
     reserved_bytes: int
     part: int | None = None
+    boundary: NativeLabelBoundary | None = field(default=None, kw_only=True)
 
 
 class DiscontinuousSet(Refuse):
@@ -303,6 +316,7 @@ class UploadWindow:
         wall=time.time,
         recent=(),
         per_grant=False,
+        observe_boundaries=False,
         max_set_bytes=TOTAL,
     ):
         self.max_set_bytes: int = validate_max_set_bytes(max_set_bytes)
@@ -315,6 +329,7 @@ class UploadWindow:
         self.authority = u.netloc
         self.clock, self.wall = (clock, wall)
         self.per_grant = per_grant
+        self.observe_boundaries = observe_boundaries
         self.started = clock()
         # Only the automatic idle policy owns the lifetime of a set. Its
         # tickets still have finite, non-renewable deadlines of their own.
@@ -614,7 +629,13 @@ class UploadWindow:
         self.closed = True
         self.sequences.clear()
 
-    def set_failure(self, code: SetFailureCode, part: int | None = None) -> NativeSetFailure:
+    def set_failure(
+        self,
+        code: SetFailureCode,
+        part: int | None = None,
+        *,
+        boundary: NativeLabelBoundary | None = None,
+    ) -> NativeSetFailure:
         """Take a bounded snapshot before detachment or destruction of the slots."""
         slots = [s for k, s in self.slots.items() if k >= 0]
         return NativeSetFailure(
@@ -625,6 +646,34 @@ class UploadWindow:
             incoming=self.incoming,
             reserved_bytes=self.reserved,
             part=part,
+            boundary=boundary,
+        )
+
+    def _label_boundary(self, a, b) -> NativeLabelBoundary | None:
+        if not self.observe_boundaries:
+            return None
+        # Only after the rejection is certain, off the server loop. No manifest
+        # is produced and a failed measurement must not hide the original code.
+        video = audio = None
+        try:
+            check(a.meta["crypt"] == b.meta["crypt"], "inline metadata")
+            left, header = self._verified_part(a, None)
+            right, _ = self._verified_part(b, header)
+            check(header.audio_codec == "aac" or header.audio_codec_code == 0, "audio profile")
+            video, audio = boundary_steps(
+                left[40:],
+                right[40:],
+                # inline_header already requires one of these two codecs.
+                video_codec=cast(VideoCodec, header.video_codec),
+                audio_required=header.audio_codec == "aac",
+            )
+        except (ValueError, OSError, PyEzvizError):
+            pass
+        return NativeLabelBoundary(
+            previous_end_early_seconds=(a.bucket * 5000 + 4000 - a.meta["endtime"]) // 1000,
+            start_late_seconds=(b.meta["begintime"] - b.bucket * 5000) // 1000,
+            video_step=video,
+            audio_step=audio,
         )
 
     def _discontinuity(self, slots) -> NativeSetFailure | None:
@@ -634,9 +683,9 @@ class UploadWindow:
             if b.bucket != a.bucket + 1:
                 return self.set_failure("slot_gap", pos)
             if b.meta["begintime"] != b.bucket * 5000:
-                return self.set_failure("start_label", pos)
+                return self.set_failure("start_label", pos, boundary=self._label_boundary(a, b))
             if a.meta["endtime"] != b.meta["begintime"] - 1000:
-                return self.set_failure("end_label", pos - 1)
+                return self.set_failure("end_label", pos - 1, boundary=self._label_boundary(a, b))
         return None
 
     def _verified_part(self, slot, signature):

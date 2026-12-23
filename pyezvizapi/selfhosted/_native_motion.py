@@ -96,6 +96,8 @@ class NativeMotionConfig:
     finish_policy="on_idle" uses confirmed parts and quiet time rather than
     a fixed set lifetime. The bounded policy preserves the one-minute window.
     Neither grants permission to change a camera's recording configuration.
+    observe_boundaries examines packet timing at a rejected label boundary
+    without decrypting, decoding or retaining the rejected recording.
     retain_media separately opts into one private raw diagnostic set, even
     on a continuity or conversion failure. The owner must remove it manually.
     """
@@ -104,6 +106,7 @@ class NativeMotionConfig:
     media_key: str | bytes = field(repr=False)
     keep: int = 20
     retain_media: bool = False
+    observe_boundaries: bool = False
     trigger: Literal["motion", "native_request"] = "motion"
     event_types: frozenset[CameraEventType] = frozenset({"motion"})
     match_seconds: float = 30
@@ -120,6 +123,8 @@ class NativeMotionConfig:
             raise ValueError("A recording-time media key is required")
         if type(self.retain_media) is not bool:
             raise ValueError("Expected an explicit boolean for retain_media")
+        if type(self.observe_boundaries) is not bool:
+            raise ValueError("Expected an explicit boolean for observe_boundaries")
         if type(self.keep) is not int or not 1 <= self.keep <= 10000:
             raise ValueError("Expected a positive retention count up to 10000")
         if self.trigger not in ("motion", "native_request"):

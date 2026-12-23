@@ -314,6 +314,10 @@ class NativeRecordingHub:
         """Break down existing pre-ticket size refusals for this camera only."""
         return self._cameras[subserial].native_http_size_counts()
 
+    def native_http_oversize_counts(self, subserial: str) -> dict[str, int]:
+        """Declared form-length excess bands for this camera's too_large refusals."""
+        return self._cameras[subserial].native_http_oversize_counts()
+
     def native_set_failure(self, subserial: str) -> NativeSetFailure | None:
         """Incomplete or discontinuous set detail for this camera's last outcome."""
         return self._cameras[subserial].native_set_failure()

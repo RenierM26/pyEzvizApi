@@ -256,6 +256,37 @@ def _part(data: bytes, base: int, time: Timeline, budget: int, progress: Timelin
     return budget
 
 
+type BoundaryStep = Literal["nonpositive", "under_250_ms", "250_ms_to_under_1_s", "at_least_1_s"]
+
+
+def _step(ticks: int) -> BoundaryStep:
+    if ticks <= 0:
+        return "nonpositive"
+    if ticks < CLOCK // 4:
+        return "under_250_ms"
+    if ticks < CLOCK:
+        return "250_ms_to_under_1_s"
+    return "at_least_1_s"
+
+
+def boundary_steps(
+    left: bytes, right: bytes, *, video_codec: VideoCodec, audio_required: bool
+) -> tuple[BoundaryStep, BoundaryStep | None]:
+    """Classify one rejected seam only. No decryption, decoder or absolute clock output."""
+    # Each part must parse on its own. A shared Timeline would reject a reset at
+    # the join before we could distinguish it from damage inside either part.
+    before = Timeline(video_codec=video_codec, audio_required=audio_required)
+    after = Timeline(video_codec=video_codec, audio_required=audio_required)
+    # Either fragment can be mid-stream (PES rather than a leading pack).
+    budget = _part(left, 1, before, MAX_PACKETS, TimelineProgress())
+    _part(right, 1 + len(left), after, budget, TimelineProgress())
+    if before.audio_format != after.audio_format:
+        raise PyEzvizError("Changed audio profile")
+    video = _step(after.video[0] - before.video[-1])
+    audio = _step(after.audio[0] - before.audio[-1]) if audio_required else None
+    return video, audio
+
+
 def timeline(
     parts: list[bytes],
     progress: TimelineProgress | None = None,

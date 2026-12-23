@@ -229,6 +229,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Preserve H.264 and HEVC pictures when a start code or NAL header spans
+  multiple PES packets in a [native recording](docs/native-recording.md).
+  Use the verified AAC sample rate if the program stream probe omits it.
 - Give [automatic native recordings](docs/native-motion.md) up to four
   seconds after the 55-second admission cutoff to finish pending uploads
   and receive confirmations. The 60-second expiry is unchanged.

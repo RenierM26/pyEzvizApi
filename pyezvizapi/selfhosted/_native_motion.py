@@ -22,7 +22,15 @@ from pyezvizapi.streaming._native_parts import publish_at
 from pyezvizapi.streaming.media._clip_directory import ClipDirectory
 from pyezvizapi.streaming.native_recording import NativeRecordingInfo, _MediaProgress, _verified_mp4
 
-from ._native_upload import TTL, DiscontinuousSet, Refuse, UploadWindow, exclusive, private_dir
+from ._native_upload import (
+    TTL,
+    DiscontinuousSet,
+    NativeSetFailure,
+    Refuse,
+    UploadWindow,
+    exclusive,
+    private_dir,
+)
 
 _LOGGER = logging.getLogger(__name__)
 # Close admission at 55 s. Allow pending work up to four more seconds,
@@ -216,6 +224,7 @@ class Capture:
         self.event_type: CameraEventType | None = None
         self.finish = finish
         self.end_reason: EndReason | None = None
+        self.failure: NativeSetFailure | None = None
         self.progress = _MediaProgress()
         self.timer: asyncio.TimerHandle | None = None
 
@@ -275,6 +284,11 @@ class Capture:
             if self.ready():
                 idle_at = self.last + self.config.idle_seconds
                 self.end_reason = "idle" if idle_at <= deadline else "limit"
+            elif self.source is not None:
+                self.failure = self.window.set_failure("insufficient_parts")
+        elif self.source is not None:
+            # Do not infer pending work later from the state of a closed socket.
+            self.failure = self.window.set_failure("drain_expired")
         # Decide before detaching writers; teardown cannot rescue a partial set.
         self.finish()
 
@@ -328,6 +342,7 @@ class MotionCoordinator:
         self.hint: tuple[float, Source] | None = None
         self._hint_type: CameraEventType = "motion"
         self.capture: Capture | None = None
+        self.set_failure: NativeSetFailure | None = None
         self.timeline_failure: NativeTimelineFailure | None = None
         self.conversion_failure: NativeConversionFailure | None = None
         self.failed = False
@@ -381,9 +396,11 @@ class MotionCoordinator:
         reason: str,
         *,
         stage: str | None = None,
+        set_failure: NativeSetFailure | None = None,
         timeline: NativeTimelineFailure | None = None,
         conversion: NativeConversionFailure | None = None,
     ) -> None:
+        self.set_failure = set_failure
         self.timeline_failure = timeline
         self.conversion_failure = conversion
         self.record(stage or reason)
@@ -393,8 +410,8 @@ class MotionCoordinator:
     async def complete(self, capture: Capture) -> Path | None:
         try:
             clip = await capture.close(self.store, self.conversion_slots)
-        except DiscontinuousSet:
-            self.error("rejected", stage="continuity")
+        except DiscontinuousSet as error:
+            self.error("rejected", stage="continuity", set_failure=error.failure)
         except Refuse:
             self.error("rejected", stage="seal")
         except PyEzvizError:
@@ -419,10 +436,11 @@ class MotionCoordinator:
             raise
         else:
             if clip is not None:
+                self.set_failure = None
                 self.timeline_failure = None
                 self.conversion_failure = None
                 _notify(self.config.on_clip, clip)
             elif capture.source is not None:
-                self.error("incomplete")
+                self.error("incomplete", set_failure=capture.failure)
 
         return None

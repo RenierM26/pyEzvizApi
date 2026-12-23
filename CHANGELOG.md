@@ -15,6 +15,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Bound the wait for [multi-camera shutdown](docs/native-motion.md#continuous-multi-camera-service)
   with `NativeRecordingHub.stop(timeout=...)`. Close camera connections before
   waiting for sealed clips. A timed-out caller can rejoin the same drain.
+- Inspect [incomplete and discontinuous native sets](docs/native-upload.md#automatic-set-failures)
+  with `native_set_failure()` and distinguish too-large and too-short HTTP
+  forms with `native_http_size_counts()`. Both methods also accept a camera
+  serial on the hub. No changes to admission, deadlines or retention.
 - Inspect [failures after ticket admission](docs/native-upload.md#failures-after-ticket-admission)
   with `native_upload_failure_counts()` on a server or
   `native_upload_failure_counts(serial)` on a hub. Distinguish stalled or

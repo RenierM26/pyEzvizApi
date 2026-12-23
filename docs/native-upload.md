@@ -196,6 +196,13 @@ produce a verified clip if a second consecutive part is uploaded and confirmed
 in time. Equal retry and HTTP counts cannot pair those events, identify lost
 parts or explain why a camera stopped sending them.
 
+For the two `http_size` checks, read `server.native_http_size_counts()` or
+`hub.native_http_size_counts(serial)`. This is a copy of cumulative, nonzero
+counts with the same saturation limit. `too_large` means the declared length
+exceeded the **whole form** limit; `too_short` means it could not accommodate
+the ticket field plus more data. Neither measures the video object. Invalid
+length syntax remains `http_multipart`. These are not additional failures.
+
 ### HTTP window refusals
 
 For each `http_window`, the receiver records its state **before reading
@@ -277,6 +284,46 @@ does not count as an upload failure. Conversely, an admitted part can fail
 even without an event. A confirmed earlier part does not make the remaining
 prefix publishable. Check event selection, part confirmations and upload
 errors separately; none establishes what triggered the camera.
+
+### Automatic set failures
+
+Read `server.native_set_failure()` or `hub.native_set_failure(serial)` on the
+server loop **inside the automatic recorder's error callback**. The immutable
+`NativeSetFailure` is local to that camera. A new clip or unrelated automatic
+error clears it. A disconnect alone does not. Manual windows return `None`.
+Reading the detail neither retains media nor changes the callback reason,
+failure totals or [closing rules](native-motion.md).
+
+For an `incomplete` callback the snapshot precedes closing the upload sockets:
+
+- `insufficient_parts`: the capture closed without the two required uploads.
+- `drain_expired`: the timer ran at or beyond the end of the four-second
+  drain. Check the snapshot for outstanding work. A delayed timer can also
+  reach this boundary with nothing pending.
+- `upload_failed`: an admitted upload aborted the still-attached set. This
+  includes cancellation; it does not identify who interrupted the transfer.
+
+`granted_parts` counts distinct assigned video slots, not grant messages.
+Compare `uploaded_parts` with `confirmed_parts` for outstanding receipts.
+`incoming` counts admitted requests still in progress, including the failing
+one. `reserved_bytes` counts bytes reserved for staging, not bytes on the wire.
+A later socket error cannot change a snapshot already taken at expiry. Read
+[upload counters](#failures-after-ticket-admission) after the handlers settle.
+A read error by itself does not tell you which happened first.
+
+For a `rejected` callback at `continuity`, the first failed check is reported
+in slot order. `part` is one-based among **received** parts, not an absolute
+index or an arrival position. It is `None` for an incomplete set.
+
+| Code | Meaning of `part` |
+| --- | --- |
+| `first_slot` | The first received part is not the first assigned slot. |
+| `slot_gap` | This part skips at least one slot after its predecessor. |
+| `start_label` | This noninitial part does not start on the slot boundary. |
+| `end_label` | This part does not end one second before the next part starts. |
+
+No missing slot is filled or skipped. A continuity rejection comes before
+decoding, even if every received part has a matching confirmation.
 
 ### Locating a timeline rejection
 

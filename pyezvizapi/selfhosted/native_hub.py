@@ -16,6 +16,7 @@ from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES
 
 from ._cloud_recording import RecordingObservation
 from ._native_motion import NativeConversionFailure, NativeMotionConfig, NativeTimelineFailure
+from ._native_upload import NativeSetFailure
 from ._picture_http import HEADER_TIMEOUT, AlarmPictureListener
 from ._policy import DeviceCapability, DevicePolicy
 from ._session import Connection, DeviceCommandError, close_writer
@@ -308,6 +309,14 @@ class NativeRecordingHub:
 
     def native_upload_status(self, subserial: str) -> NativeUploadStatus:
         return self._cameras[subserial].native_upload_status()
+
+    def native_http_size_counts(self, subserial: str) -> dict[str, int]:
+        """Break down existing pre-ticket size refusals for this camera only."""
+        return self._cameras[subserial].native_http_size_counts()
+
+    def native_set_failure(self, subserial: str) -> NativeSetFailure | None:
+        """Incomplete or discontinuous set detail for this camera's last outcome."""
+        return self._cameras[subserial].native_set_failure()
 
     def native_timeline_failure(self, subserial: str) -> NativeTimelineFailure | None:
         """Last automatic timeline rejection for this camera, cleared on the next outcome."""

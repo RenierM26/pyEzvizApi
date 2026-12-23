@@ -19,6 +19,7 @@ import secrets
 import stat
 import tempfile
 import time
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pyezvizapi.exceptions import PyEzvizError
@@ -85,8 +86,40 @@ class ReusedTicket(Refuse):
     """A known ticket was already busy, pending or confirmed."""
 
 
+type SetFailureCode = Literal[
+    "insufficient_parts",
+    "drain_expired",
+    "upload_failed",
+    "first_slot",
+    "slot_gap",
+    "start_label",
+    "end_label",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class NativeSetFailure:
+    """State at an incomplete or discontinuous automatic set decision.
+
+    Part numbers are one-based among uploaded parts in slot order. Counts do
+    not include the unused header destination. No ticket or clock values.
+    """
+
+    code: SetFailureCode
+    granted_parts: int
+    uploaded_parts: int
+    confirmed_parts: int
+    incoming: int
+    reserved_bytes: int
+    part: int | None = None
+
+
 class DiscontinuousSet(Refuse):
-    """The first slot is missing or successive buckets do not line up."""
+    """Preserve both the original error and the first failed check."""
+
+    def __init__(self, failure: NativeSetFailure) -> None:
+        super().__init__("first slot" if failure.code == "first_slot" else "gap")
+        self.failure = failure
 
 
 def check(ok, why="unexpected form"):
@@ -551,16 +584,29 @@ class UploadWindow:
         self.closed = True
         self.sequences.clear()
 
-    def _discontinuity(self, slots):
+    def set_failure(self, code: SetFailureCode, part: int | None = None) -> NativeSetFailure:
+        """Take a bounded snapshot before detachment or destruction of the slots."""
+        slots = [s for k, s in self.slots.items() if k >= 0]
+        return NativeSetFailure(
+            code=code,
+            granted_parts=len(slots),
+            uploaded_parts=sum(s.meta is not None for s in slots),
+            confirmed_parts=sum(s.matched for s in slots),
+            incoming=self.incoming,
+            reserved_bytes=self.reserved,
+            part=part,
+        )
+
+    def _discontinuity(self, slots) -> NativeSetFailure | None:
         if slots[0].bucket != min(k for k in self.slots if k >= 0):
-            return "first slot"
-        if not all(
-            b.bucket == a.bucket + 1
-            and b.meta["begintime"] == b.bucket * 5000
-            and a.meta["endtime"] == b.meta["begintime"] - 1000
-            for a, b in pairwise(slots)
-        ):
-            return "gap"
+            return self.set_failure("first_slot", 1)
+        for pos, (a, b) in enumerate(pairwise(slots), 2):
+            if b.bucket != a.bucket + 1:
+                return self.set_failure("slot_gap", pos)
+            if b.meta["begintime"] != b.bucket * 5000:
+                return self.set_failure("start_label", pos)
+            if a.meta["endtime"] != b.meta["begintime"] - 1000:
+                return self.set_failure("end_label", pos - 1)
         return None
 
     def _verified_part(self, slot, signature):
@@ -605,7 +651,7 @@ class UploadWindow:
             tick_delta_ms=1000,
         )
         if issue:
-            index["issue"] = issue
+            index["issue"] = "first slot" if issue.code == "first_slot" else "gap"
         return encode(index).encode()
 
     def _prepare(self, diagnostic=False):

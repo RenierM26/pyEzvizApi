@@ -9,6 +9,7 @@ from ._native_motion import (
     NativeMotionConfig,
     NativeTimelineFailure,
 )
+from ._native_upload import NativeSetFailure
 from ._picture_http import AlarmPictureListener
 from ._pictures import AlarmPicture
 from ._policy import DeviceCapability, DeviceCategory, DevicePolicy
@@ -50,6 +51,7 @@ __all__ = [
     "NativeMotionConfig",
     "NativeRecordingHub",
     "NativeRecordingServer",
+    "NativeSetFailure",
     "NativeTimelineFailure",
     "NativeUploadStatus",
     "RecordingObservation",

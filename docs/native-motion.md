@@ -446,6 +446,9 @@ all-day command. Retention cannot be turned on via TOML in this example.
   for another idle interval. Progress never resets this deadline. At **59 seconds**,
   unfinished sets are discarded. Sealing must still pass the
   original 60-second expiry check.
+  For an incomplete or discontinuous set, inspect the
+  [set failure snapshot](native-upload.md#automatic-set-failures) in
+  `on_error` rather than inferring a cause from how long the window lasted.
 - A limit-ended clip is a bounded segment, not proof the event ended or a
   guarantee of gapless recording across windows. Unused destinations are not
   missing confirmations. The recorder never publishes a pending, unconfirmed,

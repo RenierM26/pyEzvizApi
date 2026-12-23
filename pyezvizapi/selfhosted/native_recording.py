@@ -34,6 +34,7 @@ from ._native_upload import (
     REPORT,
     TTL,
     DiscontinuousSet,
+    NativeSetFailure,
     Refuse,
     RepeatedGrant,
     ReusedTicket,
@@ -248,6 +249,7 @@ class NativeRecordingServer(SelfHostedServer):
         self._failures: dict[str, int] = {}
         self._requests: dict[str, int] = {}
         self._header_timeouts: dict[str, int] = {}
+        self._http_sizes: dict[str, int] = {}
         self._window_refusals: dict[str, int] = {}
         self._upload_failures: dict[str, int] = {}
         if motion is not None and not isinstance(motion, NativeMotionConfig):
@@ -429,6 +431,14 @@ class NativeRecordingServer(SelfHostedServer):
         as unknown. These are not additional failures.
         """
         return self._header_timeouts.copy()
+
+    def native_http_size_counts(self) -> dict[str, int]:
+        """Copy pre-ticket form size refusals, not object sizes or additional failures."""
+        return self._http_sizes.copy()
+
+    def native_set_failure(self) -> NativeSetFailure | None:
+        """Read inside on_error. Cleared on the next automatic clip or unrelated error."""
+        return self._motion.set_failure if self._motion else None
 
     def native_upload_failure_counts(self) -> dict[str, int]:
         """Copy the breakdown of existing upload failures on the server loop.
@@ -676,9 +686,17 @@ class NativeRecordingServer(SelfHostedServer):
             head = await reader.readuntil(b"\r\n\r\n")
             boundary, size = multipart_headers(head, window.authority)
             progress.http_step = "http_size"
-            check(size <= MAX_FORM_BYTES, "HTTP size")
+            if size > MAX_FORM_BYTES:
+                self._http_sizes["too_large"] = min(
+                    self._http_sizes.get("too_large", 0) + 1, 2**31 - 1
+                )
+                raise Refuse("HTTP size")
             prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
-            check(size > len(prefix) + 29, "HTTP form")
+            if size <= len(prefix) + 29:
+                self._http_sizes["too_short"] = min(
+                    self._http_sizes.get("too_short", 0) + 1, 2**31 - 1
+                )
+                raise Refuse("HTTP form")
             progress.stage = "ticket"
             field = await reader.readexactly(len(prefix) + 29)
             check(field.startswith(prefix) and field.endswith(b"\r\n"), "HTTP form")
@@ -712,8 +730,9 @@ class NativeRecordingServer(SelfHostedServer):
         except BaseException:
             if self._motion and self._window is window:
                 # Do not quietly publish only a prefix after an admitted part fails.
+                failure = window.set_failure("upload_failed")
                 self._revoke_native()
-                self._motion.error("incomplete")
+                self._motion.error("incomplete", set_failure=failure)
             raise
         finally:
             window.incoming -= 1

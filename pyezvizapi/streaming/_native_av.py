@@ -269,6 +269,54 @@ def _step(ticks: int) -> BoundaryStep:
     return "at_least_1_s"
 
 
+@dataclass(frozen=True, slots=True)
+class PartEdge:
+    """Small, untrusted split hints, never a substitute for decoding."""
+
+    video: tuple[int, int]
+    audio: tuple[int, int] | None
+    profile: AudioFormat | None
+    candidate: bool
+
+    def follows(self, previous: PartEdge) -> bool:
+        """Use both PES clocks. Do not bridge resets or steps of a second or more."""
+        if self.profile != previous.profile or not 0 < self.video[0] - previous.video[1] < CLOCK:
+            return False
+        if self.audio is None or previous.audio is None:
+            return self.audio is previous.audio
+        return 0 < self.audio[0] - previous.audio[1] < CLOCK
+
+
+def part_edge(data: bytes, codec: VideoCodec, *, audio_required: bool) -> PartEdge:
+    """Inspect only PS timing and visible NAL headers, off the receiver loop."""
+    time = Timeline(video_codec=codec, audio_required=audio_required)
+    # A non-initial fragment can begin with a PES but cannot start a new file.
+    _part(data, 1, time, MAX_PACKETS, TimelineProgress())
+    packed = data.startswith(b"\x00\x00\x01\xba")
+    first = b"".join(data[a - 1 : b - 1] for a, b in time.video_payloads[0])
+    # Require in-band parameter sets before the first random access picture.
+    # The ordinary full-stream decoder must still prove independence.
+    needed = {7, 8} if codec == "h264" else {32, 33, 34}
+    candidate = False
+    start = 0
+    while (pos := first.find(b"\x00\x00\x01", start)) >= 0 and pos + 3 < len(first):
+        start = pos + 3
+        kind = first[start] & 31 if codec == "h264" else (first[start] >> 1) & 63
+        needed.discard(kind)
+        if codec == "h264" and 1 <= kind <= 5:
+            candidate = kind == 5
+            break
+        if codec == "hevc" and kind < 32:
+            candidate = 16 <= kind <= 21
+            break
+    return PartEdge(
+        (time.video[0], time.video[-1]),
+        (time.audio[0], time.audio[-1]) if time.audio else None,
+        time.audio_format,
+        packed and candidate and not needed,
+    )
+
+
 def boundary_steps(
     left: bytes, right: bytes, *, video_codec: VideoCodec, audio_required: bool
 ) -> tuple[BoundaryStep, BoundaryStep | None]:

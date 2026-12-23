@@ -338,6 +338,7 @@ index or an arrival position. It is `None` for an incomplete set.
 | --- | --- |
 | `first_slot` | The first received part is not the first assigned slot. |
 | `slot_gap` | This part skips at least one slot after its predecessor. |
+| `packet_gap` | Rolling only: packet timestamps reset, repeat or step by at least one second across this boundary, or the AAC profile changes. |
 | `start_label` | This noninitial part does not start on the slot boundary. |
 | `end_label` | This part does not end one second before the next part starts. |
 
@@ -468,10 +469,16 @@ and when there is no conversion detail. A timeline rejection is reported by
   instead limits each new destination to 60 seconds from issue, including
   staging and confirmation. Overlapping grants never extend a ticket. A reply
   cannot be replayed after any of its video destinations expires.
-- All modes limit a set to four grants, seven video slots per grant, twenty
-  video slots overall, 4 MiB per object and the configured set budget (64 MiB
+- Each active window allows four live grants, seven video slots per grant,
+  twenty video slots, 4 MiB per object and the configured set budget (64 MiB
   by default). Replies stop at an hour boundary. The idle policy also shortens
-  the last grant to fit the remaining slots; it never adds a 21st slot.
+  the last grant to fit the remaining slots; it never adds a 21st active slot.
+  Without segmentation there are at most four grants per set. In
+  [rolling mode](native-motion.md#rolling-recordings), fully confirmed grants
+  and replies containing retired slots become non-replayable. Retiring a
+  prefix frees its slots and bytes, not its tickets. Outstanding destinations
+  retain their original expiry. The last 32 retired sequence numbers remain
+  blocked, separately from the grant fingerprint history.
 - Use opaque single-use tickets, fresh request times, a consistent profile,
   exact callback fields and explicit HTTP lengths. Reject ambiguous JSON,
   multipart fields, transfer encodings, authentication/cookie headers,
@@ -483,7 +490,7 @@ and when there is no conversion detail. A timeline rejection is reported by
   including admission, body validation and storage, has a 20-second limit
   or the remaining window or ticket time, whichever is shorter. Progress
   never renews a grant or extends a bounded window. This does not change JPEG deadlines.
-- An identical request sequence can replay its original reply. A different
+- An identical request sequence can replay its still-live original reply. A different
   request under that sequence is refused. A new overlapping request can skip
   only its already-confirmed prefix; it cannot overwrite a pending, busy or
   confirmed object.

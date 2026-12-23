@@ -23,13 +23,16 @@ from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES, validate_m
 
 from . import codec
 from ._native_motion import (
+    Capture,
     MotionCoordinator,
     NativeConversionFailure,
     NativeMotionConfig,
     NativeTimelineFailure,
 )
 from ._native_upload import (
+    GRANT_SLOTS,
     MAX_FORM_BYTES,
+    MAX_SLOTS,
     QUERY,
     REPORT,
     TTL,
@@ -103,6 +106,7 @@ _REQUEST_CODES = frozenset(
 _REQUESTS_PER_CONNECTION = 24
 _IDLE_SECONDS = 6.0
 _REQUEST_SECONDS = 20.0
+_ROLL_BACKPRESSURE = 0.25
 _READ_CHUNK = 64 * 1024
 
 
@@ -254,6 +258,7 @@ class NativeRecordingServer(SelfHostedServer):
         self._owner: Connection | None = None
         self._timer: asyncio.TimerHandle | None = None
         self._cleanup: asyncio.Task[Path | None] | None = None
+        self._overlap = False
         self._http_writers: set[asyncio.StreamWriter] = set()
         self._refused = 0
         self._failures: dict[str, int] = {}
@@ -363,10 +368,13 @@ class NativeRecordingServer(SelfHostedServer):
             raise ValueError("Automatic capture owns the native window")
         self._open_window(parent)
 
+    def _available(self) -> bool:
+        return self._cleanup is None or self._cleanup.done() or self._overlap
+
     def _open_window(self, parent: Path) -> None:
-        if self._window is not None or (self._cleanup is not None and not self._cleanup.done()):
+        if self._window is not None or not self._available():
             raise ValueError("A native window is already active or closing")
-        if self._cleanup is not None:
+        if self._cleanup is not None and self._cleanup.done():
             self._cleanup.result()
             self._cleanup = None
         session = self._sessions.get(self._serial)
@@ -395,6 +403,8 @@ class NativeRecordingServer(SelfHostedServer):
         )
         if self._motion is None:
             _ = window.private
+        else:
+            window.segmented = self._motion.config.segment_parts is not None
         self._window = window
         self._owner = session.connection
         self._refused = 0
@@ -512,6 +522,7 @@ class NativeRecordingServer(SelfHostedServer):
         return self._failures.copy()
 
     def native_upload_status(self) -> NativeUploadStatus:
+        """Active staging counts only; excludes parts handed off for conversion."""
         window = self._window
         if window is None:
             return NativeUploadStatus(False, 0, 0, 0, self._refused)
@@ -533,19 +544,35 @@ class NativeRecordingServer(SelfHostedServer):
             writer.close()
         return window
 
-    @staticmethod
-    def _observe_cleanup(task: asyncio.Task[Path | None]) -> None:
+    def _observe_cleanup(self, task: asyncio.Task[Path | None]) -> None:
         # Consume background exceptions; finish/stop still awaits and raises them.
-        if not task.cancelled():
-            task.exception()
+        if (
+            not task.cancelled()
+            and task.exception() is not None
+            and self._cleanup is task
+            and self._window is not None
+        ):
+            self._revoke_native()
+
+    @staticmethod
+    async def _discard(
+        window: UploadWindow, previous: asyncio.Task[Path | None] | None
+    ) -> Path | None:
+        try:
+            if previous is not None:
+                await previous
+        finally:
+            await window.close()
+        return None
 
     def _revoke_native(self, *, new_link: bool = False) -> None:
         if self._motion:
             self._motion.reset(new_link=new_link)
         window = self._detach_native()
+        self._overlap = False
         if window is not None:
             window.revoke()
-            self._cleanup = asyncio.create_task(window.close())
+            self._cleanup = asyncio.create_task(self._discard(window, self._cleanup))
             self._cleanup.add_done_callback(self._observe_cleanup)
 
     async def finish_native_recording(self, *, retain: bool = False) -> Path | None:
@@ -602,8 +629,49 @@ class NativeRecordingServer(SelfHostedServer):
             return
         motion.reset()
         self._detach_native()
-        self._cleanup = asyncio.create_task(motion.complete(capture))
+        self._process_motion(motion, capture)
+
+    def _process_motion(self, motion: MotionCoordinator, final: Capture | None) -> None:
+        previous = self._cleanup
+        busy = previous is not None and not previous.done()
+        if final is None and busy:
+            return
+        # No more than one sealed batch and one active (or draining) tail.
+        # A second idle close queues behind the first and blocks new grants.
+        self._overlap = final is not None and not busy and motion.config.segment_parts is not None
+        self._cleanup = asyncio.create_task(
+            self._convert_motion(motion, final, previous if busy or motion.failed else None)
+        )
         self._cleanup.add_done_callback(self._observe_cleanup)
+
+    async def _convert_motion(
+        self,
+        motion: MotionCoordinator,
+        final: Capture | None,
+        previous: asyncio.Task[Path | None] | None,
+    ) -> Path | None:
+        if await motion.process(final, previous) and motion.capture is not None:
+            # Finish this job before admitting another. A waiter for a sealed
+            # file must not also wait for an indefinitely growing live feed.
+            asyncio.get_running_loop().call_soon(self._maybe_segment, motion)
+        return None
+
+    def _maybe_segment(self, motion: MotionCoordinator) -> None:
+        window = self._window
+        target = motion.config.segment_parts
+        if (
+            target is not None
+            and window is not None
+            and not self._closing
+            and not window.incoming
+            and not motion.failed
+            and sum(s.matched for s in window.slots.values()) >= target + 2
+        ):
+            self._process_motion(motion, None)
+
+    def _activity(self, motion: MotionCoordinator, window: UploadWindow) -> None:
+        motion.activity(window)
+        self._maybe_segment(motion)
 
     async def stop(self) -> None:
         """Revoke pending admission and drain already sealed work before unlocking."""
@@ -640,7 +708,7 @@ class NativeRecordingServer(SelfHostedServer):
                 and self._native_listener is not None
                 and not self._closing
                 and not motion.failed
-                and (self._cleanup is None or self._cleanup.done()),
+                and self._available(),
                 "not accepting requests",
             )
             try:
@@ -674,7 +742,7 @@ class NativeRecordingServer(SelfHostedServer):
                     motion.error("stopped")
                     raise Refuse("cannot stage automatic recording") from None
                 motion.recent.append(window.sequences[publish.sequence][0])
-            motion.activity(window)
+            self._activity(motion, window)
         if answer is not None:
             self._record_request("grant_replay" if replay else "grant_new")
         return answer
@@ -711,6 +779,36 @@ class NativeRecordingServer(SelfHostedServer):
             else:
                 self._record_failure("query" if publish.topic == QUERY else "confirmation")
 
+    @staticmethod
+    async def _read_part_body(
+        reader: asyncio.StreamReader, size: int, field: bytes, progress: _RequestProgress
+    ) -> bytes:
+        # A large, continuously progressing upload can exceed six seconds.
+        # Refresh only the idle timer, never the request or window deadline.
+        body = bytearray(field)
+        while len(body) < size:
+            async with asyncio.timeout(_IDLE_SECONDS) as progress.idle_timer:
+                chunk = await reader.read(min(_READ_CHUNK, size - len(body)))
+            if not chunk:
+                progress.upload.step = "body_eof"
+                raise Refuse("short native upload")
+            body.extend(chunk)
+        return bytes(body)
+
+    async def _pace_tail(self, window: UploadWindow, progress: _RequestProgress) -> None:
+        """Give a busy converter a chance to retire slots during a burst."""
+        worker = self._cleanup
+        if not window.segmented or worker is None or worker.done():
+            return
+        if sum(s.matched for s in window.slots.values()) < MAX_SLOTS - GRANT_SLOTS:
+            return
+        # Only pace the sending camera when less than one full grant would
+        # remain. Do not cancel the worker or extend any request/ticket timer.
+        timer = progress.request_timer
+        deadline = timer.when() if timer is not None else None
+        if deadline is not None and deadline - asyncio.get_running_loop().time() > 1:
+            await asyncio.wait({worker}, timeout=_ROLL_BACKPRESSURE)
+
     async def _receive_part(
         self, reader: asyncio.StreamReader, window: UploadWindow, progress: _RequestProgress
     ) -> None:
@@ -746,19 +844,11 @@ class NativeRecordingServer(SelfHostedServer):
         if self._motion:
             self._motion.activity(window)
         try:
-            # A large, continuously progressing upload can exceed six seconds.
-            # Refresh only the idle timer, never the request or window deadline.
-            body = bytearray(field)
-            while len(body) < size:
-                async with asyncio.timeout(_IDLE_SECONDS) as progress.idle_timer:
-                    chunk = await reader.read(min(_READ_CHUNK, size - len(body)))
-                if not chunk:
-                    progress.upload.step = "body_eof"
-                    raise Refuse("short native upload")
-                body.extend(chunk)
+            body = await self._read_part_body(reader, size, field, progress)
             progress.upload.step = "window_changed"
+            await self._pace_tail(window, progress)
             check(window is self._active(), "native connection changed")
-            await window.ingest(bytes(body), boundary, progress=progress.upload)
+            await window.ingest(body, boundary, progress=progress.upload)
             progress.upload.step = "window_changed"
             check(window is self._active(), "native connection changed")
         except BaseException:
@@ -771,7 +861,7 @@ class NativeRecordingServer(SelfHostedServer):
         finally:
             window.incoming -= 1
         if self._motion:
-            self._motion.activity(window)
+            self._activity(self._motion, window)
 
     async def _native_client(
         self,

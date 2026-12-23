@@ -6,7 +6,8 @@ The explicit inline profile uses inclusive time labels, not decoded duration."""
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from collections import deque
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -24,7 +25,7 @@ from typing import Literal, cast
 from urllib.parse import urlsplit
 
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming._native_av import BoundaryStep, boundary_steps
+from pyezvizapi.streaming._native_av import BoundaryStep, PartEdge, boundary_steps, part_edge
 from pyezvizapi.streaming._native_parts import (
     DEFAULT_MAX_SET_BYTES,
     MAX_PART,
@@ -96,6 +97,7 @@ type SetFailureCode = Literal[
     "upload_failed",
     "first_slot",
     "slot_gap",
+    "packet_gap",
     "start_label",
     "end_label",
 ]
@@ -269,6 +271,8 @@ class Slot:
     digest: str | None = None
     matched: bool = False
     busy: bool = False
+    edge: PartEdge | None = None
+    signature: object | None = None
 
 
 def inline_header(data, previous=None):
@@ -329,6 +333,10 @@ class UploadWindow:
         self.authority = u.netloc
         self.clock, self.wall = (clock, wall)
         self.per_grant = per_grant
+        self.segmented = False
+        self._positions: dict[int, tuple[int, int]] = {}
+        self._retired: deque[int] = deque(maxlen=32)
+        self._staged_from: Path | None = None
         self.observe_boundaries = observe_boundaries
         self.started = clock()
         # Only the automatic idle policy owns the lifetime of a set. Its
@@ -418,6 +426,7 @@ class UploadWindow:
             "time",
         )
         fp = hashlib.sha256(encode(sorted(d.items())).encode()).digest()
+        check(seq not in self._retired, "sequence")
         if seq in self.sequences:
             prev, answer, expires_at = self.sequences[seq]
             check(prev == fp and answer is not None, "sequence")
@@ -475,6 +484,8 @@ class UploadWindow:
         answer = encode(dict(resultCode=10000, resultMessage="OK", responseJson=encode(inner)))
         replay_until = min(self.slots[k].expires_at for k in range(first, end))
         self.sequences[seq] = (fp, answer, replay_until)
+        if self.segmented:
+            self._positions[seq] = first, end
         return answer
 
     def lookup(self, token):
@@ -539,7 +550,7 @@ class UploadWindow:
         progress.step = "metadata"
         self.validate(slot, meta)
         progress.step = "inline_header"
-        inline_header(blob)
+        header = inline_header(blob)
         progress.step = "set_limit"
         check(self.committed + self.reserved + len(blob) <= self.max_set_bytes, "budget")
         progress.step = "storage"
@@ -551,9 +562,10 @@ class UploadWindow:
                 progress.step = "window_changed"
                 self._active_slot(slot)
                 progress.step = "storage"
-                job = asyncio.create_task(asyncio.to_thread(exclusive, path, blob))
+                job = asyncio.create_task(asyncio.to_thread(self._store, path, blob, header))
                 try:
-                    await asyncio.shield(job)
+                    slot.edge = await asyncio.shield(job)
+                    slot.signature = header
                     progress.step = "window_changed"
                     self._active_slot(slot)
                 except asyncio.CancelledError:
@@ -570,13 +582,26 @@ class UploadWindow:
             self.reserved -= len(blob)
             slot.busy = False
 
+    def _store(self, path, blob, header) -> PartEdge | None:
+        edge = None
+        if self.segmented:
+            # Leave malformed input to the original timeline check at seal.
+            with suppress(PyEzvizError):
+                edge = part_edge(
+                    blob[40:],
+                    cast(VideoCodec, header.video_codec),
+                    audio_required=header.audio_codec == "aac",
+                )
+        exclusive(path, blob)
+        return edge
+
     def confirm(self, seq, d):
         self.active()
         check(
             self.profile
             and integer(seq)
             and (0 < seq < 2**31)
-            and (seq not in self.sequences)
+            and (seq not in self.sequences and seq not in self._retired)
             and (len(self.sequences) < 32),
             "report",
         )
@@ -609,6 +634,19 @@ class UploadWindow:
         self._active_slot(slot)
         slot.matched = True
         self.sequences[seq] = (None, None, None)
+        if self.segmented:
+            self._positions[seq] = key, key + 1
+            # A camera may request a single destination at a time. Only
+            # grants with outstanding destinations need a replayable reply.
+            for number, (start, end) in tuple(self._positions.items()):
+                if self.sequences[number][1] is not None and all(
+                    self.slots[k].matched for k in range(start, end)
+                ):
+                    self._retire(number)
+
+    def _retire(self, seq: int) -> None:
+        self._retired.append(seq)
+        del self._positions[seq], self.sequences[seq]
 
     def handle(self, pub):
         self.active()
@@ -676,6 +714,89 @@ class UploadWindow:
             audio_step=audio,
         )
 
+    @staticmethod
+    def _continuous(a: Slot, b: Slot) -> bool:
+        return (
+            a.meta is not None
+            and b.meta is not None
+            and a.meta["crypt"] == b.meta["crypt"]
+            and a.signature == b.signature
+            and a.edge is not None
+            and b.edge is not None
+            and b.edge.follows(a.edge)
+        )
+
+    def _cut(self, target: int) -> list[Slot]:
+        # Keep two confirmed parts for a separately playable tail. A missing
+        # slot, unconfirmed part or bad seam must never become a cut point.
+        prefix: list[Slot] = []
+        for k in sorted(self.slots):
+            if k < 0:
+                continue
+            slot = self.slots[k]
+            if not slot.matched or slot.meta is None or slot.edge is None:
+                break
+            if prefix:
+                prev = prefix[-1]
+                if (
+                    k != prev.bucket + 1
+                    or slot.meta["begintime"] != k * 5000
+                    or prev.meta is None
+                    or prev.meta["endtime"] != k * 5000 - 1000
+                    or not self._continuous(prev, slot)
+                ):
+                    break
+                if len(prefix) > target and prev.edge is not None and prev.edge.candidate:
+                    return prefix[:-1]
+            prefix.append(slot)
+        return []
+
+    def split(self, target: int) -> UploadWindow | None:
+        """Transfer ownership on the server loop. Never rotate the link or its live tickets."""
+        if not self.segmented or self.closed or self.incoming or self.reserved:
+            return None
+        prefix = self._cut(target)
+        if not prefix:
+            return None
+        sealed = UploadWindow(
+            self.parent,
+            self.serial,
+            self.device_id,
+            self.endpoint,
+            per_grant=True,
+            max_set_bytes=self.max_set_bytes,
+            observe_boundaries=self.observe_boundaries,
+        )
+        sealed.segmented = True
+        sealed.profile = self.profile
+        sealed._staged_from = self.private
+        sealed.slots[HEADER] = Slot(HEADER)
+        for slot in prefix:
+            sealed.slots[slot.bucket] = self.slots.pop(slot.bucket)
+        sealed.committed = sum(s.meta["filesize"] for s in prefix if s.meta is not None)
+        self.committed -= sealed.committed
+        for seq, (first, _) in tuple(self._positions.items()):
+            if first <= prefix[-1].bucket:
+                # Do not replay a reply containing any retired destination.
+                self._retire(seq)
+        return sealed
+
+    def _stage_prefix(self) -> None:
+        """Move only retired files off-loop; the active directory outlives this worker."""
+        source = self._staged_from
+        if source is not None:
+            try:
+                for key, slot in self.slots.items():
+                    if key != HEADER:
+                        name = self.name(slot)
+                        (source / name).rename(self.private / name)
+            except BaseException:
+                for key, slot in self.slots.items():
+                    if key != HEADER:
+                        (source / self.name(slot)).unlink(missing_ok=True)
+                raise
+            self._staged_from = None
+
     def _discontinuity(self, slots) -> NativeSetFailure | None:
         if slots[0].bucket != min(k for k in self.slots if k >= 0):
             return self.set_failure("first_slot", 1)
@@ -686,6 +807,8 @@ class UploadWindow:
                 return self.set_failure("start_label", pos, boundary=self._label_boundary(a, b))
             if a.meta["endtime"] != b.meta["begintime"] - 1000:
                 return self.set_failure("end_label", pos - 1, boundary=self._label_boundary(a, b))
+            if self.segmented and a.edge and b.edge and not b.edge.follows(a.edge):
+                return self.set_failure("packet_gap", pos)
         return None
 
     def _verified_part(self, slot, signature):
@@ -734,6 +857,7 @@ class UploadWindow:
         return encode(index).encode()
 
     def _prepare(self, diagnostic=False):
+        self._stage_prefix()
         slots = [s for k, s in sorted(self.slots.items()) if k >= 0 and s.meta]
         init = self.slots.get(HEADER)
         if init is None or self.profile is None or not slots or not all(s.matched for s in slots):

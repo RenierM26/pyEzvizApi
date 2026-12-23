@@ -38,7 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 _LIMIT = TTL - 5
 _DRAIN = 4
 _DIAGNOSTIC = "diagnostic-media"
-EndReason = Literal["idle", "limit"]
+EndReason = Literal["idle", "limit", "segment"]
 Source = Literal["upload_request", "picture_request", "alarm_report", "native_request"]
 
 
@@ -76,6 +76,8 @@ class NativeMotionClip:
     """Verified MP4; event_type labels the matched hint, not its physical content.
 
     requested_at is local receipt time in UTC, not camera exposure time.
+    Segments share this timestamp. segment_index starts at one for each
+    recording; a rejected segment can leave a gap in the numbering.
     """
 
     path: Path = field(repr=False)
@@ -83,6 +85,7 @@ class NativeMotionClip:
     source: Source
     info: NativeRecordingInfo
     end_reason: EndReason = "idle"
+    segment_index: int = field(default=1, kw_only=True)
     event_type: CameraEventType | None = field(default=None, kw_only=True)
 
 
@@ -95,6 +98,8 @@ class NativeMotionConfig:
     The alternate native_request mode accepts recordings without event evidence.
     finish_policy="on_idle" uses confirmed parts and quiet time rather than
     a fixed set lifetime. The bounded policy preserves the one-minute window.
+    segment_parts opts the native_request idle policy into rolling, independently
+    verified files. The target counts parts, not seconds or frames.
     Neither grants permission to change a camera's recording configuration.
     observe_boundaries examines packet timing at a rejected label boundary
     without decrypting, decoding or retaining the rejected recording.
@@ -112,6 +117,7 @@ class NativeMotionConfig:
     match_seconds: float = 30
     idle_seconds: float = 10
     finish_policy: Literal["bounded", "on_idle"] = "bounded"
+    segment_parts: int | None = None
     on_clip: Callable[[NativeMotionClip], None] | None = field(default=None, repr=False)
     on_error: Callable[[str], None] | None = field(default=None, repr=False)
 
@@ -131,6 +137,16 @@ class NativeMotionConfig:
             raise ValueError("Unknown native recording trigger")
         if self.finish_policy not in ("bounded", "on_idle"):
             raise ValueError("Unknown native recording finish policy")
+        if self.segment_parts is not None and (
+            type(self.segment_parts) is not int
+            or not 2 <= self.segment_parts <= 10
+            or self.trigger != "native_request"
+            or self.finish_policy != "on_idle"
+            or self.retain_media
+        ):
+            raise ValueError(
+                "Expected segment_parts 2..10 with native_request, on_idle and no raw retention"
+            )
         for delay in (self.match_seconds, self.idle_seconds):
             if type(delay) not in (int, float) or not 0 < delay < _LIMIT:
                 raise ValueError("Expected a finite delay below the capture limit")
@@ -224,6 +240,7 @@ class Capture:
         self.config = config
         self.window = window
         self.requested_at = datetime.now(UTC)
+        self.segment_index = 1
         self.last = asyncio.get_running_loop().time()
         # Anchor to the original grant window, not the end of setup.
         # Translate elapsed time since the two clocks can use different epochs.
@@ -242,6 +259,20 @@ class Capture:
         if self.source is None and abs(when - self.first) <= self.config.match_seconds:
             self.source = source
             self.event_type = event_type
+
+    def split(self) -> Capture | None:
+        target = self.config.segment_parts
+        if target is None:
+            return None
+        prefix = self.window.split(target)
+        if prefix is None:
+            return None
+        piece = Capture(self.config, prefix, self.finish)
+        piece.requested_at = self.requested_at
+        piece.end_reason = "segment"
+        piece.segment_index = self.segment_index
+        self.segment_index += 1
+        return piece
 
     def activity(self) -> None:
         self.last = asyncio.get_running_loop().time()
@@ -371,7 +402,13 @@ class Capture:
                     self.window.max_set_bytes,
                 )
             return NativeMotionClip(
-                path, self.requested_at, self.source, info, reason, event_type=self.event_type
+                path,
+                self.requested_at,
+                self.source,
+                info,
+                reason,
+                event_type=self.event_type,
+                segment_index=self.segment_index,
             )
 
 
@@ -454,6 +491,32 @@ class MotionCoordinator:
         self.record(stage or reason)
         _LOGGER.warning("Native recording: %s", reason)
         _notify(self.config.on_error, reason)
+
+    async def process(
+        self, final: Capture | None, previous: asyncio.Task[Path | None] | None
+    ) -> bool:
+        """Process one live segment or a sealed batch. Return whether to check for more."""
+        try:
+            if previous is not None:
+                await previous
+            if final is None:
+                if self.capture is None or (piece := self.capture.split()) is None:
+                    return False
+                await self.complete(piece)
+            else:
+                if final.end_reason == "idle":
+                    # An idle decision may have overtaken a slow conversion.
+                    while (piece := final.split()) is not None:
+                        await self.complete(piece)
+                await self.complete(final)
+        except Exception:
+            if not self.failed:
+                self.failed = True
+                self.error("stopped")
+            if final is not None and not final.window.closed:
+                await final.window.close()
+            raise
+        return True
 
     async def complete(self, capture: Capture) -> Path | None:
         try:

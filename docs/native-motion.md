@@ -53,6 +53,47 @@ through 83,886,080 bytes (80 MiB). Use `16777216` for the former 16 MiB
 budget. Allow space for staging, optional diagnostic files and retained
 MP4s, plus memory for conversion. This is not a disk or process memory limit.
 
+### Rolling recordings
+
+For continuous uploads without an alarm requirement, set these keys **instead
+of** the corresponding settings above, or in an individual camera table:
+
+```toml
+trigger = "native_request"
+finish_policy = "on_idle"
+segment_parts = 6
+```
+
+This opt-in mode can publish several independently verified MP4s from one
+long upload. The example targets six parts (about 30 seconds at five seconds
+per part), not a time cutoff. Omit `segment_parts` for one MP4 per set. Use
+an integer from 2 to 10. Rolling requires the two settings shown above and
+cannot be combined with raw diagnostic retention.
+
+- The receiver keeps the camera connection and unused destinations open.
+  It hands off a confirmed prefix only after at least two consecutive,
+  confirmed parts are available for the next file. It checks both sides
+  of the cut, including slot labels, the media profile and packet clocks.
+  A missing confirmation cannot be skipped. A reset or a step of one second
+  or more across parts on either track rejects that set or remaining tail.
+- The next part must start with a program-stream pack and show in-band
+  parameter sets and a random-access picture in its first video unit. These
+  are hints, not proof. Every file goes through the ordinary source and MP4
+  playback checks. No partial part is copied, repeated or discarded to find
+  a cut. If no usable boundary appears, the existing staging and decoder
+  limits still apply; long recordings can still fail.
+- Each camera can receive another bounded batch while its previous one
+  converts. Allow up to twice the configured raw set budget per camera plus
+  conversion space and retained files. A slow worker can fill the 20-slot
+  active window. When fewer than seven free slots would remain, the receiver\n  can wait up to 250 ms per incoming part for conversion to catch up, within\n  the original request deadline. If another set closes while the first is still processing,
+  no new set can open until both drain. This is not a guarantee of gapless
+  capture. `native_upload_status()` counts only the active, unsealed tail.
+- Normal quiet time closes the final tail. Disconnect or stop discards
+  unsealed data but waits for sealed work. Already verified MP4s remain
+  subject to `keep`, which counts files, not events. A later failure does not
+  invalidate a previous file or imply the whole event was recorded. Do not
+  concatenate across a rejection or infer an end-of-event message.
+
 The example requires a private owner-only TLS key file. The HTTPS listener
 uses the origin's port (443 if omitted); the camera must support that port.
 The label code authenticates the camera. The independently supplied media key
@@ -135,8 +176,9 @@ keep = 10
   and timing options within its table. Plan for simultaneous staging and
   retained MP4s across **all** cameras. `max_conversions` limits concurrent
   MP4 conversions after sealing, not concurrent uploads or total disk usage.
-  A camera can have one set open or finalizing; it will refuse new grants
-  during its own conversion or while waiting for a conversion slot.
+  Unless [rolling](#rolling-recordings) is enabled, a camera can have only one
+  set open or finalizing and refuses grants during its own conversion or
+  while waiting for a conversion slot.
 - Optional original pictures use a shared `[pictures]` table with hostname,
   port and event types as [below](#pictures-and-video-on-one-connection).
   Place `image_password` **inside each opting-in camera table**, not in the
@@ -443,8 +485,8 @@ all-day command. Retention cannot be turned on via TOML in this example.
   wait for every admitted body and write to finish, every stored part to
   receive its exact confirmation and then `idle_seconds` of quiet (default 10).
   A new accepted grant, upload or confirmation restarts the quiet interval.
-  The server closes admission before checking continuity, integrity and
-  playback. Choose an interval longer than typical gaps between five-second
+  The server closes admission before final validation of the tail.
+  With rolling enabled, earlier segments can already have been verified. Choose an interval longer than typical gaps between five-second
   parts. This is a heuristic: a late part can be missed, and nearby events can
   share a set. Both timing options must be positive and less than 55 seconds;
   these bounds on delay settings are not a clip duration limit.
@@ -476,8 +518,8 @@ all-day command. Retention cannot be turned on via TOML in this example.
 - Replacing or losing the authenticated connection discards unsealed work,
   clears pending observations and requires fresh authentication. The next
   eligible request automatically opens a new window. No command is replayed.
-  Only one set per camera can be active or finalizing: grants during conversion are
-  refused, not queued. Already closing work can finish after disconnect or stop.
+  Without rolling, grants during conversion are refused, not queued.
+  Already closing work can finish after disconnect or stop.
 - Conversion runs off the server loop and uses the [offline worker's](native-recording.md)
   decoded picture, sample and timing checks before publishing. It preserves
   gaps without re-encoding. Each recording selects H.264 or HEVC independently;
@@ -521,8 +563,10 @@ source (`upload_request`, `picture_request`, `alarm_report` or `native_request`)
 `NativeRecordingInfo`. Its keyword-only `event_type` is `"motion"` or `"person"`
 for the matched indication, and `None` in request-only mode; a video request alone
 does not establish an event type. Its `end_reason` is `"idle"` after the configured quiet
-interval or `"limit"` when the bounded policy’s hard cutoff came first. Either may cover only
-part of the event. `on_error` receives a fixed reason: `incomplete`,
+interval, `"limit"` when the bounded policy’s hard cutoff came first, or
+`"segment"` at a rolling cut. Segments of the same upload share `requested_at`
+and have a one-based `segment_index` (one for an unsegmented clip). A failed
+segment may leave an index missing. Any file may cover only part of the event. `on_error` receives a fixed reason: `incomplete`,
 `rejected` (for example unsupported media or failed verification), or
 `stopped` (admission halted; inspect storage privately before restarting).
 An unsupported codec feature rejects only that clip; the recorder can accept

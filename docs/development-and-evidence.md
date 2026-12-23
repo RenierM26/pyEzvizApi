@@ -32,7 +32,7 @@ whole camera model, concurrent duplex, remote release or secure cloud media.
 ### Receive and qualify native recording parts
 
 - [Bounded HTTPS receiver, C1C renewal and evidence limits](native-upload.md)
-- [Closed-set HEVC/AAC inspection and verified conversion](native-recording.md)
+- [Closed-set H.264 or HEVC inspection and verified conversion with AAC](native-recording.md)
 
 ### Diagnose or hand off a live stream
 

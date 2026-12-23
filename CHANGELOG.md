@@ -7,6 +7,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Select H.264 or HEVC for each [native recording](docs/native-recording.md)
+  from its inline header, verify the declared format and copy the video with
+  mono 16 kHz AAC to MP4. Report `verified_video_codec` after both tracks
+  pass verification. No model selection or codec setting is needed.
 - Bound the wait for [multi-camera shutdown](docs/native-motion.md#continuous-multi-camera-service)
   with `NativeRecordingHub.stop(timeout=...)`. Close camera connections before
   waiting for sealed clips. A timed-out caller can rejoin the same drain.
@@ -58,7 +62,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   and consume each pending picture once. A real HTTP-accepted image/receipt
   pair is verified by offline replay; generated TLS peers cover callbacks.
 - Accept complete supported PES boundaries after the first native program-stream
-  part. Validate HEVC pictures by pixel count and decode work instead of
+  part. Validate pictures by pixel count and decode work instead of
   landscape resolution limits or a special 4K profile. Recover missing
   source dimensions from the first picture, while keeping independent MP4
   verification. The same work ceiling allows 900 frames at 3840 × 2160
@@ -98,7 +102,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   Existing opt-in native/LAN recorders and the still example accept it. Keep
   picture-upload replies limited to `4103`, leave recording state untouched,
   and treat `cloudEnable` as an opaque integer rather than a boolean flag.
-- Automatically save verified HEVC/AAC MP4s with opt-in [native motion recording](docs/native-motion.md).
+- Automatically save verified H.264 or HEVC MP4s with AAC with opt-in [native motion recording](docs/native-motion.md).
   Match motion before or after the video request or explicitly choose request-only
   capture. Add private count-based retention, completion callbacks, automatic
   rearming and a runnable Linux example. Verified segments can close on idle
@@ -123,7 +127,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   configurable pre/post-roll and count-based retention. Add an optional
   connection callback for authenticated link changes, including replacements.
 - Inspect and convert [confirmed native recordings](docs/native-recording.md)
-  on Linux. Verify an existing HEVC/AAC set in memory, or explicitly save a
+  on Linux. Verify an existing set in memory, or explicitly save a
   private MP4 without overwriting another file. Reception remains a separate, explicit API.
 - Add a [passive camera event callback](docs/selfhosted.md#passive-camera-events)
   and a [Channel-99 motion helper](docs/channel99.md#reading-motion-notifications).

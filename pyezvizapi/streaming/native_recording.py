@@ -1,4 +1,4 @@
-"""Opt-in offline recorder for confirmed inline IMKH HEVC/AAC sets on Linux."""
+"""Opt-in offline recorder for confirmed inline IMKH H.264 or HEVC sets with AAC on Linux."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming import _native_av as av
 from pyezvizapi.streaming._native_parts import (
     DEFAULT_MAX_SET_BYTES,
+    VideoCodec,
     publish,
     read_parts,
     validate_max_set_bytes,
@@ -20,7 +21,7 @@ from pyezvizapi.streaming._native_parts import (
 
 @dataclass(frozen=True, slots=True)
 class NativeRecordingInfo:
-    """Counts and relative timing only. No key, media, file name or device ID."""
+    """Counts, relative timing and verified video format. No key, media, file name or device ID."""
 
     parts: int
     video_points: int
@@ -30,6 +31,7 @@ class NativeRecordingInfo:
     audio_gaps_seconds: tuple[float, ...]
     verified_size: tuple[int, int] | None = None
     mp4_bytes: int = 0
+    verified_video_codec: VideoCodec | None = None
 
 
 def _info(
@@ -48,6 +50,7 @@ def _info(
         ),
         size,
         length,
+        t.video_codec if size is not None else None,
     )
 
 
@@ -67,9 +70,9 @@ def _load(
     if not sys.platform.startswith("linux"):
         raise PyEzvizError("Native recording currently requires Linux")
     try:
-        parts = read_parts(source, max_set_bytes)
+        parts, video_codec = read_parts(source, max_set_bytes)
         progress.stage = "timeline"
-        return parts, av.timeline(parts, progress.timeline)
+        return parts, av.timeline(parts, progress.timeline, video_codec)
     except (OSError, ValueError, TypeError, RecursionError):
         raise PyEzvizError("Cannot read the confirmed native recording") from None
 
@@ -113,7 +116,7 @@ def _verified_mp4(
         with av.conversion_checks(progress.conversion):
             progress.stage = "remux"
             av.checking("source_layout")
-            prepared = av.prepare(clear)
+            prepared = av.prepare(clear, time.video_codec)
             av.checking("mp4_write")
             mp4 = av.remux(prepared)
             progress.stage = "decode"
@@ -134,7 +137,7 @@ def record_native_clip(
     destination: Path | None = None,
     max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
 ) -> NativeRecordingInfo:
-    """Verify an ordered native HEVC/AAC sample, optionally saving a clear MP4.
+    """Verify an ordered native H.264 or HEVC clip with AAC, optionally saving a clear MP4.
 
     This synchronous operation belongs in a bounded offline worker after the
     receiver closes the set. The default is a memory-only check. Supply a new

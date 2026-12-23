@@ -18,7 +18,7 @@ These guides track `main`. For an installed PyPI version, use the docs at its
 | Record local video on self-hosted motion | [Local motion clips](motion-clips.md) |
 | Automatically save native motion MP4s with audio | [Native motion recorder](native-motion.md) |
 | Receive a bounded native recording on an isolated LAN | [Opt-in native upload receiver and C1C renewal](native-upload.md) |
-| Inspect or save an existing set of camera recording parts | [Offline HEVC/AAC conversion](native-recording.md) |
+| Inspect or save an existing set of camera recording parts | [Offline H.264 or HEVC conversion with AAC](native-recording.md) |
 | Use the SDK with Home Assistant | [Home Assistant integration status](home-assistant.md) |
 | Stream video or save images and recordings | [Media paths](media.md) |
 | Upgrade from 1.x or replace removed imports | [2.0 upgrade notes](release-2.0.0.md) and [import compatibility](ha-compatibility.md) |

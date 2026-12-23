@@ -12,10 +12,12 @@ from pathlib import Path
 import re
 import secrets
 import stat
-from typing import Any
+from typing import Any, Literal
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
+
+VideoCodec = Literal["h264", "hevc"]
 
 MAX_PART = 4 * 1024**2
 MAX_PARTS = 20
@@ -128,7 +130,7 @@ def _manifest(folder: int, max_set_bytes: int) -> list[dict[str, Any]]:
     return objects
 
 
-def read_parts(source: Path, max_set_bytes: int) -> list[bytes]:
+def read_parts(source: Path, max_set_bytes: int) -> tuple[list[bytes], VideoCodec]:
     """Validate the exact byte snapshots used by the decoder, not a prior read."""
     result = []
     previous = None
@@ -141,7 +143,7 @@ def read_parts(source: Path, max_set_bytes: int) -> list[bytes]:
             )
             header = parse_ezviz_stream_header(raw[:_HEADER])
             require(
-                header.video_codec == "hevc"
+                header.video_codec in ("hevc", "h264")
                 and header.audio_codec == "aac"
                 and header.audio_channels == 1
                 and header.audio_sample_rate == 16000
@@ -150,7 +152,9 @@ def read_parts(source: Path, max_set_bytes: int) -> list[bytes]:
             )
             previous = header
             result.append(raw[_HEADER:])
-    return result
+    if previous is None:
+        raise PyEzvizError("Empty native recording")
+    return result, "h264" if previous.video_codec == "h264" else "hevc"
 
 
 def publish(target: Path, data: bytes) -> None:

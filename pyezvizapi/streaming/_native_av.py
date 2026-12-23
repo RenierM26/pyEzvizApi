@@ -1,4 +1,4 @@
-"""Strict in-memory handling of confirmed inline HEVC and AAC parts."""
+"""Strict in-memory handling of confirmed inline H.264 or HEVC video and AAC audio."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import os
 from typing import Any, Literal, Never
 
 from pyezvizapi.exceptions import PyEzvizError
-from pyezvizapi.streaming._native_parts import MAX_SET, require
+from pyezvizapi.streaming._native_parts import MAX_SET, VideoCodec, require
 from pyezvizapi.streaming.media.containers import decrypt_hikvision_ps_video
 from pyezvizapi.streaming.media.crypto import decrypt_aac_access_unit, media_aes_key
 from pyezvizapi.streaming.media.mpegps import (
@@ -62,6 +62,7 @@ class Timeline:
     payloads: list[tuple[int, int]] = field(default_factory=list)
     video_payloads: list[list[tuple[int, int]]] = field(default_factory=list)
     video_starts: list[int] = field(default_factory=list)
+    video_codec: VideoCodec | None = None
 
 
 TimelineCode = Literal[
@@ -78,6 +79,7 @@ TimelineCode = Literal[
     "backward_pts",
     "timestamp_limit",
     "video_continuation",
+    "video_codec",
     "missing_track",
     "span_limit",
 ]
@@ -126,6 +128,26 @@ def _add(points: list[int], pts: int | None, progress: TimelineProgress) -> None
     points.append(pts)
 
 
+def _check_video_map(packet: bytes, codec: VideoCodec, progress: TimelineProgress) -> None:
+    """Walk explicit MPEG-PS map entries, never search inside media or descriptors."""
+    # Six-byte header, two flag bytes, program descriptors, stream map, CRC.
+    end = len(packet) - 4
+    i = 10 + int.from_bytes(packet[8:10], "big")
+    if i + 2 > end or i + 2 + int.from_bytes(packet[i : i + 2], "big") != end:
+        progress.reject("packet_framing", "Invalid program stream map")
+    i += 2
+    while i < end:
+        if i + 4 > end:
+            progress.reject("packet_framing", "Invalid program stream map entry")
+        kind, sid = packet[i], packet[i + 1]
+        if sid == 0xE0 and kind != (0x1B if codec == "h264" else 0x24):
+            progress.track = "video"
+            progress.reject("video_codec", "Unsupported or changed media format")
+        i += 4 + int.from_bytes(packet[i + 2 : i + 4], "big")
+        if i > end:
+            progress.reject("packet_framing", "Invalid program stream map entry")
+
+
 def _packet(
     data: bytes,
     start: int,
@@ -136,6 +158,9 @@ def _packet(
     progress: TimelineProgress,
 ) -> None:
     sid = data[start + 3]
+    if sid == 0xBC and time.video_codec is not None:
+        _check_video_map(data[start:end], time.video_codec, progress)
+        return
     if sid not in (0xC0, 0xE0):
         if 0xC0 <= sid <= 0xEF:
             progress.reject("extra_track", "Unexpected additional track")
@@ -193,10 +218,14 @@ def _part(data: bytes, base: int, time: Timeline, budget: int, progress: Timelin
     return budget
 
 
-def timeline(parts: list[bytes], progress: TimelineProgress | None = None) -> Timeline:
+def timeline(
+    parts: list[bytes],
+    progress: TimelineProgress | None = None,
+    video_codec: VideoCodec | None = None,
+) -> Timeline:
     progress = progress or TimelineProgress()
     progress.code = None
-    time = Timeline()
+    time = Timeline(video_codec=video_codec)
     base = 0
     budget = MAX_PACKETS
     for index, data in enumerate(parts, 1):
@@ -204,6 +233,13 @@ def timeline(parts: list[bytes], progress: TimelineProgress | None = None) -> Ti
         progress.packet = None
         progress.track = None
         budget = _part(data, base, time, budget, progress)
+        if index == 1 and video_codec == "h264":
+            # This profile keeps the one-byte Annex B NAL header visible.
+            # Check for an in-band SPS without reading protected parameters.
+            first = b"".join(data[a:b] for a, b in time.video_payloads[0])
+            if not any(b"\0\0\1" + bytes([h]) in first for h in (0x27, 0x47, 0x67)):
+                progress.track = "video"
+                progress.reject("video_codec", "Unsupported or changed media format")
         base += len(data)
     progress.part = None
     if max(time.audio[-1], time.video[-1]) - min(time.audio[0], time.video[0]) > MAX_TICKS:
@@ -218,10 +254,11 @@ def clear_stream(raw: bytes, time: Timeline, media_key: str | bytes) -> bytes:
     # Unlike a generic PS feed, each timed video PES starts a complete
     # native access unit. Keep untimed continuations with it, but never let
     # a large previous picture hide the next unit's repeated VPS/SPS.
+    header_size = 1 if time.video_codec == "h264" else 2
     result = bytearray()
     start = 0
     for end in chain(time.video_starts[1:], (len(raw),)):
-        result.extend(decrypt_hikvision_ps_video(raw[start:end], key, nalu_header_size=2))
+        result.extend(decrypt_hikvision_ps_video(raw[start:end], key, nalu_header_size=header_size))
         require(len(result) == end, "Video transform changed packet lengths")
         start = end
     for start, end in time.payloads:
@@ -319,16 +356,16 @@ def _within_limits(width: int, height: int) -> bool:
 
 
 def _valid_size(width: int, height: int) -> bool:
-    # HEVC 4:2:0 conformance-window offsets are in two-pixel units.
+    # Supported 4:2:0 pictures use two-pixel crop units.
     return width > 0 and height > 0 and not (width % 2 or height % 2)
 
 
-def _first_picture_size(clear: bytes, time: Timeline) -> _Size:
-    """Parse only the first complete HEVC unit; don't allocate image planes."""
-    parser = import_module("av").CodecContext.create("hevc", "r")
+def _first_picture_size(clear: bytes, time: Timeline, codec: VideoCodec) -> _Size:
+    """Parse only the first complete video unit; don't allocate image planes."""
+    parser = import_module("av").CodecContext.create(codec, "r")
     _, _, unit = next(_units(clear, time)[0])
     count = len(parser.parse(unit)) + len(parser.parse(None))
-    require(count == 1, "Missing HEVC picture parameters")
+    require(count == 1, "Missing video picture parameters")
     return parser.width, parser.height
 
 
@@ -354,7 +391,9 @@ def _geometry(codec: Any, source: bool, recover: Callable[[], _Size] | None) -> 
     return width, height
 
 
-def _streams(reader: Any, recover: Callable[[], _Size] | None = None) -> tuple[Any, Any, _Size]:
+def _streams(
+    reader: Any, recover: Callable[[], _Size] | None = None, expected: VideoCodec | None = None
+) -> tuple[Any, Any, _Size]:
     # Only refine the initial source probe. The muxer and the MP4 decoder
     # repeat these checks and must retain their own failure locations.
     progress = _cursor.get()
@@ -369,7 +408,8 @@ def _streams(reader: Any, recover: Callable[[], _Size] | None = None) -> tuple[A
     message = "Unsupported codec or geometry"
     if source:
         checking("source_codec", "video")
-    require(video.codec_context.name == "hevc", message)
+    codec = video.codec_context.name
+    require(codec in ("hevc", "h264") and (expected is None or codec == expected), message)
     if source:
         checking("source_codec", "audio")
     require(audio.codec_context.name == "aac", message)
@@ -383,12 +423,16 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
     with av.open(BytesIO(clear), format="mpeg", options=_INPUT_OPTIONS) as reader:
         checking("source_probe")
         result = _Decoded.from_probe(
-            reader, (lambda: _first_picture_size(clear, time)) if clear else None
+            reader,
+            (lambda: _first_picture_size(clear, time, reader.streams.video[0].codec_context.name))
+            if clear
+            else None,
+            time.video_codec if clear else None,
         )
         checking("source_close")
     checking("source_decode")
-    for codec, units in zip(("hevc", "aac"), _units(clear, time), strict=True):
-        checking("source_decode", "video" if codec == "hevc" else "audio")
+    for codec, units in zip((result.video_codec, "aac"), _units(clear, time), strict=True):
+        checking("source_decode", "audio" if codec == "aac" else "video")
         context = av.CodecContext.create(codec, "r")
         context.thread_count = 1
         context.options = {"err_detect": "explode", **_DECODE_OPTIONS}
@@ -418,11 +462,11 @@ class _Source:
     frames: _Decoded
 
 
-def prepare(data: bytes | _Source) -> _Source:
+def prepare(data: bytes | _Source, video_codec: VideoCodec | None = None) -> _Source:
     """Share one validated source decode across packet copy and output verification."""
     if isinstance(data, _Source):
         return data
-    time = timeline([data])
+    time = timeline([data], video_codec=video_codec)
     return _Source(data, time, _source(data, time))
 
 
@@ -431,7 +475,7 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
     # The generic PS reader supplies codec parameters only. Its packet demuxer
     # can omit otherwise complete vendor PES units; it never owns source frames.
     with av.open(BytesIO(clear), format="mpeg", options=_INPUT_OPTIONS) as reader:
-        input_video, input_audio, size = _streams(reader, lambda: source.size)
+        input_video, input_audio, size = _streams(reader, lambda: source.size, source.video_codec)
         # A flat MP4 with a positive edit shorter than one AAC block can make
         # MOV readers discard the offset from the *last* frame. Delay the
         # fragmented header until both tracks have timestamps in that case.
@@ -452,7 +496,7 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
             if not video.codec_context.width or not video.codec_context.height:
                 video.codec_context.width, video.codec_context.height = size
             video.time_base = Fraction(1, CLOCK)
-            video.codec_context.codec_tag = "hvc1"
+            video.codec_context.codec_tag = "avc1" if source.video_codec == "h264" else "hvc1"
             audio = writer.add_stream_from_template(input_audio)
             audio.time_base = Fraction(1, RATE)
             if short_edit:
@@ -520,11 +564,17 @@ class _Decoded:
     size: tuple[int, int] = (0, 0)
     pixel_work: int = 0
     probed_size: tuple[int, int] | None = None
+    video_codec: VideoCodec | None = None
 
     @classmethod
-    def from_probe(cls, reader: Any, recover: Callable[[], _Size] | None = None) -> _Decoded:
-        _, _, size = _streams(reader, recover)
-        return cls(probed_size=size)
+    def from_probe(
+        cls,
+        reader: Any,
+        recover: Callable[[], _Size] | None = None,
+        expected: VideoCodec | None = None,
+    ) -> _Decoded:
+        video, _, size = _streams(reader, recover, expected)
+        return cls(probed_size=size, video_codec=video.codec_context.name)
 
     def accept(self, frame: Any) -> None:
         pts = frame.pts
@@ -610,6 +660,7 @@ def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int
         len(src.audio) == len(out.audio)
         and len(src.video) == len(out.video)
         and src.keyframes == out.keyframes
+        and src.video_codec == out.video_codec
         and src.size == out.size
         and src.pixels.digest() == out.pixels.digest()
         and src.samples.digest() == out.samples.digest(),

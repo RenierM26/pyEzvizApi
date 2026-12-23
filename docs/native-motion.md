@@ -1,7 +1,7 @@
 # Automatic native motion recording
 
 Use this experimental Linux recorder on an **isolated, trusted LAN** to save
-verified HEVC video and mono 16 kHz AAC audio from one or [multiple provisioned cameras](#continuous-multi-camera-service).
+verified H.264 or HEVC video with mono 16 kHz AAC audio from one or [multiple provisioned cameras](#continuous-multi-camera-service).
 It requires no continuous RTSP stream. The camera must actually request native
 upload destinations. A motion indication alone cannot supply video.
 
@@ -14,7 +14,8 @@ admission, automatic capture, conversion or deletion.
 
 Use the [source example](../examples/native_motion.py) from a matching checkout.
 Install the SDK's `streaming` extra. PyAV's linked FFmpeg libraries must
-support HEVC and AAC. This recorder does not require the `ffmpeg` executable.
+support the camera's video codec and AAC. This recorder does not require
+the `ffmpeg` executable.
 Use a dedicated, unprivileged and resource-limited service account. Provide
 the [receiver prerequisites](native-upload.md#before-starting), including
 camera-specific routing to the local LBS/DAS service, direct HTTPS with a
@@ -457,8 +458,10 @@ all-day command. Retention cannot be turned on via TOML in this example.
   refused, not queued. Already closing work can finish after disconnect or stop.
 - Conversion runs off the server loop and uses the [offline worker's](native-recording.md)
   decoded picture, sample and timing checks before publishing. It preserves
-  gaps without re-encoding. H.264, other audio profiles and recordings without
-  a usable starting keyframe cannot be converted by this path.
+  gaps without re-encoding. Each recording selects H.264 or HEVC independently;
+  read `clip.info.verified_video_codec` for the verified format. The same
+  camera may change formats between clips, but not within a clip. Other audio
+  profiles and recordings without a usable starting keyframe are unsupported.
 
 ## SDK and storage
 
@@ -520,6 +523,10 @@ as protection against a hostile local writer. Unrelated files and LAN clips
 are not pruned. Use quotas and investigate crash leftovers privately.
 
 ## Evidence
+
+In a generated two-camera test the hub verified H.264 and HEVC uploads
+concurrently. A mislabeled set failed on one connection without blocking
+the other. The next clip succeeded on the same connection.
 
 The combined tests use generated credentials, TLS certificates and HEVC/AAC
 media on loopback. They exercise the command and independent state reports,

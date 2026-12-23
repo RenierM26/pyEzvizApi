@@ -1,7 +1,7 @@
 # Save a confirmed native recording offline
 
 Use this experimental Linux worker if a trusted receiver has **already saved
-and confirmed** a set of H.264 or HEVC video parts with AAC audio. It can
+and confirmed** a set of H.264 or HEVC video parts with optional AAC audio. It can
 check the parts without a key, verify conversion in memory, or write a private
 MP4. The worker selects the video codec for each recording. No camera model
 or per-camera codec setting is required.
@@ -16,7 +16,7 @@ MP4 retention automatically, use the [native motion recorder](native-motion.md).
 ## Check a recording before saving it
 
 Install the SDK's `streaming` extra (PyAV 19) for conversion. Use Linux with
-memfd and `/proc`. PyAV's FFmpeg libraries must support the input codec and AAC;
+memfd and `/proc`. PyAV's FFmpeg libraries must support the clip's codecs;
 conversion does not launch a system FFmpeg executable. Inspection alone
 requires neither PyAV nor FFmpeg.
 
@@ -45,14 +45,24 @@ def process_event(closed_set: Path, media_key: bytes, output: Path | None = None
 Both calls return `NativeRecordingInfo`. Inspection counts timestamps; it does
 not decode pictures. Its `verified_video_codec` and `verified_size` are `None`
 and `mp4_bytes` is zero. Successful conversion reports the verified codec
-(`"h264"` or `"hevc"`), dimensions and byte count, even without a destination. `video_span_seconds` is the first-to-last picture
-timestamp difference, not the playback duration. `audio_offset_seconds` uses
-the first picture as zero. `audio_gaps_seconds` lists excess intervals beyond
-a one-sample tolerance. No padding or gap repair is applied.
+(`"h264"` or `"hevc"`), dimensions and byte count, even without a destination.
+`video_span_seconds` is the first-to-last picture timestamp difference,
+not the playback duration.
+
+- For AAC, `verified_audio_sample_rate` (Hz) and `verified_audio_channels`
+  are set only after playback verification. Inspection alone leaves both
+  fields at `None`. `audio_offset_seconds` measures the first audio timestamp
+  relative to the first picture. `audio_gaps_seconds` reports excess intervals
+  beyond one sample at the recording's actual rate. No gaps are filled.
+- For video-only clips, `audio_blocks` is zero, `audio_gaps_seconds` is empty
+  and the offset and both verified audio fields are `None`. Use
+  `info.audio_offset_seconds is not None` before doing arithmetic on it.
+  Zero offset means the tracks start together, not that audio is absent.
 
 The worker rechecks the input during conversion. It copies compressed tracks
 without re-encoding and places the MP4 index at the front. Before publishing,
-it compares video codecs, decoded pixels, mono samples, dimensions and keyframes.
+it compares video codecs, decoded pixels, dimensions, keyframes and every
+decoded sample of each audio channel.
 The worker decodes the source once, copies packets in timestamp order without
 queuing the entire set, then independently decodes the resulting MP4.
 Every source access unit comes from complete, length-delimited PES packets;
@@ -107,9 +117,8 @@ container overhead. Allow additional memory for working copies and decoding.
   set the playback clock or prove decoded duration.
 - Each part has the same parsed 40-byte IMKH media description followed by
   complete length-delimited MPEG program-stream packets. The supported profile
-  is H.264 (AVC) or HEVC 4:2:0 and mono 16 kHz AAC-LC: a timed picture with
-  optional untimed continuations and one ADTS frame with a seven-byte header
-  per audio packet. The set begins with a program-stream pack; later parts may
+  is H.264 (AVC) or HEVC 4:2:0 with optional AAC-LC. Each part needs a timed
+  picture. The set begins with a program-stream pack; later parts may
   begin on a complete supported audio or video PES packet boundary. No prefix
   scanning, byte skipping or packet repair is performed. The first picture of
   the **set** must be a keyframe. Each timestamped video PES starts a new
@@ -120,8 +129,19 @@ container overhead. Allow additional memory for working copies and decoding.
   codec code. Video entries in program stream maps, when present, must agree.
   The recorder supports Annex B with a clear one-byte H.264 or two-byte HEVC
   NAL header. H.264 must supply an in-band sequence parameter set in its first
-  picture. PyAV must recognize both tracks and confirm the declared video
+  picture. PyAV must recognize the declared tracks and confirm the video
   codec. It is not enough to rename an input or change its header.
+- For AAC (IMKH code 0x2001), each part must contain timed audio. Each
+  audio packet carries one AAC-LC block of 1,024 samples with a seven-byte
+  ADTS header. All blocks must agree on one or two channels and one of the
+  13 standard rates: 7,350, 8,000, 11,025, 12,000, 16,000, 22,050, 24,000,
+  32,000, 44,100, 48,000, 64,000, 88,200 or 96,000 Hz. ADTS supplies
+  missing rate or channel hints, never overrides nonzero ones. The 3,200
+  timestamp limit per track still applies (about 68 s at 48 kHz).
+- For video only, the IMKH audio code, channels, bit depth, sample rate
+  and bitrate must all be zero, with no audio declared in the program
+  map or carried in audio packets. The worker never invents silence,
+  drops a declared audio track or treats an unsupported codec as muted.
 - The worker copies video to an `avc1` or `hvc1` MP4 track, respectively.
   A later clip can use a different codec or resolution on the same connection.
   The worker does not try other codecs after a failure or transcode video.
@@ -171,7 +191,7 @@ set, not a fresh trial or proof of automatic person-triggered recording.
 
 A separate four-part H80x set exposed a short audio edit: AAC starts 31 ms
 after video. A flat MP4 could trim the last decoded block to 528 instead of
-1,024 samples. For a positive offset shorter than one AAC block (64 ms),
+1,024 samples. For a positive offset shorter than one AAC block (64 ms at 16 kHz),
 the worker writes a fragmented MP4 with a delayed initialization header and
 explicit AAC-LC configuration. It copies the compressed audio without the
 validated ADTS wrappers. Other offsets retain the ordinary fast-start layout.
@@ -195,7 +215,9 @@ confirmed input's actual codec and framing before conversion. Native H.264
 conversion is covered by generated recordings, not a hardware capture.
 Tests include repeated parameter sets, short probes, partial video packets,
 different audio offsets and gaps, and two simulated cameras swapping codecs
-between clips. Other audio profiles remain unsupported.
+between clips. Generated tests also cover all 13 AAC-LC rates in mono and
+stereo, right-channel-only corruption and video-only clips for both codecs.
+This is not evidence that a particular camera uses those formats.
 
 No camera connection, cloud account, RTSP stream or plan lookup is needed
 to convert existing parts. This is not an upload listener, a subscription

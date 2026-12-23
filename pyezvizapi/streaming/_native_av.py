@@ -1,4 +1,4 @@
-"""Strict in-memory handling of confirmed inline H.264 or HEVC video and AAC audio."""
+"""Strict in-memory handling of confirmed inline H.264 or HEVC video with optional AAC."""
 
 from __future__ import annotations
 
@@ -25,15 +25,15 @@ from pyezvizapi.streaming.media.mpegps import (
     _mpeg_ps_packet_pts,
     _pes_payload_start,
 )
+from pyezvizapi.streaming.media.rtp import (
+    IDMX_AAC_SAMPLE_RATES,
+    IDMX_AAC_SAMPLES_PER_FRAME,
+)
 
 _FTYP = b"ftyp"
 CLOCK = 90_000
-RATE = 16_000
-BLOCK = 1024
-STEP = CLOCK * BLOCK // RATE
-# MPEG-4 AudioSpecificConfig for the only profile accepted by _aac:
-# AAC-LC (2), 16 kHz (index 8), mono (1), 1024 samples.
-_AAC_CONFIG = b"\x14\x08"
+BLOCK = IDMX_AAC_SAMPLES_PER_FRAME
+STEP = CLOCK * BLOCK // 16_000  # Legacy 16 kHz fixture clock; never a clip default.
 MAX_FRAMES = 3200
 # Protect each allocation independently of orientation or camera model.
 # FFmpeg also counts padding and codec alignment against max_pixels.
@@ -53,6 +53,25 @@ _MP4_OVERHEAD = 2 * 1024**2
 MAX_MP4 = MAX_SET + _MP4_OVERHEAD
 
 
+@dataclass(frozen=True, slots=True)
+class AudioFormat:
+    """One AAC-LC profile confirmed by every ADTS frame in a recording."""
+
+    rate: int
+    channels: int
+
+    @property
+    def step(self) -> Fraction:
+        return Fraction(CLOCK * BLOCK, self.rate)
+
+    @property
+    def config(self) -> bytes:
+        # AudioSpecificConfig: LC object type 2, rate index, channel layout,
+        # then three zero flags (1024-sample frames).
+        index = IDMX_AAC_SAMPLE_RATES.index(self.rate)
+        return ((2 << 11) | (index << 7) | (self.channels << 3)).to_bytes(2, "big")
+
+
 @dataclass
 class Timeline:
     """PES clocks in 90 kHz ticks. Packet positions reference the joined program stream."""
@@ -63,6 +82,12 @@ class Timeline:
     video_payloads: list[list[tuple[int, int]]] = field(default_factory=list)
     video_starts: list[int] = field(default_factory=list)
     video_codec: VideoCodec | None = None
+    audio_required: bool = True
+    audio_format: AudioFormat | None = None
+
+    @property
+    def origin(self) -> int:
+        return min(self.video[0], self.audio[0]) if self.audio else self.video[0]
 
 
 TimelineCode = Literal[
@@ -73,6 +98,7 @@ TimelineCode = Literal[
     "extra_track",
     "aac_short",
     "adts_header",
+    "audio_profile",
     "adts_length",
     "invalid_pts",
     "duplicate_pts",
@@ -99,22 +125,26 @@ class TimelineProgress:
         raise PyEzvizError(message)
 
 
-def _aac(data: bytes, start: int, end: int, progress: TimelineProgress) -> None:
-    # One MPEG AAC-LC, mono, 16 kHz, no CRC, one raw block per PES.
+def _aac(data: bytes, start: int, end: int, progress: TimelineProgress) -> AudioFormat:
+    # One AAC-LC frame, no CRC or program config element, one raw block per PES.
     if end - start <= 7:
         progress.reject("aac_short", "Short AAC frame")
     h = data[start : start + 7]
     size = ((h[3] & 3) << 11) | (h[4] << 3) | (h[5] >> 5)
+    index = (h[2] >> 2) & 15
+    channels = ((h[2] & 1) << 2) | (h[3] >> 6)
     if not (
         h[0] == 255
         and h[1] & 0xF7 == 0xF1
-        and h[2] & 0xFD == 0x60
-        and h[3] >> 6 == 1
+        and h[2] >> 6 == 1
+        and index < len(IDMX_AAC_SAMPLE_RATES)
+        and channels in (1, 2)
         and h[6] & 3 == 0
     ):
         progress.reject("adts_header", "Unsupported ADTS frame")
     if size != end - start:
         progress.reject("adts_length", "Unsupported ADTS frame")
+    return AudioFormat(IDMX_AAC_SAMPLE_RATES[index], channels)
 
 
 def _add(points: list[int], pts: int | None, progress: TimelineProgress) -> None:
@@ -128,7 +158,7 @@ def _add(points: list[int], pts: int | None, progress: TimelineProgress) -> None
     points.append(pts)
 
 
-def _check_video_map(packet: bytes, codec: VideoCodec, progress: TimelineProgress) -> None:
+def _check_stream_map(packet: bytes, time: Timeline, progress: TimelineProgress) -> None:
     """Walk explicit MPEG-PS map entries, never search inside media or descriptors."""
     # Six-byte header, two flag bytes, program descriptors, stream map, CRC.
     end = len(packet) - 4
@@ -140,7 +170,10 @@ def _check_video_map(packet: bytes, codec: VideoCodec, progress: TimelineProgres
         if i + 4 > end:
             progress.reject("packet_framing", "Invalid program stream map entry")
         kind, sid = packet[i], packet[i + 1]
-        if sid == 0xE0 and kind != (0x1B if codec == "h264" else 0x24):
+        if 0xC0 <= sid <= 0xDF and (not time.audio_required or sid != 0xC0 or kind != 0x0F):
+            progress.track = "audio"
+            progress.reject("audio_profile", "Conflicting program stream audio")
+        if sid == 0xE0 and kind != (0x1B if time.video_codec == "h264" else 0x24):
             progress.track = "video"
             progress.reject("video_codec", "Unsupported or changed media format")
         i += 4 + int.from_bytes(packet[i + 2 : i + 4], "big")
@@ -159,7 +192,7 @@ def _packet(
 ) -> None:
     sid = data[start + 3]
     if sid == 0xBC and time.video_codec is not None:
-        _check_video_map(data[start:end], time.video_codec, progress)
+        _check_stream_map(data[start:end], time, progress)
         return
     if sid not in (0xC0, 0xE0):
         if 0xC0 <= sid <= 0xEF:
@@ -171,7 +204,12 @@ def _packet(
         progress.reject("pes_payload", "Invalid PES payload")
     t = _mpeg_ps_packet_pts(data, start, end)
     if sid == 0xC0:
-        _aac(data, i, end, progress)
+        if not time.audio_required:
+            progress.reject("audio_profile", "Unexpected audio in video-only recording")
+        profile = _aac(data, i, end, progress)
+        if time.audio_format is not None and profile != time.audio_format:
+            progress.reject("audio_profile", "Changed audio profile")
+        time.audio_format = profile
         _add(time.audio, t, progress)
         time.payloads.append((base + i + 7, base + end))
     elif t is not None:
@@ -209,7 +247,7 @@ def _part(data: bytes, base: int, time: Timeline, budget: int, progress: Timelin
         start = end
     progress.packet = None
     progress.track = None
-    if len(time.video) == video or len(time.audio) == audio:
+    if len(time.video) == video or (time.audio_required and len(time.audio) == audio):
         if len(time.video) > video:
             progress.track = "audio"
         elif len(time.audio) > audio:
@@ -222,10 +260,12 @@ def timeline(
     parts: list[bytes],
     progress: TimelineProgress | None = None,
     video_codec: VideoCodec | None = None,
+    *,
+    audio_required: bool = True,
 ) -> Timeline:
     progress = progress or TimelineProgress()
     progress.code = None
-    time = Timeline(video_codec=video_codec)
+    time = Timeline(video_codec=video_codec, audio_required=audio_required)
     base = 0
     budget = MAX_PACKETS
     for index, data in enumerate(parts, 1):
@@ -242,7 +282,8 @@ def timeline(
                 progress.reject("video_codec", "Unsupported or changed media format")
         base += len(data)
     progress.part = None
-    if max(time.audio[-1], time.video[-1]) - min(time.audio[0], time.video[0]) > MAX_TICKS:
+    end = max(time.video[-1], time.audio[-1]) if time.audio else time.video[-1]
+    if end - time.origin > MAX_TICKS:
         progress.reject("span_limit", "Media span exceeds recording limit")
     return time
 
@@ -392,7 +433,10 @@ def _geometry(codec: Any, source: bool, recover: Callable[[], _Size] | None) -> 
 
 
 def _streams(
-    reader: Any, recover: Callable[[], _Size] | None = None, expected: VideoCodec | None = None
+    reader: Any,
+    recover: Callable[[], _Size] | None = None,
+    expected: VideoCodec | None = None,
+    audio_tracks: int = 1,
 ) -> tuple[Any, Any, _Size]:
     # Only refine the initial source probe. The muxer and the MP4 decoder
     # repeat these checks and must retain their own failure locations.
@@ -401,18 +445,22 @@ def _streams(
     if source:
         checking("source_tracks")
     require(
-        len(reader.streams) == 2 and len(reader.streams.audio) == len(reader.streams.video) == 1,
-        "Expected one audio and one video track",
+        len(reader.streams) == 1 + audio_tracks
+        and len(reader.streams.video) == 1
+        and len(reader.streams.audio) == audio_tracks,
+        "Expected one audio and one video track" if audio_tracks else "Expected only a video track",
     )
-    video, audio = reader.streams.video[0], reader.streams.audio[0]
+    video = reader.streams.video[0]
+    audio = reader.streams.audio[0] if audio_tracks else None
     message = "Unsupported codec or geometry"
     if source:
         checking("source_codec", "video")
     codec = video.codec_context.name
     require(codec in ("hevc", "h264") and (expected is None or codec == expected), message)
-    if source:
-        checking("source_codec", "audio")
-    require(audio.codec_context.name == "aac", message)
+    if audio is not None:
+        if source:
+            checking("source_codec", "audio")
+        require(audio.codec_context.name == "aac", message)
     return video, audio, _geometry(video.codec_context, source, recover)
 
 
@@ -428,10 +476,14 @@ def _source(clear: bytes, time: Timeline) -> _Decoded:
             if clear
             else None,
             time.video_codec if clear else None,
+            audio_required=time.audio_required if clear else True,
         )
         checking("source_close")
     checking("source_decode")
+    result.audio_format = time.audio_format
     for codec, units in zip((result.video_codec, "aac"), _units(clear, time), strict=True):
+        if codec == "aac" and not time.audio_required:
+            continue
         checking("source_decode", "audio" if codec == "aac" else "video")
         context = av.CodecContext.create(codec, "r")
         context.thread_count = 1
@@ -462,11 +514,15 @@ class _Source:
     frames: _Decoded
 
 
-def prepare(data: bytes | _Source, video_codec: VideoCodec | None = None) -> _Source:
+def prepare(data: bytes | _Source, declared: Timeline | None = None) -> _Source:
     """Share one validated source decode across packet copy and output verification."""
     if isinstance(data, _Source):
         return data
-    time = timeline([data], video_codec=video_codec)
+    time = timeline(
+        [data],
+        video_codec=declared.video_codec if declared is not None else None,
+        audio_required=declared.audio_required if declared is not None else True,
+    )
     return _Source(data, time, _source(data, time))
 
 
@@ -475,11 +531,14 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
     # The generic PS reader supplies codec parameters only. Its packet demuxer
     # can omit otherwise complete vendor PES units; it never owns source frames.
     with av.open(BytesIO(clear), format="mpeg", options=_INPUT_OPTIONS) as reader:
-        input_video, input_audio, size = _streams(reader, lambda: source.size, source.video_codec)
+        profile = time.audio_format
+        input_video, input_audio, size = _streams(
+            reader, lambda: source.size, source.video_codec, int(profile is not None)
+        )
         # A flat MP4 with a positive edit shorter than one AAC block can make
         # MOV readers discard the offset from the *last* frame. Delay the
         # fragmented header until both tracks have timestamps in that case.
-        short_edit = 0 < time.audio[0] - time.video[0] < STEP
+        short_edit = profile is not None and 0 < time.audio[0] - time.video[0] < profile.step
         options = {
             "movflags": (
                 "+empty_moov+delay_moov+frag_keyframe+default_base_moof"
@@ -497,15 +556,16 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
                 video.codec_context.width, video.codec_context.height = size
             video.time_base = Fraction(1, CLOCK)
             video.codec_context.codec_tag = "avc1" if source.video_codec == "h264" else "hvc1"
-            audio = writer.add_stream_from_template(input_audio)
-            audio.time_base = Fraction(1, RATE)
-            if short_edit:
-                # Fragmented output needs the codec config before its first
-                # fragment. Strip just the validated seven-byte ADTS headers.
-                audio.codec_context.extradata = _AAC_CONFIG
             video.metadata.clear()
-            audio.metadata.clear()
-            origin = min(time.video[0], time.audio[0])
+            audio = None
+            if profile is not None:
+                audio = writer.add_stream_from_template(input_audio)
+                audio.time_base = Fraction(1, profile.rate)
+                if short_edit:
+                    # Fragmented output needs the config before its first fragment.
+                    audio.codec_context.extradata = profile.config
+                audio.metadata.clear()
+            origin = time.origin
             keyframes = set(source.keyframes)
             # Both clocks are strictly increasing. A stable merge preserves the
             # video-first tie break without buffering every payload and Packet.
@@ -514,8 +574,10 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
                 packet.pts = packet.dts = stamp - origin
                 packet.time_base = Fraction(1, CLOCK)
                 if index is None:
+                    if profile is None or audio is None:
+                        raise PyEzvizError("Unexpected audio packet")
                     packet.stream = audio
-                    packet.duration = STEP
+                    packet.duration = round(profile.step)
                 else:
                     packet.stream = video
                     packet.duration = (
@@ -565,6 +627,7 @@ class _Decoded:
     pixel_work: int = 0
     probed_size: tuple[int, int] | None = None
     video_codec: VideoCodec | None = None
+    audio_format: AudioFormat | None = None
 
     @classmethod
     def from_probe(
@@ -572,8 +635,10 @@ class _Decoded:
         reader: Any,
         recover: Callable[[], _Size] | None = None,
         expected: VideoCodec | None = None,
+        *,
+        audio_required: bool = True,
     ) -> _Decoded:
-        video, _, size = _streams(reader, recover, expected)
+        video, _, size = _streams(reader, recover, expected, int(audio_required))
         return cls(probed_size=size, video_codec=video.codec_context.name)
 
     def accept(self, frame: Any) -> None:
@@ -584,16 +649,18 @@ class _Decoded:
         stamp = Fraction(pts) * frame.time_base
         if hasattr(frame, "samples"):
             if not (
-                len(self.audio) < MAX_FRAMES
-                and frame.sample_rate == RATE
+                self.audio_format is not None
+                and len(self.audio) < MAX_FRAMES
+                and frame.sample_rate == self.audio_format.rate
                 and frame.samples == BLOCK
-                and len(frame.layout.channels) == 1
+                and len(frame.layout.channels) == len(frame.planes) == self.audio_format.channels
                 and frame.format.name == "fltp"
             ):
                 checking("audio_format", "audio", len(self.audio))
                 raise PyEzvizError("Unexpected decoded AAC format")
             self.audio.append(stamp)
-            self.samples.update(memoryview(frame.planes[0])[: BLOCK * 4])
+            for channel in frame.planes:
+                self.samples.update(memoryview(channel)[: BLOCK * 4])
             return
         size = frame.width, frame.height
         fmt = getattr(frame, "format", None)
@@ -634,7 +701,15 @@ def _decode(data: bytes, fmt: str) -> _Decoded:
     av: Any = import_module("av")
 
     with av.open(BytesIO(data), format=fmt, options=_INPUT_OPTIONS) as reader:
-        result = _Decoded.from_probe(reader)
+        video_only = len(reader.streams) == len(reader.streams.video) == 1
+        result = _Decoded.from_probe(reader, audio_required=not video_only)
+        if reader.streams.audio:
+            audio = reader.streams.audio[0].codec_context
+            require(
+                audio.sample_rate in IDMX_AAC_SAMPLE_RATES and audio.channels in (1, 2),
+                "Unsupported MP4 audio",
+            )
+            result.audio_format = AudioFormat(audio.sample_rate, audio.channels)
         for stream in reader.streams:
             stream.codec_context.thread_count = 1
             stream.codec_context.options = {"err_detect": "explode", **_DECODE_OPTIONS}
@@ -649,7 +724,9 @@ def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int
     # The decoded units already match the clear PES clocks. Check those clocks
     # against the original per-part timeline before comparing the decoded MP4.
     require(
-        source.time.video == time.video and source.time.audio == time.audio,
+        source.time.video == time.video
+        and source.time.audio == time.audio
+        and source.time.audio_format == time.audio_format,
         "Source frames do not match packet clocks",
     )
     src = source.frames
@@ -657,7 +734,8 @@ def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int
     out = _decode(mp4, "mp4")
     checking("mp4_media")
     require(
-        len(src.audio) == len(out.audio)
+        src.audio_format == out.audio_format
+        and len(src.audio) == len(out.audio)
         and len(src.video) == len(out.video)
         and src.keyframes == out.keyframes
         and src.video_codec == out.video_codec
@@ -670,8 +748,12 @@ def verify(clear: bytes | _Source, mp4: bytes, time: Timeline) -> tuple[int, int
     offset = out.video[0] - src.video[0]
     require(
         all(b - a == offset for a, b in zip(src.video, out.video, strict=True))
-        and all(
-            abs((b - a) - offset) * RATE <= 1 for a, b in zip(src.audio, out.audio, strict=True)
+        and (
+            src.audio_format is None
+            or all(
+                abs((b - a) - offset) * src.audio_format.rate <= 1
+                for a, b in zip(src.audio, out.audio, strict=True)
+            )
         ),
         "MP4 altered the source timeline",
     )

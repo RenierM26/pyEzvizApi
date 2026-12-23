@@ -1,7 +1,7 @@
 # Automatic native motion recording
 
 Use this experimental Linux recorder on an **isolated, trusted LAN** to save
-verified H.264 or HEVC video with mono 16 kHz AAC audio from one or [multiple provisioned cameras](#continuous-multi-camera-service).
+verified H.264 or HEVC video with optional mono or stereo AAC-LC from one or [multiple provisioned cameras](#continuous-multi-camera-service).
 It requires no continuous RTSP stream. The camera must actually request native
 upload destinations. A motion indication alone cannot supply video.
 
@@ -14,7 +14,7 @@ admission, automatic capture, conversion or deletion.
 
 Use the [source example](../examples/native_motion.py) from a matching checkout.
 Install the SDK's `streaming` extra. PyAV's linked FFmpeg libraries must
-support the camera's video codec and AAC. This recorder does not require
+support the video codec and, when present, AAC. This recorder does not require
 the `ffmpeg` executable.
 Use a dedicated, unprivileged and resource-limited service account. Provide
 the [receiver prerequisites](native-upload.md#before-starting), including
@@ -460,8 +460,11 @@ all-day command. Retention cannot be turned on via TOML in this example.
   decoded picture, sample and timing checks before publishing. It preserves
   gaps without re-encoding. Each recording selects H.264 or HEVC independently;
   read `clip.info.verified_video_codec` for the verified format. The same
-  camera may change formats between clips, but not within a clip. Other audio
-  profiles and recordings without a usable starting keyframe are unsupported.
+  camera may change formats between clips, but not within a clip.
+  `clip.info.verified_audio_sample_rate` and `clip.info.verified_audio_channels`
+  describe decoded AAC-LC. For [video-only clips](native-recording.md)
+  both fields and the audio offset are `None`. Missing declared audio or a
+  missing starting keyframe still rejects the recording.
 
 ## SDK and storage
 

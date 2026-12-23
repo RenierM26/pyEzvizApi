@@ -8,9 +8,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 ### Added
 
 - Select H.264 or HEVC for each [native recording](docs/native-recording.md)
-  from its inline header, verify the declared format and copy the video with
-  mono 16 kHz AAC to MP4. Report `verified_video_codec` after both tracks
-  pass verification. No model selection or codec setting is needed.
+  from its inline header. Copy video with optional mono or stereo AAC-LC to
+  MP4 without transcoding. Report `verified_video_codec`, `verified_audio_sample_rate`
+  and `verified_audio_channels` after playback checks. For video-only clips
+  `audio_offset_seconds` is `None`; missing declared audio is still an error.
 - Bound the wait for [multi-camera shutdown](docs/native-motion.md#continuous-multi-camera-service)
   with `NativeRecordingHub.stop(timeout=...)`. Close camera connections before
   waiting for sealed clips. A timed-out caller can rejoin the same drain.
@@ -102,7 +103,7 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   Existing opt-in native/LAN recorders and the still example accept it. Keep
   picture-upload replies limited to `4103`, leave recording state untouched,
   and treat `cloudEnable` as an opaque integer rather than a boolean flag.
-- Automatically save verified H.264 or HEVC MP4s with AAC with opt-in [native motion recording](docs/native-motion.md).
+- Automatically save verified H.264 or HEVC MP4s with optional AAC using [native motion recording](docs/native-motion.md).
   Match motion before or after the video request or explicitly choose request-only
   capture. Add private count-based retention, completion callbacks, automatic
   rearming and a runnable Linux example. Verified segments can close on idle

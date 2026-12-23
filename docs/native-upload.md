@@ -3,7 +3,7 @@
 This experimental **Linux, trusted-LAN-only** API receives one camera's native
 recording parts. It is separate from [local motion clips](motion-clips.md),
 [alarm JPEG reception](selfhosted.md#receiving-original-alarm-pictures) and
-[offline H.264 or HEVC conversion with AAC](native-recording.md).
+[offline H.264 or HEVC conversion with optional AAC](native-recording.md).
 
 For **automatic capture and conversion**, see [native motion recording](native-motion.md).
 This page describes manual operation (`motion=None`). Only the explicit
@@ -270,6 +270,7 @@ not apply are `None`. No timestamps, identifiers or packet contents are included
 | `extra_track`, `missing_track` | Additional stream, or a part missing a required timed track. For a missing track, `track` names the absent one, or is `None` if both are absent. |
 | `aac_short`, `adts_header`, `adts_length` | Short audio frame, unsupported header, or declared length different from the payload size. |
 | `invalid_pts`, `duplicate_pts`, `backward_pts` | Missing or invalid presentation timestamp, or a timestamp equal to or earlier than the preceding one on that track. |
+| `audio_profile` | Conflicting audio format in IMKH, program map or ADTS; changed profile or unexpected audio in a video-only clip. |
 | `video_codec` | Program stream map conflicts with the declared video codec, or the first H.264 picture lacks its required parameter header. |
 | `video_continuation` | Untimed fragment with no preceding timed picture in this part. |
 | `packet_limit`, `timestamp_limit`, `span_limit` | Packet budget, per-track timestamp budget, or total media span exceeded. |
@@ -293,7 +294,7 @@ retain inputs, or change what the recorder accepts.
 | --- | --- |
 | `source_layout` | Preparing the joined stream before opening it. |
 | `source_open`, `source_close` | Opening the source reader or closing it after its header checks passed. |
-| `source_tracks` | Checking for exactly one video and one audio track, with no extra streams. |
+| `source_tracks` | Checking for one video track and exactly the declared audio track, if any. No extra streams. |
 | `source_codec` | Checking the codec named by `track`: declared H.264 or HEVC for video, AAC for audio. |
 | `source_size_unavailable` | A source dimension was missing and the first video picture did not supply usable parameters. |
 | `source_geometry` | Invalid picture dimensions or a known axis disagrees with the recovered size. |
@@ -373,7 +374,7 @@ and when there is no conversion detail. A timeline rejection is reported by
   the confirmation must match that canonical value exactly. Zero is not
   silently treated as missing.
 - Retention supports consistent H.264 or HEVC headers, not arbitrary formats.
-  The separate converter checks **H.264 or HEVC with mono 16 kHz AAC-LC**.
+  The separate converter checks **H.264 or HEVC with optional mono or stereo AAC-LC**.
   Retention alone does not prove that either track can be decoded.
 
 Process a retained set **outside the receiver event loop**, using the

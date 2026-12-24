@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import replace
 import json
+import socket
 import ssl
 import sys
 import threading
@@ -359,6 +360,69 @@ def test_rejection_of_unregistered_source_and_misrouted_identity(cameras, contex
             assert hub.native_failure_counts(SERIAL) == {"query": 1}
             assert not hub.native_failure_counts(SECOND)
             assert not any(hub.native_upload_status(s).active for s in hub.subserials)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "fixed",
+    [("video",), ("das", "picture"), ("video", "picture")],
+    ids=["video", "das-picture", "video-picture"],
+)
+def test_automatic_listeners_do_not_claim_fixed_ports(cameras, contexts, monkeypatch, fixed):
+    _, server = contexts
+    policy = DevicePolicy(
+        DeviceCategory.CAMERA, {Cap.RECEIVE_NATIVE_RECORDINGS, Cap.RECEIVE_ALARM_PICTURES}
+    )
+    camera = replace(cameras[0], policy=policy, image_password=person.photo.PASSWORD)
+    start_server = asyncio.start_server
+
+    async def run():
+        with ExitStack() as stack:
+            # Keep real loopback sockets bound; never race to reclaim a released port.
+            ports = {}
+            available = {}
+            for service in fixed:
+                sock = stack.enter_context(socket.socket())
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind((HOST, 0))
+                ports[service] = sock.getsockname()[1]
+                available[ports[service]] = sock
+
+            async def allocate(callback, host, port, **kwargs):
+                # Model the kernel choosing a not-yet-reserved fixed port for bind(0).
+                if port == 0 and available:
+                    port = next(iter(available))
+                if port in available:
+                    return await start_server(callback, sock=available.pop(port), **kwargs)
+                return await start_server(callback, host, port, **kwargs)
+
+            monkeypatch.setattr(asyncio, "start_server", allocate)
+            pictures = AlarmPictureListener(
+                hostname=person.photo.HOST,
+                ssl_context=server,
+                port=ports.get("picture", 0),
+                on_picture=lambda _: None,
+            )
+            hub = hub_for(
+                server,
+                [camera],
+                das_port=ports.get("das", 0),
+                http_port=ports.get("video", 0),
+                alarm_pictures=pictures,
+            )
+            await hub.start()
+            try:
+                actual = dict(
+                    lbs=hub.lbs_port,
+                    das=hub.das_port,
+                    video=hub.http_port,
+                    picture=hub.picture_port,
+                )
+                assert ports.items() <= actual.items()
+                assert all(actual.values()) and len(set(actual.values())) == len(actual)
+            finally:
+                await hub.stop()
 
     asyncio.run(run())
 

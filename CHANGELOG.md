@@ -235,6 +235,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Prevent intermittent “address already in use” errors when a
+  [native recording hub](docs/native-motion.md#multi-camera-python-api) mixes
+  fixed and automatically assigned listener ports.
 - Restore cloud live-stream setup for `apirus.ezvizru.com` and `api.ezvizru.com`
   when EZVIZ omits `authAddr` or returns a null value. An address supplied by
   EZVIZ still takes precedence.

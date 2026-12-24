@@ -362,14 +362,20 @@ class NativeRecordingHub:
                 return
             await receiver.serve(service, reader, writer)
 
+        # Automatic ports must be exclusive even before listen(). Keep asyncio's
+        # usual address reuse policy for restarting on a configured port.
+        reuse_address = None if port else False
         if service in ("lbs", "das"):
-            return await asyncio.start_server(route, self._host, port, start_serving=False)
+            return await asyncio.start_server(
+                route, self._host, port, start_serving=False, reuse_address=reuse_address
+            )
         tls = self._pictures.ssl_context if service == "picture" and self._pictures else self._tls
         return await asyncio.start_server(
             route,
             self._host,
             port,
             start_serving=False,
+            reuse_address=reuse_address,
             ssl=tls,
             ssl_handshake_timeout=HEADER_TIMEOUT,
             ssl_shutdown_timeout=2.0,
@@ -386,7 +392,8 @@ class NativeRecordingHub:
             generation = object()
             slots = asyncio.Semaphore(self._max_conversions)
             try:
-                for service, port in self._ports.items():
+                # Reserve every fixed port before bind(0) can claim one of them.
+                for service, port in sorted(self._ports.items(), key=lambda item: item[1] == 0):
                     self._listeners[service] = await self._bind(service, port, generation)
                 for receiver in self._cameras.values():
                     receiver.activate(self._listeners["video"], self.das_port, slots)

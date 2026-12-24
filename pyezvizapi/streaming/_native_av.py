@@ -691,6 +691,28 @@ def prepare(data: bytes | _Source, declared: Timeline | None = None) -> _Source:
     return _Source(data, time, _source(data, time))
 
 
+def _hevc_entry(clear: bytes, time: Timeline) -> str:
+    """hvc1 discards in-band parameters. Keep replacements when they occur."""
+    initial: dict[int, bytes] = {}
+    marker = b"\x00\x00\x01"
+    for _, index, unit in _units(clear, time)[0]:
+        pos = unit.find(marker)
+        while pos != -1:
+            start = pos + len(marker)
+            pos = unit.find(marker, start)
+            end = len(unit) if pos == -1 else pos
+            if start + 2 > end:
+                continue
+            kind = (unit[start] >> 1) & 63
+            if kind in (32, 33, 34):
+                parameter = unit[start:end].rstrip(b"\x00")
+                if index == 0 and kind not in initial:
+                    initial[kind] = parameter
+                elif initial.get(kind) != parameter:
+                    return "hev1"
+    return "hvc1"
+
+
 def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) -> None:
     av: Any = import_module("av")
     # The generic PS reader supplies codec parameters only. Its packet demuxer
@@ -720,7 +742,9 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
             if not video.codec_context.width or not video.codec_context.height:
                 video.codec_context.width, video.codec_context.height = size
             video.time_base = Fraction(1, CLOCK)
-            video.codec_context.codec_tag = "avc1" if source.video_codec == "h264" else "hvc1"
+            video.codec_context.codec_tag = (
+                "avc1" if source.video_codec == "h264" else _hevc_entry(clear, time)
+            )
             video.metadata.clear()
             audio = None
             if profile is not None:

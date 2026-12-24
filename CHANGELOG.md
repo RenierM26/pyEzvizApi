@@ -241,6 +241,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Preserve repeated HEVC parameter sets after large pictures in confirmed
   [native recordings](docs/native-recording.md), including pictures split
   across multiple PES packets.
+- Keep changing HEVC parameter sets in [native MP4 recordings](docs/native-recording.md)
+  instead of losing the replacement headers during packet copy. Unchanged
+  sets keep the usual `hvc1` track.
 - Allow a progressing native upload to exceed six seconds only after ticket
   admission. Keep six-second idle and pre-admission limits, cap the request at
   20 seconds and never extend the original window. Preserve the last AAC block

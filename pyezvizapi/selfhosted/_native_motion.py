@@ -123,6 +123,7 @@ class NativeMotionConfig:
     save_before_gap: bool = False
     on_clip: Callable[[NativeMotionClip], None] | None = field(default=None, repr=False)
     on_error: Callable[[str], None] | None = field(default=None, repr=False)
+    on_coverage_warning: Callable[[str], None] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         validate_event_types(self.event_types)
@@ -488,6 +489,10 @@ class MotionCoordinator:
                 self.hint = None
                 self._hint_type = "motion"
         self.capture.activity()
+
+    def coverage_warning(self, reason: str) -> None:
+        """A refused request, not evidence that a particular clip lost a part."""
+        _notify(self.config.on_coverage_warning, reason)
 
     def error(
         self,

@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Opt into [persistent alarm retries](docs/selfhosted.md#durable-alarm-delivery)
+  for self-hosted camera reports. Monitor refused native uploads and
+  confirmations with `on_coverage_warning`, independently of clip playback.
 - Optionally [save verified footage before a forward gap](docs/native-motion.md#saving-footage-before-a-gap)
   in rolling native recordings. `save_before_gap` defaults to off. The partial
   MP4 is marked `gap_prefix`; the original continuity rejection still fires.

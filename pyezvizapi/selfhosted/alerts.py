@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
@@ -36,14 +36,22 @@ class Alarm:
     timestamp: datetime
 
 
+@contextmanager
+def _directory_fd(directory: Path) -> Iterator[int]:
+    fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def _open(stack: ExitStack, directory: Path, serial: str) -> sqlite3.Connection:
     """Run exclusively on the storage worker. Require trusted private parents."""
     if os.name != "posix" or not directory.is_absolute() or directory.resolve() != directory:
         raise ValueError("Expected an absolute private POSIX directory")
     import fcntl  # noqa: PLC0415 - optional POSIX feature
 
-    fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
-    stack.callback(os.close, fd)
+    fd = stack.enter_context(_directory_fd(directory))
     info = os.fstat(fd)
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise PermissionError("Expected an owner-only alarm directory")
@@ -150,9 +158,15 @@ class AlarmOutbox:
     async def _close(self) -> None:
         try:
             # Close after all queued writes on the same SQLite worker.
-            await self._submit(self._stack.close)
+            close = self._submit(self._stack.close)
         finally:
             self._storage.shutdown(wait=False)
+        # Cancellation must not remove a queued close and strand the directory lock.
+        try:
+            await asyncio.shield(close)
+        except asyncio.CancelledError:
+            await asyncio.shield(close)
+            raise
 
     async def __aexit__(self, *exc: object) -> None:
         self._active = False

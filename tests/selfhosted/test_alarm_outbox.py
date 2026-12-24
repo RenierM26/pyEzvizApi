@@ -9,6 +9,7 @@ from dataclasses import replace
 import json
 import os
 import sys
+import threading
 
 import pytest
 
@@ -140,6 +141,44 @@ def test_lost_ack_restart_and_replay(tmp_path):
     assert calls[0].key not in repr(calls)
     for f in tmp_path.iterdir():
         assert not f.stat().st_mode & 0o077 and SERIAL.encode() not in f.read_bytes()
+
+
+def test_cancelled_close_releases_lock_for_replay(tmp_path, monkeypatch):
+    async def run():
+        box = AlarmOutbox(tmp_path, SERIAL, accepted)
+        queued = asyncio.Event()
+        release = threading.Event()
+        submit = box._submit
+
+        def observe(fn, *args):
+            if fn == box._stack.close:
+                # Keep the single SQLite worker busy until cancellation arrives.
+                submit(release.wait, 5)
+                queued.set()
+            return submit(fn, *args)
+
+        monkeypatch.setattr(box, "_submit", observe)
+
+        async def record():
+            async with box:
+                box.on_event(EVENT)
+
+        task = asyncio.create_task(record())
+        try:
+            await asyncio.wait_for(queued.wait(), 5)
+            task.cancel()
+            await asyncio.sleep(0)  # Deliver cancellation before releasing the worker.
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert box.counts() == {"committed": 1}
+        async with AlarmOutbox(tmp_path, SERIAL, accepted) as reopened:
+            await wait_for(reopened, 1)
+            assert reopened.counts() == {"acknowledged": 1}
+
+    asyncio.run(run())
 
 
 def test_bounded_backlog_and_drain_without_ack(tmp_path):

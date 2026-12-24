@@ -38,6 +38,7 @@ certificate = "/path/to/server-chain.pem"
 private_key = "/path/to/private-server-key.pem"
 directory = "/path/to/private-clips"
 keep = 20
+max_part_bytes = 4194304  # optional, 4 MiB per part by default
 max_set_bytes = 67108864  # optional, 64 MiB by default
 trigger = "motion"
 event_types = ["motion"]
@@ -46,9 +47,10 @@ idle_seconds = 10
 finish_policy = "on_idle"  # example default; "bounded" for a short trial
 ```
 
-Set `max_set_bytes` at the TOML root or pass it to `NativeRecordingServer`
+Set `max_part_bytes` (positive integer, maximum 16 MiB) and `max_set_bytes`
+at the TOML root or pass them to `NativeRecordingServer`
 in Python. The [per-set budget](native-upload.md#one-explicit-receive-window) covers
-up to 20 native parts of at most 4 MiB each. It accepts positive integers
+up to 20 native parts. It accepts positive integers
 through 83,886,080 bytes (80 MiB). Use `16777216` for the former 16 MiB
 budget. Allow space for staging, optional diagnostic files and retained
 MP4s, plus memory for conversion. This is not a disk or process memory limit.
@@ -198,7 +200,8 @@ keep = 10
   As in the single-camera example, C1C renewal is the default here. Set
   `c1c_ecdh = false` only on a camera using classic authentication.
 - Each camera gets its own existing 0700 directory, media key, callbacks,
-  event selection, session and retention count. Set `max_set_bytes`, trigger
+  event selection, session and retention count. Set `max_part_bytes`,
+  `max_set_bytes`, trigger
   and timing options within its table. Plan for simultaneous staging and
   retained MP4s across **all** cameras. `max_conversions` limits concurrent
   MP4 conversions after sealing, not concurrent uploads or total disk usage.

@@ -96,10 +96,18 @@ async def receive_one(
 The optional `max_set_bytes` keyword on `NativeRecordingServer` limits the
 combined size of the native objects in **each** manual or automatic window.
 The default is **64 MiB** (67,108,864 bytes). Supply a positive integer up to
-80 MiB (20 × 4 MiB); for the previous budget use `max_set_bytes=16 * 1024**2`.
+80 MiB; for the previous budget use `max_set_bytes=16 * 1024**2`.
 This includes each inline header, not multipart framing or the manifest.
 Committed objects and concurrent writes share the same budget. Neither the
-camera nor the manifest can increase it. Use the same value when opening a
+camera nor the manifest can increase it.
+
+Set `max_part_bytes` separately if a camera needs larger individual objects
+(default **4 MiB**, positive integer up to 16 MiB, including the inline header).
+For example, use `max_part_bytes=10 * 1024**2` for a camera sending 9 MiB parts.
+This does not raise the set budget, grant more slots or extend any deadline.
+Each admitted request can buffer a form of up to this limit plus 8 KiB,
+in addition to working copies, staged files and conversion memory. Budget
+for concurrent requests across cameras. Use the same limits when opening a
 retained set with the [offline worker](native-recording.md#receiver-handoff).
 
 Port 443 may require an operator-managed service permission. Do not run the
@@ -207,7 +215,7 @@ To see **how far above the form limit** a declared length was, read
 `server.native_http_oversize_counts()` or
 `hub.native_http_oversize_counts(serial)`. These cumulative, saturating counts
 subdivide `too_large`; do **not** add them to the HTTP total. Each key is a
-range of **excess bytes above 4 MiB + 8 KiB**, with the upper endpoint included:
+range of **excess bytes above the part limit + 8 KiB**, with the upper endpoint included:
 `up_to_8_kib`, `over_8_to_64_kib`, `over_64_to_256_kib`,
 `over_256_kib_to_1_mib` or `over_1_mib`. The body has not been read and no
 ticket has been identified. This does not measure the actual video size or
@@ -217,7 +225,7 @@ A pre-ticket refusal does not consume a ticket or restart quiet time. A
 still-valid ticket can be retried with a compliant form. Without a retry,
 an already confirmed sequence can finish on idle, so a playable clip is not
 evidence that every intended part arrived. In contrast, a form that passes
-the length check but contains an object over 4 MiB fails **after admission**
+the length check but exceeds the object limit fails **after admission**
 at `multipart` and aborts the automatic set. Neither limit is extended.
 
 ### HTTP window refusals
@@ -374,7 +382,7 @@ order. It is `None` for other failures or when disabled.
   step; if the measurement cannot be made, both steps are `None`.
 
 The recorder checks only the two confirmed objects at the rejected join
-(up to 4 MiB each) on its sealing worker. It checks file integrity and
+(within the part limit) on its sealing worker. It checks file integrity and
 parses packet headers under a shared packet budget. It does not decrypt,
 decode, repair timestamps, publish a clip, or save media for this check.
 No absolute timestamps, packet bytes or identities are returned.
@@ -502,8 +510,8 @@ and when there is no conversion detail. A timeline rejection is reported by
   staging and confirmation. Overlapping grants never extend a ticket. A reply
   cannot be replayed after any of its video destinations expires.
 - Each active window allows four live grants, seven video slots per grant,
-  twenty video slots, 4 MiB per object and the configured set budget (64 MiB
-  by default). Replies stop at an hour boundary. The idle policy also shortens
+  twenty video slots and the configured object and set limits (4 MiB and
+  64 MiB by default). Replies stop at an hour boundary. The idle policy also shortens
   the last grant to fit the remaining slots; it never adds a 21st active slot.
   Without segmentation there are at most four grants per set. In
   [rolling mode](native-motion.md#rolling-recordings), fully confirmed grants

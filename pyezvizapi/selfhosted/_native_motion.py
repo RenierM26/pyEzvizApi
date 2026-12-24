@@ -221,8 +221,9 @@ class _NativeStore(ClipDirectory):
         stamp: datetime,
         progress: _MediaProgress,
         max_set_bytes: int,
+        max_part_bytes: int,
     ) -> tuple[Path, NativeRecordingInfo]:
-        info, mp4 = _verified_mp4(source, key, max_set_bytes, progress)
+        info, mp4 = _verified_mp4(source, key, max_set_bytes, progress, max_part_bytes)
         self.check_directory()
         name, older = self._next(stamp.strftime("%Y%m%dT%H%M%SZ-"))
         publish_at(self._fd, name, mp4)
@@ -413,6 +414,7 @@ class Capture:
                     self.requested_at,
                     self.progress,
                     self.window.max_set_bytes,
+                    self.window.max_part_bytes,
                 )
             return NativeMotionClip(
                 path,

@@ -11,10 +11,12 @@ from typing import Literal
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming import _native_av as av
 from pyezvizapi.streaming._native_parts import (
+    DEFAULT_MAX_PART_BYTES,
     DEFAULT_MAX_SET_BYTES,
     VideoCodec,
     publish,
     read_parts,
+    validate_max_part_bytes,
     validate_max_set_bytes,
 )
 
@@ -71,13 +73,20 @@ class _MediaProgress:
 
 
 def _load(
-    source: Path, progress: _MediaProgress, max_set_bytes: int
+    source: Path,
+    progress: _MediaProgress,
+    max_set_bytes: int,
+    max_part_bytes: int = DEFAULT_MAX_PART_BYTES,
 ) -> tuple[list[bytes], av.Timeline]:
+    validate_max_part_bytes(max_part_bytes)
     validate_max_set_bytes(max_set_bytes)
     if not sys.platform.startswith("linux"):
         raise PyEzvizError("Native recording currently requires Linux")
     try:
-        parts, header = read_parts(source, max_set_bytes)
+        if max_part_bytes == DEFAULT_MAX_PART_BYTES:
+            parts, header = read_parts(source, max_set_bytes)
+        else:
+            parts, header = read_parts(source, max_set_bytes, max_part_bytes)
         progress.stage = "timeline"
         time = av.timeline(
             parts,
@@ -97,16 +106,20 @@ def _load(
 
 
 def inspect_native_recording(
-    source: Path, *, max_set_bytes: int = DEFAULT_MAX_SET_BYTES
+    source: Path,
+    *,
+    max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
+    max_part_bytes: int = DEFAULT_MAX_PART_BYTES,
 ) -> NativeRecordingInfo:
     """Validate an owner-private, sealed manifest and packet layout without a key.
 
     No decoding or output occurs. Counts are timestamps, not verified pictures.
     The local receiver must already have confirmed the reports; hashes in a
     manifest do not authenticate an arbitrary producer.
+    max_part_bytes limits each part (default 4 MiB, maximum 16 MiB).
     max_set_bytes limits all native parts together (64 MiB by default).
     """
-    parts, time = _load(source, _MediaProgress(), max_set_bytes)
+    parts, time = _load(source, _MediaProgress(), max_set_bytes, max_part_bytes)
     return _info(len(parts), time)
 
 
@@ -115,12 +128,13 @@ def _verified_mp4(
     media_key: str | bytes,
     max_set_bytes: int,
     progress: _MediaProgress | None = None,
+    max_part_bytes: int = DEFAULT_MAX_PART_BYTES,
 ) -> tuple[NativeRecordingInfo, bytes]:
     """Shared in-memory conversion. Only the caller owns publication and retention."""
     progress = progress or _MediaProgress()
     progress.stage = "manifest"
     progress.conversion = av.ConversionProgress()
-    parts, time = _load(source, progress, max_set_bytes)
+    parts, time = _load(source, progress, max_set_bytes, max_part_bytes)
     count = len(parts)
     raw = b"".join(parts)
     del parts
@@ -155,13 +169,14 @@ def record_native_clip(
     media_key: str | bytes,
     destination: Path | None = None,
     max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
+    max_part_bytes: int = DEFAULT_MAX_PART_BYTES,
 ) -> NativeRecordingInfo:
     """Verify an ordered native H.264 or HEVC clip with optional AAC, optionally saving a clear MP4.
 
     This synchronous operation belongs in a bounded offline worker after the
     receiver closes the set. The default is a memory-only check. Supply a new
     .mp4 name in a separate owner-only directory to publish without overwrite.
-    Use the receiver's max_set_bytes for non-default sets (default 64 MiB).
+    Use the receiver's max_set_bytes and max_part_bytes (default 64 and 4 MiB).
     Timing gaps are preserved; this does not certify the entire event was captured.
     """
     if destination is not None:
@@ -170,7 +185,7 @@ def record_native_clip(
                 raise PyEzvizError("Keep the recording output separate from the receiver set")
         except OSError:
             raise PyEzvizError("Cannot verify the output directory") from None
-    info, mp4 = _verified_mp4(source, media_key, max_set_bytes)
+    info, mp4 = _verified_mp4(source, media_key, max_set_bytes, max_part_bytes=max_part_bytes)
     if destination is not None:
         try:
             publish(destination, mp4)

@@ -10,6 +10,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 - Optionally [save verified footage before a forward gap](docs/native-motion.md#saving-footage-before-a-gap)
   in rolling native recordings. `save_before_gap` defaults to off. The partial
   MP4 is marked `gap_prefix`; the original continuity rejection still fires.
+- Set [native video part limits](docs/native-upload.md#one-explicit-receive-window)
+  per camera with `max_part_bytes` (4 MiB by default, up to 16 MiB).
+  Larger parts still share the existing set budget and playback checks.
 - Locate native source decoding failures during setup, packet preparation,
   decoding or flush. Report how many frames the affected track had already
   accepted without retaining media or returning decoder messages.

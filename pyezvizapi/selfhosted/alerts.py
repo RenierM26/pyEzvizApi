@@ -37,21 +37,21 @@ class Alarm:
 
 
 @contextmanager
-def _directory_fd(directory: Path) -> Iterator[int]:
+def _locked_directory(directory: Path) -> Iterator[None]:
+    """Keep the directory locked until after the SQLite connection closes."""
+    if os.name != "posix" or not directory.is_absolute() or directory.resolve() != directory:
+        raise ValueError("Expected an absolute private POSIX directory")
     fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        yield fd
+        _prepare_directory(directory, fd)
+        yield
     finally:
         os.close(fd)
 
 
-def _open(stack: ExitStack, directory: Path, serial: str) -> sqlite3.Connection:
-    """Run exclusively on the storage worker. Require trusted private parents."""
-    if os.name != "posix" or not directory.is_absolute() or directory.resolve() != directory:
-        raise ValueError("Expected an absolute private POSIX directory")
+def _prepare_directory(directory: Path, fd: int) -> None:
     import fcntl  # noqa: PLC0415 - optional POSIX feature
 
-    fd = stack.enter_context(_directory_fd(directory))
     info = os.fstat(fd)
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise PermissionError("Expected an owner-only alarm directory")
@@ -74,6 +74,11 @@ def _open(stack: ExitStack, directory: Path, serial: str) -> sqlite3.Connection:
     if not names:
         os.close(os.open(_DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd))
         os.fsync(fd)
+
+
+def _open(stack: ExitStack, directory: Path, serial: str) -> sqlite3.Connection:
+    """Run exclusively on the storage worker. Require trusted private parents."""
+    stack.enter_context(_locked_directory(directory))
     db = sqlite3.connect(directory / _DB, timeout=1)
     stack.callback(db.close)
     db.execute("PRAGMA synchronous=FULL")

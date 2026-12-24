@@ -1689,6 +1689,64 @@ def test_get_vtdu_token_v2_derives_auth_addr_when_service_returns_null(
     assert calls[0]["url"] == "https://euauth.ezvizlife.com/vtdutoken2"
     assert client.export_token()["service_urls"]["authAddr"] == "https://null"
 
+@pytest.mark.parametrize(
+    ("api_url", "service_urls", "expected_host"),
+    [
+        ("apirus.ezvizru.com", {}, "rusauth.ezvizru.com"),
+        ("api.ezvizru.com", {"authAddr": None}, "rusauth.ezvizru.com"),
+        ("https://APIRUS.ezvizru.com/", {"authAddr": "https://null"}, "rusauth.ezvizru.com"),
+        ("apirus.ezvizru.com", {"authAddr": "auth.example.test"}, "auth.example.test"),
+    ],
+)
+def test_vtdu_russian_fallback_after_service_refresh(
+    monkeypatch, api_url, service_urls, expected_host
+) -> None:
+    session_id = _jwt({"s": "sign-value"})
+    client = EzvizClient(
+        token={"session_id": session_id, "api_url": api_url, "service_urls": {"authAddr": None}},
+        timeout=1,
+    )
+    calls: list[str | tuple[str, str]] = []
+
+    def refresh():
+        calls.append("refresh")
+        return service_urls
+
+    def request(method, url, **kwargs):
+        calls.append((method, url))
+        assert kwargs["params"] == {"ssid": session_id, "sign": "sign-value"}
+        assert kwargs["retry_401"] is False
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"retcode": 0, "tokens": ["token-1"]}'  # noqa: SLF001
+        return response
+
+    monkeypatch.setattr(client, "get_service_urls", refresh)
+    monkeypatch.setattr(client, "_http_request", request)
+
+    assert get_vtdu_token_v2(client)["tokens"] == ["token-1"]
+    assert calls == ["refresh", ("GET", f"https://{expected_host}/vtdutoken2")]
+    assert client.export_token()["service_urls"] == service_urls
+
+
+@pytest.mark.parametrize(
+    "api_url",
+    [
+        "other.ezvizru.com",
+        "apirus.ezvizru.com.example.test",
+        "https://user@apirus.ezvizru.com",
+        "https://api.ezvizru.com/path",
+    ],
+)
+def test_vtdu_does_not_guess_russian_auth_host(monkeypatch, api_url) -> None:
+    client = EzvizClient(token={"session_id": _jwt({"s": "sign-value"}), "api_url": api_url})
+    monkeypatch.setattr(client, "get_service_urls", lambda: {})
+    monkeypatch.setattr(client, "_http_request", lambda *a, **kw: pytest.fail("unexpected request"))
+
+    with pytest.raises(PyEzvizError, match="Missing authAddr in service URLs"):
+        get_vtdu_token_v2(client)
+
+
 def test_get_vtdu_token_v2_does_not_relogin_after_non_auth_error(monkeypatch) -> None:
     client = _client()
     login_calls = 0

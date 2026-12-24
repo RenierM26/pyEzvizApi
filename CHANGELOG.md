@@ -7,6 +7,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Opt into [persistent alarm retries](docs/selfhosted.md#durable-alarm-delivery)
+  for self-hosted camera reports. Monitor refused native uploads and
+  confirmations with `on_coverage_warning`, independently of clip playback.
 - Optionally [save verified footage before a forward gap](docs/native-motion.md#saving-footage-before-a-gap)
   in rolling native recordings. `save_before_gap` defaults to off. The partial
   MP4 is marked `gap_prefix`; the original continuity rejection still fires.
@@ -232,12 +235,18 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Preserve H.264 and HEVC pictures when a start code or NAL header spans
+  multiple PES packets in a [native recording](docs/native-recording.md).
+  Use the verified AAC sample rate if the program stream probe omits it.
 - Give [automatic native recordings](docs/native-motion.md) up to four
   seconds after the 55-second admission cutoff to finish pending uploads
   and receive confirmations. The 60-second expiry is unchanged.
 - Preserve repeated HEVC parameter sets after large pictures in confirmed
   [native recordings](docs/native-recording.md), including pictures split
   across multiple PES packets.
+- Keep changing HEVC parameter sets in [native MP4 recordings](docs/native-recording.md)
+  instead of losing the replacement headers during packet copy. Unchanged
+  sets keep the usual `hvc1` track.
 - Allow a progressing native upload to exceed six seconds only after ticket
   admission. Keep six-second idle and pre-admission limits, cap the request at
   20 seconds and never extend the original window. Preserve the last AAC block

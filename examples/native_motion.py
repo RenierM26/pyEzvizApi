@@ -160,6 +160,17 @@ def _motion(
     retain_media: bool = False,
     prefix: str = "",
 ) -> NativeMotionConfig:
+    warnings: dict[str, int] = {}
+
+    def uncertain(reason: str) -> None:
+        count = warnings[reason] = warnings.get(reason, 0) + 1
+        if not count & (count - 1):
+            print(
+                f"{prefix}Recording coverage uncertain: {reason} ({count} refusals).",
+                file=sys.stderr,
+                flush=True,
+            )
+
     motion = NativeMotionConfig(
         directory=Path(data["directory"]),
         media_key=data["media_key"],
@@ -174,6 +185,7 @@ def _motion(
         match_seconds=data.get("match_seconds", 30),
         on_clip=completed if not prefix else partial(completed, prefix=prefix),
         on_error=error,
+        on_coverage_warning=uncertain,
     )
     motion.check_environment()
     return motion

@@ -143,7 +143,11 @@ container overhead. Allow additional memory for working copies and decoding.
   and bitrate must all be zero, with no audio declared in the program
   map or carried in audio packets. The worker never invents silence,
   drops a declared audio track or treats an unsupported codec as muted.
-- The worker copies video to an `avc1` or `hvc1` MP4 track, respectively.
+- The worker copies H.264 to an `avc1` MP4 track and normally uses `hvc1` for
+  HEVC. When a new or changed HEVC parameter set (VPS, SPS or PPS) appears,
+  it uses `hev1` to retain those headers with the pictures that need them.
+  Players limited to `hvc1` may not support these files. The decoded output
+  must still match the source, and resolution changes within a clip still fail.
   A later clip can use a different codec or resolution on the same connection.
   The worker does not try other codecs after a failure or transcode video.
 - Track timestamps must increase within 101 seconds, up to 3,200 points per

@@ -414,6 +414,8 @@ class NativeRecordingServer(SelfHostedServer):
     def _record_failure(self, stage: str) -> None:
         if stage in _FAILURE_STAGES:
             self._failures[stage] = min(self._failures.get(stage, 0) + 1, 2**31 - 1)
+            if self._motion and stage in ("confirmation", "ticket"):
+                self._motion.coverage_warning(stage)
 
     def _record_request(self, code: str) -> None:
         if code in _REQUEST_CODES:
@@ -479,6 +481,8 @@ class NativeRecordingServer(SelfHostedServer):
         counts = self._http_oversizes
         counts[band] = min(counts.get(band, 0) + 1, 2**31 - 1)
         self._http_sizes["too_large"] = min(self._http_sizes.get("too_large", 0) + 1, 2**31 - 1)
+        if self._motion:
+            self._motion.coverage_warning("too_large")
 
     def native_set_failure(self) -> NativeSetFailure | None:
         """Read inside on_error. Cleared on the next automatic clip or unrelated error."""
@@ -826,6 +830,8 @@ class NativeRecordingServer(SelfHostedServer):
                 self._http_sizes["too_short"] = min(
                     self._http_sizes.get("too_short", 0) + 1, 2**31 - 1
                 )
+                if self._motion:
+                    self._motion.coverage_warning("too_short")
                 raise Refuse("HTTP form")
             progress.stage = "ticket"
             field = await reader.readexactly(len(prefix) + 29)

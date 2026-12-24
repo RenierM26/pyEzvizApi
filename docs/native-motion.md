@@ -612,6 +612,15 @@ in the same callback.
 A storage error after linking can leave a valid file even without a callback.
 For original inputs see [diagnostic retention](#retain-one-input-set-for-diagnosis).
 
+Use a fast, synchronous `NativeMotionConfig(on_coverage_warning=...)` callback
+to notice `too_large`, `too_short`, `ticket` and `confirmation` refusals even
+if a subsequent file plays. The example prints each reason at counts 1, 2,
+4, 8 and so on. A request can fail before it can be matched to a recording;
+a retry might succeed. This is a warning, not a missing-part count. An idle
+close cannot detect an unsent tail. Keep
+[alarm delivery](selfhosted.md#durable-alarm-delivery) independent of
+`on_clip`, `on_error` and coverage warnings.
+
 The directory is locked to one cooperating writer. Automatic mode removes
 its own staging files after success or failure. It creates a private marker
 and names MP4s with a random namespace, persistent sequence, UTC timestamp

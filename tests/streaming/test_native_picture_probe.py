@@ -41,6 +41,39 @@ def _audio_first(parts, suffix):
     return [parts[0][:40] + body, *parts[1:]]
 
 
+@pytest.mark.parametrize("cut", [2, 4, 5])
+def test_picture_header_across_video_pes(sample, cut, tmp_path):
+    parts, delimiter, size = sample
+    codec: native.VideoCodec = "hevc" if len(delimiter) == 2 else "h264"
+    raw = [p[40:] for p in parts]
+    time = native.timeline(raw, video_codec=codec)
+    start = time.video_starts[0]
+    a, b = time.video_payloads[0][0]
+    head = raw[0][a:b]
+    assert head.startswith(fixture._START)
+    # Inside the start code, before the header, or after its first byte.
+    timed = fixture._pes(time.video[0], 0xE0, head[:cut])
+    rest = head[cut:]
+    continuation = b"\0\0\1\xe0" + (len(rest) + 3).to_bytes(2, "big") + b"\x80\0\0" + rest
+    after = raw[0][b:]
+    audio = next(p for p in split(after) if p[3] == 0xC0)
+    first = raw[0][:start] + timed + audio + continuation + after.replace(audio, b"", 1)
+    fragmented = [first, *raw[1:]]
+    actual = native.timeline(fragmented, video_codec=codec)
+
+    def units(data, timeline):
+        clear = native.clear_stream(b"".join(data), timeline, fixture._KEY)
+        return [list(track) for track in native._units(clear, timeline)]
+
+    expected_units = units(raw, time)
+    actual_units = units(fragmented, actual)
+    assert actual_units == expected_units
+    source = tmp_path / "source"
+    fixture._save(source, [parts[0][:40] + first, *parts[1:]])
+    info = recording.record_native_clip(source, media_key=fixture._KEY)
+    assert (info.verified_size, info.video_points, info.audio_blocks) == (size, 40, 55)
+
+
 @pytest.fixture
 def short_probe(monkeypatch):
     av = pytest.importorskip("av")

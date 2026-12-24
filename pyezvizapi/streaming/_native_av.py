@@ -11,18 +11,18 @@ import hashlib
 from heapq import merge
 from importlib import import_module
 from io import BytesIO
-from itertools import chain
 from operator import itemgetter
 import os
 from typing import Any, Literal, Never
 
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.streaming._native_parts import MAX_SET, VideoCodec, require
-from pyezvizapi.streaming.media.containers import decrypt_hikvision_ps_video
+from pyezvizapi.streaming.cloud.protocol import _decrypt_hikvision_ps_video_packets
 from pyezvizapi.streaming.media.crypto import decrypt_aac_access_unit, media_aes_key
 from pyezvizapi.streaming.media.mpegps import (
     _mpeg_ps_packet_end,
     _mpeg_ps_packet_pts,
+    _MpegPsPacketRange,
     _pes_payload_start,
 )
 from pyezvizapi.streaming.media.rtp import (
@@ -382,16 +382,32 @@ def clear_stream(raw: bytes, time: Timeline, media_key: str | bytes) -> bytes:
     if not isinstance(media_key, (str, bytes)) or not media_key:
         raise PyEzvizError("A configured media key is required")
     key = media_aes_key(media_key)
-    # Unlike a generic PS feed, each timed video PES starts a complete
-    # native access unit. Keep untimed continuations with it, but never let
-    # a large previous picture hide the next unit's repeated VPS/SPS.
+    # A start code or NAL header can straddle untimed PES continuations.
+    # Give the existing transform one range per picture, never interleaved
+    # audio or bytes from the next timestamp. Only the payloads go back.
     header_size = 1 if time.video_codec == "h264" else 2
-    result = bytearray()
-    start = 0
-    for end in chain(time.video_starts[1:], (len(raw),)):
-        result.extend(decrypt_hikvision_ps_video(raw[start:end], key, nalu_header_size=header_size))
-        require(len(result) == end, "Video transform changed packet lengths")
-        start = end
+    result = bytearray(raw)
+    for start, spans in zip(time.video_starts, time.video_payloads, strict=True):
+        first, end = spans[0]
+        picture = raw[start:end]
+        if len(spans) > 1:
+            picture += b"".join(raw[a:b] for a, b in spans[1:])
+        clear = bytearray(picture)
+        # Retain the first PES header for its PTS. The validated spans, not
+        # that packet's 16-bit length, bound the complete picture.
+        _decrypt_hikvision_ps_video_packets(
+            picture,
+            clear,
+            aes_key=key,
+            nalu_header_size=header_size,
+            states={},
+            packet_ranges=[_MpegPsPacketRange(0, len(picture), 0xE0)],
+        )
+        require(len(clear) == len(picture), "Video transform changed packet lengths")
+        pos = first - start
+        for a, b in spans:
+            result[a:b] = clear[pos : pos + b - a]
+            pos += b - a
     for start, end in time.payloads:
         require(result[start - 7 : end] == raw[start - 7 : end], "Unexpected audio modification")
         result[start:end] = decrypt_aac_access_unit(raw[start:end], key)
@@ -709,6 +725,10 @@ def _mux(clear: bytes, time: Timeline, source: _Decoded, fd: int, limit: int) ->
             audio = None
             if profile is not None:
                 audio = writer.add_stream_from_template(input_audio)
+                # With a split video start code the PS probe can leave the AAC
+                # rate unset. Every ADTS header and decoded frame agreed on it.
+                if not audio.codec_context.sample_rate:
+                    audio.codec_context.sample_rate = profile.rate
                 audio.time_base = Fraction(1, profile.rate)
                 if short_edit:
                     # Fragmented output needs the config before its first fragment.

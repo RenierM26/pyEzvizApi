@@ -19,12 +19,21 @@ from pyezvizapi.streaming.media.header import EzvizStreamHeader, parse_ezviz_str
 
 VideoCodec = Literal["h264", "hevc"]
 
-MAX_PART = 4 * 1024**2
+DEFAULT_MAX_PART_BYTES = 4 * 1024**2
+MAX_PART = DEFAULT_MAX_PART_BYTES
+_MAX_PART_BYTES = 16 * 1024**2
 MAX_PARTS = 20
-MAX_SET = MAX_PART * MAX_PARTS
+MAX_SET = 80 * 1024**2
 DEFAULT_MAX_SET_BYTES = 64 * 1024**2
 _MANIFEST = "manifest.json"
 _HEADER = 40
+
+
+def validate_max_part_bytes(value: int) -> int:
+    """Only an operator can raise the per-object bound, never a peer or manifest."""
+    if type(value) is not int or not 0 < value <= _MAX_PART_BYTES:
+        raise ValueError(f"max_part_bytes must be a positive integer up to {_MAX_PART_BYTES}")
+    return value
 
 
 def validate_max_set_bytes(value: int) -> int:
@@ -82,7 +91,7 @@ def _integer(value: Any) -> int:
     return value
 
 
-def _manifest(folder: int, max_set_bytes: int) -> list[dict[str, Any]]:
+def _manifest(folder: int, max_set_bytes: int, max_part_bytes: int) -> list[dict[str, Any]]:
     m = json.loads(_read(folder, _MANIFEST, 32768), object_pairs_hook=_one_object)
     require(
         isinstance(m, dict)
@@ -111,7 +120,7 @@ def _manifest(folder: int, max_set_bytes: int) -> list[dict[str, Any]]:
         offsets.append(_integer(item.get("offset_ms")))
         size = _integer(item.get("size"))
         total += size
-        require(_HEADER < size <= MAX_PART and total <= max_set_bytes, "Recording size limit")
+        require(_HEADER < size <= max_part_bytes and total <= max_set_bytes, "Recording size limit")
     buckets = [int(name[5:17]) for name in names]
     require(
         all(b == a + 1 for a, b in pairwise(buckets))
@@ -130,12 +139,14 @@ def _manifest(folder: int, max_set_bytes: int) -> list[dict[str, Any]]:
     return objects
 
 
-def read_parts(source: Path, max_set_bytes: int) -> tuple[list[bytes], EzvizStreamHeader]:
+def read_parts(
+    source: Path, max_set_bytes: int, max_part_bytes: int = DEFAULT_MAX_PART_BYTES
+) -> tuple[list[bytes], EzvizStreamHeader]:
     """Validate the exact byte snapshots used by the decoder, not a prior read."""
     result = []
     previous = None
     with _directory(source) as folder:
-        for item in _manifest(folder, max_set_bytes):
+        for item in _manifest(folder, max_set_bytes, max_part_bytes):
             raw = _read(folder, item["file"], item["size"])
             require(
                 len(raw) == item["size"] and hashlib.sha256(raw).hexdigest() == item.get("sha256"),

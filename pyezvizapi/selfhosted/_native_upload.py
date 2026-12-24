@@ -31,6 +31,7 @@ from pyezvizapi.streaming._native_parts import (
     MAX_PART,
     MAX_PARTS,
     VideoCodec,
+    validate_max_part_bytes,
     validate_max_set_bytes,
 )
 from pyezvizapi.streaming.media.header import parse_ezviz_stream_header
@@ -39,7 +40,8 @@ HEADER = -1
 # The offline consumer must be able to read every size the receiver admits.
 OBJECT = MAX_PART
 TOTAL = DEFAULT_MAX_SET_BYTES
-MAX_FORM_BYTES = OBJECT + 8192
+FORM_OVERHEAD = 8192
+MAX_FORM_BYTES = OBJECT + FORM_OVERHEAD
 TTL = 60
 MAX_SLOTS = MAX_PARTS
 GRANT_SLOTS = 7
@@ -225,14 +227,23 @@ def sync_dir(path):
         os.close(fd)
 
 
-def parse_form(data, boundary):
+def parse_form(data, boundary, max_part_bytes=OBJECT):
     start = b"--" + boundary + b"\r\n"
     tail = b"\r\n--" + boundary + b"--\r\n"
-    check(data.startswith(start) and data.endswith(tail) and (len(data) <= MAX_FORM_BYTES))
-    parts = data[len(start) : -len(tail)].split(b"\r\n" + start, len(CALLBACK) + 2)
-    check(len(parts) == len(CALLBACK) + 2)
+    check(
+        data.startswith(start)
+        and data.endswith(tail)
+        and len(data) <= max_part_bytes + FORM_OVERHEAD
+    )
+    # Scan only the bounded fields. Splitting the whole form copies the video repeatedly.
+    pos = len(start)
+    separator = b"\r\n" + start
     pairs = []
-    for block in parts[:-1]:
+    for _ in range(len(CALLBACK) + 1):
+        end = data.find(separator, pos, FORM_OVERHEAD)
+        check(end >= 0)
+        block = data[pos:end]
+        pos = end + len(separator)
         m = re.fullmatch(
             b'Content-Disposition: form-data; name="([a-z:]+)"\\r\\n\\r\\n([!-~]{1,128})', block
         )
@@ -249,10 +260,12 @@ def parse_form(data, boundary):
         info[name] = int(raw)
         check(integer(info[name]))
     disposition = b'Content-Disposition: form-data; name="file"; filename="record"\r\nContent-Type: application/octet-stream\r\n\r\n'
-    check(parts[-1].startswith(disposition))
-    blob = parts[-1][len(disposition) :]
-    check(0 < len(blob) == info["filesize"] <= OBJECT and b"\r\n--" + boundary not in blob)
-    return (token, info, blob)
+    check(data.startswith(disposition, pos))
+    pos += len(disposition)
+    stop = len(data) - len(tail)
+    check(0 < stop - pos == info["filesize"] <= max_part_bytes)
+    check(data.find(b"\r\n--" + boundary, pos, stop) < 0)
+    return (token, info, data[pos:stop])
 
 
 @dataclass(slots=True)
@@ -309,7 +322,7 @@ def validate_origin(endpoint: str):
 class UploadWindow:
     """Single-use, one peer, one channel. No picture route, arbitrary URLs or filesystem names."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - explicit window policies and clocks
         self,
         parent,
         serial,
@@ -322,8 +335,10 @@ class UploadWindow:
         per_grant=False,
         observe_boundaries=False,
         max_set_bytes=TOTAL,
+        max_part_bytes=OBJECT,
     ):
         self.max_set_bytes: int = validate_max_set_bytes(max_set_bytes)
+        self.max_part_bytes: int = validate_max_part_bytes(max_part_bytes)
         self.parent = private_dir(parent)
         u = validate_origin(endpoint)
         check(re.fullmatch("[A-Za-z0-9]{9}", serial) and len(device_id) == 32, "enrollment")
@@ -545,7 +560,10 @@ class UploadWindow:
         if progress is None:
             progress = UploadProgress()
         progress.step = "multipart"
-        token, meta, blob = parse_form(body, boundary)
+        if len(body) > MAX_FORM_BYTES:
+            token, meta, blob = await self._worker(parse_form, body, boundary, self.max_part_bytes)
+        else:
+            token, meta, blob = parse_form(body, boundary, self.max_part_bytes)
         progress.step = "ticket_recheck"
         slot = self.lookup(token)
         progress.step = "metadata"
@@ -565,7 +583,7 @@ class UploadWindow:
                 progress.step = "storage"
                 job = asyncio.create_task(asyncio.to_thread(self._store, path, blob, header))
                 try:
-                    slot.edge = await asyncio.shield(job)
+                    slot.edge, digest = await asyncio.shield(job)
                     slot.signature = header
                     progress.step = "window_changed"
                     self._active_slot(slot)
@@ -576,14 +594,14 @@ class UploadWindow:
                 except Refuse:
                     path.unlink(missing_ok=True)
                     raise
-                slot.digest = hashlib.sha256(blob).hexdigest()
+                slot.digest = digest
                 slot.meta = meta
                 self.committed += len(blob)
         finally:
             self.reserved -= len(blob)
             slot.busy = False
 
-    def _store(self, path, blob, header) -> PartEdge | None:
+    def _store(self, path, blob, header) -> tuple[PartEdge | None, str]:
         edge = None
         if self.segmented:
             # Leave malformed input to the original timeline check at seal.
@@ -593,8 +611,9 @@ class UploadWindow:
                     cast(VideoCodec, header.video_codec),
                     audio_required=header.audio_codec == "aac",
                 )
+        digest = hashlib.sha256(blob).hexdigest()
         exclusive(path, blob)
-        return edge
+        return edge, digest
 
     def confirm(self, seq, d):
         self.active()
@@ -766,6 +785,7 @@ class UploadWindow:
             self.endpoint,
             per_grant=True,
             max_set_bytes=self.max_set_bytes,
+            max_part_bytes=self.max_part_bytes,
             observe_boundaries=self.observe_boundaries,
         )
         sealed.segmented = True

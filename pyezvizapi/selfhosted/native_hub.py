@@ -12,7 +12,7 @@ import ssl
 from typing import Literal
 
 from pyezvizapi.devices.camera_events import CameraEvent
-from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES
+from pyezvizapi.streaming._native_parts import DEFAULT_MAX_PART_BYTES, DEFAULT_MAX_SET_BYTES
 
 from ._cloud_recording import RecordingObservation
 from ._native_motion import NativeConversionFailure, NativeMotionConfig, NativeTimelineFailure
@@ -50,6 +50,7 @@ class NativeCameraConfig:
     c1c_ecdh: bool = False
     image_password: str | None = None
     max_set_bytes: int = DEFAULT_MAX_SET_BYTES
+    max_part_bytes: int = DEFAULT_MAX_PART_BYTES
     enable_all_day_on_connect: bool = False
 
     def __post_init__(self) -> None:
@@ -246,6 +247,7 @@ class NativeRecordingHub:
                 c1c_ecdh=camera.c1c_ecdh,
                 motion=camera.motion,
                 max_set_bytes=camera.max_set_bytes,
+                max_part_bytes=camera.max_part_bytes,
                 alarm_pictures=alarm_pictures if receive_pictures else None,
                 image_password=camera.image_password,
                 on_connection=on_connection,

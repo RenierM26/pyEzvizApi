@@ -33,7 +33,7 @@ from pyezvizapi.selfhosted import (
     NativeRecordingHub,
     NativeRecordingServer,
 )
-from pyezvizapi.streaming.native_recording import DEFAULT_MAX_SET_BYTES
+from pyezvizapi.streaming.native_recording import DEFAULT_MAX_PART_BYTES, DEFAULT_MAX_SET_BYTES
 
 
 def _private(info: os.stat_result) -> None:
@@ -75,6 +75,7 @@ def read_config(path: Path) -> dict[str, Any]:
         "match_seconds",
         "event_types",
         "max_set_bytes",
+        "max_part_bytes",
     }
     if "cameras" in data:
         _settings(data, shared, {"cameras", "max_conversions", "pictures"})
@@ -219,6 +220,7 @@ def make_server(
         on_connection=connected,
         motion=motion,
         max_set_bytes=data.get("max_set_bytes", DEFAULT_MAX_SET_BYTES),
+        max_part_bytes=data.get("max_part_bytes", DEFAULT_MAX_PART_BYTES),
         alarm_pictures=pictures,
         image_password=image_password,
     )
@@ -264,6 +266,7 @@ def make_hub(data: dict[str, Any], *, error: Callable[[int, str], None]) -> Nati
                 policy=DevicePolicy(DeviceCategory.CAMERA, grants),
                 image_password=row.get("image_password"),
                 max_set_bytes=row.get("max_set_bytes", DEFAULT_MAX_SET_BYTES),
+                max_part_bytes=row.get("max_part_bytes", DEFAULT_MAX_PART_BYTES),
             )
         )
     hub = NativeRecordingHub(

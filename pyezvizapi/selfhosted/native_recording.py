@@ -19,7 +19,12 @@ import sys
 import zlib
 
 from pyezvizapi.devices.camera_events import CameraEvent
-from pyezvizapi.streaming._native_parts import DEFAULT_MAX_SET_BYTES, validate_max_set_bytes
+from pyezvizapi.streaming._native_parts import (
+    DEFAULT_MAX_PART_BYTES,
+    DEFAULT_MAX_SET_BYTES,
+    validate_max_part_bytes,
+    validate_max_set_bytes,
+)
 
 from . import codec
 from ._native_motion import (
@@ -30,8 +35,8 @@ from ._native_motion import (
     NativeTimelineFailure,
 )
 from ._native_upload import (
+    FORM_OVERHEAD,
     GRANT_SLOTS,
-    MAX_FORM_BYTES,
     MAX_SLOTS,
     QUERY,
     REPORT,
@@ -193,6 +198,7 @@ class NativeRecordingServer(SelfHostedServer):
     server with the default motion=None does not admit media: call
     open_native_recording on an authenticated connection and finish before
     the 60-second expiry.
+    max_part_bytes limits each native part (default 4 MiB, maximum 16 MiB).
     max_set_bytes limits each manual or automatic set (default 64 MiB, maximum
     80 MiB). For automatic capture and private MP4 publication, explicitly
     supply a NativeMotionConfig.
@@ -221,6 +227,7 @@ class NativeRecordingServer(SelfHostedServer):
         on_update: Callable[[str], None] | None = None,
         motion: NativeMotionConfig | None = None,
         max_set_bytes: int = DEFAULT_MAX_SET_BYTES,
+        max_part_bytes: int = DEFAULT_MAX_PART_BYTES,
         alarm_pictures: AlarmPictureListener | None = None,
         image_password: str | None = None,
     ) -> None:
@@ -248,6 +255,7 @@ class NativeRecordingServer(SelfHostedServer):
         # Validate the origin before binding or creating any storage.
         validate_origin(upload_origin)
         self._max_set_bytes = validate_max_set_bytes(max_set_bytes)
+        self._max_part_bytes = validate_max_part_bytes(max_part_bytes)
         self._serial = subserial
         self._peer = ip_address(peer_address)
         self._origin = upload_origin
@@ -400,6 +408,7 @@ class NativeRecordingServer(SelfHostedServer):
             per_grant=per_grant,
             observe_boundaries=self._motion is not None and self._motion.config.observe_boundaries,
             max_set_bytes=self._max_set_bytes,
+            max_part_bytes=self._max_part_bytes,
         )
         if self._motion is None:
             _ = window.private
@@ -822,8 +831,9 @@ class NativeRecordingServer(SelfHostedServer):
             head = await reader.readuntil(b"\r\n\r\n")
             boundary, size = multipart_headers(head, window.authority)
             progress.http_step = "http_size"
-            if size > MAX_FORM_BYTES:
-                self._record_oversize(size - MAX_FORM_BYTES)
+            form_limit = window.max_part_bytes + FORM_OVERHEAD
+            if size > form_limit:
+                self._record_oversize(size - form_limit)
                 raise Refuse("HTTP size")
             prefix = b"--" + boundary + b'\r\nContent-Disposition: form-data; name="ticket"\r\n\r\n'
             if size <= len(prefix) + 29:

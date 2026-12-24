@@ -235,6 +235,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Restore cloud live-stream setup for `apirus.ezvizru.com` and `api.ezvizru.com`
+  when EZVIZ omits `authAddr` or returns a null value. An address supplied by
+  EZVIZ still takes precedence.
 - Preserve H.264 and HEVC pictures when a start code or NAL header spans
   multiple PES packets in a [native recording](docs/native-recording.md).
   Use the verified AAC sample rate if the program stream probe omits it.

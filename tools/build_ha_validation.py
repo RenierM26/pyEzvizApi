@@ -110,7 +110,9 @@ def build(root: Path, output: Path, python: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="New directory outside checkout")
-    parser.add_argument("--python", default="3.13", help="Build interpreter selected by uv")
+    parser.add_argument(
+        "--python", default="3.14", help="Build interpreter selected by uv (default: %(default)s)"
+    )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     output = args.output.resolve()

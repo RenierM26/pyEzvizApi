@@ -9,7 +9,8 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 - Python 3.13 or newer is required. Upgrade Python and recreate your virtual
   environment before upgrading the SDK. For Python 3.12, stay on
-  `pyezvizapi==2.9.1`. CI now covers Python 3.13, 3.14 and 3.15.
+  `pyezvizapi==2.9.1`. We recommend Python 3.14 for new environments.
+  CI covers Python 3.13, 3.14 and 3.15.
 
 ### Added
 

@@ -43,6 +43,10 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.13", "3.14", "3.15"]
+        # Run shared tooling once, independently of the minimum SDK version.
+        include:
+          - python-version: "3.14"
+            tooling: true
 
     name: lint-test (py${{ matrix.python-version }})
 
@@ -74,15 +78,15 @@ jobs:
         run: ruff check .
 
       - name: Package formatting
-        if: matrix.python-version == '3.13'
+        if: matrix.tooling
         run: ruff format --check pyezvizapi
 
       - name: Codespell
-        if: matrix.python-version == '3.13'
+        if: matrix.tooling
         run: codespell pyezvizapi tests README.md pyproject.toml .github --skip tests/fixtures/page_list_response.json
 
       - name: APK RE script syntax
-        if: matrix.python-version == '3.13'
+        if: matrix.tooling
         shell: bash
         run: |
           bash -n \
@@ -102,7 +106,7 @@ jobs:
         run: mypy --install-types --non-interactive .
 
       - name: Pyright
-        if: matrix.python-version == '3.13'
+        if: matrix.tooling
         run: pyright pyezvizapi
 
       - name: Check fixture encoder (install only if absent)
@@ -148,7 +152,7 @@ jobs:
           /tmp/pyezvizapi-wheel-smoke/bin/python -I tools/check_installed_native_wheel.py
 
       - name: Check the pinned runtime dependencies against the built wheel
-        if: matrix.python-version == '3.13'
+        if: matrix.tooling
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/pinned-runtime"
@@ -160,7 +164,7 @@ jobs:
 
       # Keep the audit blocking, but collect test and build results first.
       - name: Audit Python dependencies
-        if: ${{ !cancelled() && matrix.python-version == '3.13' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.tooling && steps.install.outcome == 'success' }}
         run: pip-audit --progress-spinner off
 
   windows-wsl-entrypoint:

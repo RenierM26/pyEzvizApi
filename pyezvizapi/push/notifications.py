@@ -22,6 +22,7 @@ from pyezvizapi.constants import (
     DeviceSwitchType,
 )
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.push._fields import serial_problem, unsigned_code
 from pyezvizapi.push._structure import value_type
 
 # Field names in the comma-separated ``ext`` payload from EZVIZ.
@@ -98,8 +99,14 @@ def _fields(parts: list[str], names: tuple[str, ...], integers: frozenset[str]) 
     for index, name in enumerate(names):
         value: Any = parts[index] if index < len(parts) else None
         if value is not None and name in integers:
-            with suppress(ValueError):
-                value = int(value)
+            # int() alone accepts underscores, whitespace and Unicode digits.
+            # Do not turn malformed input into a real call status or alarm code.
+            if name in ("calling_type", "calling_status", "analysis_type"):
+                if (code := unsigned_code(value)) is not None:
+                    value = code
+            elif re.fullmatch(r"-?[0-9]+", value):
+                with suppress(ValueError):
+                    value = int(value)
         result[name] = value
     return result
 
@@ -108,37 +115,30 @@ def _device_message(parts: list[str], *, mainland: bool) -> dict[str, Any]:
     """Decode family 3 without assigning alarm semantics to a device update."""
     # Retain the original string discriminator and raw tail even for short messages.
     result: dict[str, Any] = {"channel_type": parts[0], "raw_fields": parts[1:]}
-    if (
-        len(parts) < (5 if mainland else 4)
-        or not re.fullmatch(r"[0-9]{1,10}", parts[1])
-        or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parts[3])
-    ):
+    if len(parts) < (5 if mainland else 4) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parts[3]):
+        return result
+    code = unsigned_code(parts[1])
+    if code is None:
         return result
     # International Android reads slot 4 only with >5 fields after Java
     # split(",") discards trailing empties. -1 denotes an unknown channel.
-    channel = parts[4] if mainland or any(parts[5:]) else "-1"
-    if not re.fullmatch(r"-1|[0-9]{0,10}", channel):
+    raw_channel = parts[4] if mainland or any(parts[5:]) else "-1"
+    channel = -1 if raw_channel == "-1" else unsigned_code(raw_channel)
+    if raw_channel and channel is None:
         return result
     result.update(
-        device_event_code=int(parts[1]),
+        device_event_code=code,
         time=parts[2],
         device_serial=parts[3],
-        channel_no=int(channel) if channel else None,
+        channel_no=channel,
     )
     # Slot 5 can be private customer data; never use it as a fallback for
     # the international subtype, even when the text happens to be numeric.
     fields = ((5, "subType"), (7, "calling_type")) if mainland else ((6, "subType"),)
     for index, name in fields:
-        if len(parts) > index and re.fullmatch(r"[0-9]{1,10}", parts[index]):
-            result[name] = int(parts[index])
+        if len(parts) > index and (value := unsigned_code(parts[index])) is not None:
+            result[name] = value
     return result
-
-
-def _unsigned_code(value: object) -> int | None:
-    """Accept nonnegative Android integer codes, including digit strings and zero."""
-    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
-        value = int(value)
-    return value if type(value) is int and 0 <= value < 2**31 else None
 
 
 def _leave_message(parts: list[str]) -> dict[str, Any]:
@@ -148,8 +148,8 @@ def _leave_message(parts: list[str]) -> dict[str, Any]:
     # ID itself, including when the final field would vanish in Java split.
     if len(parts) < 6 or not parts[5].strip() or not re.fullmatch(r"[A-Za-z0-9]{1,32}", parts[2]):
         return result
-    channel = -1 if parts[3] in ("", "-1") else _unsigned_code(parts[3])
-    code = _unsigned_code(parts[4])
+    channel = -1 if parts[3] in ("", "-1") else unsigned_code(parts[3])
+    code = unsigned_code(parts[4])
     if channel is None or code is None:
         return result
     result.update(
@@ -160,7 +160,7 @@ def _leave_message(parts: list[str]) -> dict[str, Any]:
         leave_id=parts[5],
     )
     for index, name in ((6, "leave_length"), (11, "subType")):
-        if len(parts) > index and (value := _unsigned_code(parts[index])) is not None:
+        if len(parts) > index and (value := unsigned_code(parts[index])) is not None:
             result[name] = value
     return result
 
@@ -186,7 +186,7 @@ def _system_message(parts: list[str], *, mainland: bool) -> dict[str, Any]:
     result: dict[str, Any] = {"channel_type": parts[0], "raw_fields": parts[1:]}
     if len(parts) <= 14 or not parts[14]:
         return result
-    code = _unsigned_code(parts[1])
+    code = unsigned_code(parts[1])
     fields = parts[14].split("|")
     # Mainland checks for a substring and then reads a positional value.
     # Require the actual key too: another field can contain the text "dev".
@@ -194,12 +194,12 @@ def _system_message(parts: list[str], *, mainland: bool) -> dict[str, Any]:
     if code is None or not serial or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial):
         return result
     result.update(device_serial=serial, system_event_code=code)
-    if (subtype := _unsigned_code(parts[13])) is not None:
+    if (subtype := unsigned_code(parts[13])) is not None:
         result["subType"] = subtype
     if mainland:
-        if (smart := _unsigned_code(_metadata_value(fields, "smartType", position=3))) is not None:
+        if (smart := unsigned_code(_metadata_value(fields, "smartType", position=3))) is not None:
             result["smart_type"] = smart
-    elif (kind := _unsigned_code(_metadata_value(fields, "type"))) is not None:
+    elif (kind := unsigned_code(_metadata_value(fields, "type"))) is not None:
         # International Android uses this as a display override. Keep both codes.
         result["metadata_type"] = kind
     return result
@@ -284,19 +284,6 @@ _LOCK_MEMBERS = ("door", "lock", "signal")
 _KNOWN_KINDS = ("devStatus", "userDevEvent", "lmsEvent", "imEvent")
 
 
-def _serial_problem(payload: Mapping[str, Any], ext: Mapping[str, Any]) -> str | None:
-    """An envelope serial may corroborate ext, never supply a missing identity."""
-    if "device_serial" not in ext and "deviceSerial" not in ext:
-        return "no_ext_serial"
-    serial = ext.get("device_serial", ext.get("deviceSerial"))
-    identifiers = (serial, ext.get("deviceSerial", serial), payload.get("deviceSerial", serial))
-    if any(not isinstance(item, str) or not item.strip() for item in identifiers):
-        return "empty_or_invalid"
-    if any(item != serial for item in identifiers):
-        return "conflicting_identifiers"
-    return None
-
-
 def _unattributed_structure(ext: Mapping[str, Any]) -> _Summary:
     """Only allowlisted routing hints, never event details from an unknown device."""
     result: _Summary = {}
@@ -309,7 +296,7 @@ def _unattributed_structure(ext: Mapping[str, Any]) -> _Summary:
         if (
             result.get("channel_type") == 4
             and len(tail) >= 14
-            and _unsigned_code(tail[0]) is not None
+            and unsigned_code(tail[0]) is not None
             and isinstance(tail[13], str)
         ):
             # raw_fields omits the family. Never emit the values or arbitrary keys.
@@ -383,7 +370,7 @@ def summarize_notification(
         problem: str | None = "invalid_ext" if "ext" in payload else "missing_ext"
         ext = {}
     else:
-        problem = _serial_problem(payload, ext)
+        problem = serial_problem(payload, ext)
     if problem is not None:
         result: _Summary = {"target": "unattributed"}
         if include_structure:
@@ -488,7 +475,7 @@ def normalize_device_status_event(payload: Mapping[str, Any]) -> DeviceStatusEve
     if (
         not isinstance(serial, str)
         or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial)
-        or _serial_problem(payload, ext) is not None
+        or serial_problem(payload, ext) is not None
     ):
         return None
     if (
@@ -552,7 +539,7 @@ def normalize_lock_status_event(payload: Mapping[str, Any]) -> LockStatusEvent |
     members = _lock_members(event.value)
     if members is None:
         return None
-    door, lock, signal = (_unsigned_code(members.get(key)) for key in _LOCK_MEMBERS)
+    door, lock, signal = (unsigned_code(members.get(key)) for key in _LOCK_MEMBERS)
     if door is None and lock is None and signal is None:
         return None
     return LockStatusEvent(event.serial, event.channel, door, lock, signal)

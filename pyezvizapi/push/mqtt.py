@@ -49,6 +49,7 @@ from pyezvizapi.exceptions import (
     HTTPError,
     PyEzvizError,
 )
+from pyezvizapi.push._fields import serial_problem
 from pyezvizapi.push._structure import DeliveryCounters, trace_notification
 from pyezvizapi.push.longlink.profile import synchronize_http_headers
 from pyezvizapi.push.longlink.session import Channel99Session
@@ -598,14 +599,15 @@ class MQTTClient:
         trace_notification(decoded)
         ext: dict[str, Any] = decoded.get("ext", {}) if isinstance(decoded.get("ext"), dict) else {}
         device_serial = ext.get("device_serial") or ext.get("deviceSerial")
-        # Newly attributed CSV families must not replace either device's
-        # cached report if the envelope contradicts the embedded identity.
-        if ext.get("channel_type") in ("2", "3", "4") and (
-            decoded.get("deviceSerial", device_serial) != device_serial
-            or ext.get("deviceSerial", device_serial) != device_serial
+        # Preserve legacy JSON cache priority without an envelope serial.
+        # For CSV or an explicit outer identity, never replace a device's
+        # last report when the identifiers disagree. Still deliver the callback.
+        check_identity = "channel_type" in ext or "deviceSerial" in decoded
+        if (
+            isinstance(device_serial, str)
+            and device_serial
+            and (not check_identity or serial_problem(decoded, ext) is None)
         ):
-            device_serial = None
-        if isinstance(device_serial, str) and device_serial:
             self._cache_message(device_serial, decoded)
 
         if self._on_message_callback:

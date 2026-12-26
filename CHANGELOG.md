@@ -7,23 +7,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
-- Attribute [Channel-99 leave messages](docs/channel99.md#notification-decoding)
-  separately from calls and alarms. Accept JSON strings as well as objects
-  for v3 lock reports without changing the original property value.
-- Compare [Channel-99 delivery counts](docs/channel99.md#counting-delivery-stages)
-  with `get_push_diagnostics(include_delivery=True)`. Trace receipt, rejection,
-  routing, decoding and callback attempts without enabling debug logs or
-  exposing identifiers. The default health response is unchanged.
-- Decode [Channel-99 system messages](docs/channel99.md#family-4-system-messages)
-  with an embedded device serial. Keep ambiguous messages unattributed and
-  expose regional codes without inferring door or lock state.
-- Decode Channel-99 device updates and call fields by account region,
-  expose alarm ID aliases only on mainland accounts and support
-  [call status updates](docs/intercom.md#call-updates)
-  separately from alarms. Use the [callback summary](docs/channel99.md#summarizing-a-test-callback)
-  to compare event codes without sharing identifiers. Opt in to structural
-  diagnostics for unattributed callbacks and property shapes, and read
-  [v3 lock status codes](docs/channel99.md#lock-status-reports) independently.
+- Decode [Channel-99 leave messages, device updates and system messages](docs/channel99.md#notification-decoding)
+  using the account's regional layout. Keep [call updates](docs/intercom.md#call-updates)
+  separate from alarms and use the mainland alarm ID only as a fallback.
+- Read [v3 lock status codes](docs/channel99.md#lock-status-reports) from
+  objects or JSON strings without inferring a physical state.
+- Compare [delivery counts](docs/channel99.md#counting-delivery-stages) and
+  [callback summaries](docs/channel99.md#summarizing-a-test-callback) without
+  sharing identifiers or raw messages. Default health output is unchanged.
 - Opt into [persistent alarm retries](docs/selfhosted.md#durable-alarm-delivery)
   for self-hosted camera reports. Monitor refused native uploads and
   confirmations with `on_coverage_warning`, independently of clip playback.
@@ -253,10 +244,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
-- Keep conflicting leave and device update serials out of the latest-message
-  cache without suppressing callbacks.
-- Reject device status reports with a conflicting outer device serial when
-  normalizing properties, without dropping the raw callback.
+- Keep conflicting Channel-99 device IDs from misdirecting alarms, calls,
+  motion or status updates. A conflicting outer ID no longer overwrites
+  cached messages. Raw callbacks still run.
+- Reject malformed numeric codes instead of reporting false rings or calls.
 - Prevent intermittent “address already in use” errors when a
   [native recording hub](docs/native-motion.md#multi-camera-python-api) mixes
   fixed and automatically assigned listener ports.

@@ -965,3 +965,56 @@ def test_leave_and_device_updates_cannot_overwrite_a_conflicting_device(
     )
     assert normalize_intercom_call(valid) is None and normalize_intercom_event(valid) is None
     broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "ext",
+    [
+        "1,time,LOCK,1,2701,,,,,,alarm-id,,,,,message-id",
+        "14,time,LOCK,1,0,call-id,1",
+        {
+            "x-type": "devStatus",
+            "deviceSerial": "LOCK",
+            "localIndex": "0",
+            "key": "lock_status",
+            "version": "v3",
+            "value": {"lock": 0},
+        },
+    ],
+    ids=["alarm", "call", "status"],
+)
+def test_conflicting_envelope_keeps_callback_not_cache_or_event(ext: object) -> None:
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        for seq, outer in enumerate(("LOCK", "OTHER"), 1):
+            frame = _notification_message(seq, {"deviceSerial": outer, "ext": ext})
+            conn._receive(broker, frame, KEY)
+
+    valid, conflict = received
+    assert summarize_notification(valid, target_serial="LOCK")["target"] == "match"
+    assert summarize_notification(conflict, target_serial="LOCK") == {"target": "unattributed"}
+    assert normalize_intercom_event(conflict) is None
+    assert normalize_intercom_call(conflict) is None
+    assert normalize_lock_status_event(conflict) is None
+    assert sdk.messages_by_device == {"LOCK": valid}
+    broker.publish.assert_not_called()
+
+
+def test_motion_from_a_conflicting_envelope_does_not_target_another_camera() -> None:
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        for seq, outer in enumerate(("CAM", "OTHER"), 1):
+            data: dict[str, object] = {"deviceSerial": outer, "ext": "1,time,CAM,1,10002"}
+            conn._receive(broker, _notification_message(seq, data), KEY)
+
+    valid, conflict = received
+    assert normalize_camera_event(valid) is not None
+    assert normalize_camera_event(conflict) is None
+    assert sdk.messages_by_device == {"CAM": valid}
+    broker.publish.assert_not_called()

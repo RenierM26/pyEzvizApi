@@ -8,6 +8,7 @@ from datetime import UTC, datetime, tzinfo
 from typing import Any, Literal
 
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.push._fields import serial_problem, unsigned_code
 
 _EVENT_TYPES = {2701: "ring", 10242: "lock_unlocked"}
 # Only customerType values evidenced in retained public HP7 alarm records.
@@ -19,7 +20,7 @@ def _integer(value: Any) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.isdecimal():
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
         try:
             return int(value)
         except ValueError:
@@ -28,7 +29,7 @@ def _integer(value: Any) -> int | None:
 
 
 def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) and 0 < len(value) <= 512 else None
+    return value if isinstance(value, str) and len(value) <= 512 and value.strip() else None
 
 
 def intercom_event_type(code: Any) -> str | None:
@@ -90,33 +91,26 @@ def normalize_intercom_call(
 ) -> IntercomCallEvent | None:
     """Read a decoded call or status update without guessing a ring or alarm ID."""
     ext = payload.get("ext")
-    if not isinstance(ext, Mapping) or "x-type" in ext or _integer(ext.get("channel_type")) != 14:
+    if (
+        not isinstance(ext, Mapping)
+        or "x-type" in ext
+        or unsigned_code(ext.get("channel_type")) != 14
+        or serial_problem(payload, ext) is not None
+    ):
         return None
     serial = _text(ext.get("device_serial"))
     calling_id = _text(ext.get("calling_id"))
-    kind = _integer(ext.get("calling_type"))
-    status = _integer(ext.get("calling_status"))
-    if (
-        not serial
-        or not serial.strip()
-        or ext.get("deviceSerial", serial) != serial
-        or payload.get("deviceSerial", serial) != serial
-        or not calling_id
-        or not calling_id.strip()
-        or kind is None
-        or kind < 0
-        or status is None
-        or status < 0
-    ):
+    kind = unsigned_code(ext.get("calling_type"))
+    status = unsigned_code(ext.get("calling_status"))
+    if serial is None or calling_id is None or kind is None or status is None:
         return None
-    channel = _integer(ext.get("channel_no"))
     return IntercomCallEvent(
         serial=serial,
         calling_id=calling_id,
         calling_type=kind,
         calling_status=status,
         occurred_at=_time(ext.get("time"), zone),
-        channel=channel if channel is not None and channel >= 0 else None,
+        channel=unsigned_code(ext.get("channel_no")),
     )
 
 
@@ -131,7 +125,15 @@ def normalize_intercom_event(
     """
     ext = payload.get("ext")
     ext = ext if isinstance(ext, Mapping) else {}
-    if "channel_type" in ext and _integer(ext["channel_type"]) != 1:
+    # An envelope cannot turn a control message or a different device's
+    # push into an alarm. Legacy history records need no embedded serial.
+    if "x-type" in ext:
+        return None
+    if "channel_type" in ext and (
+        unsigned_code(ext["channel_type"]) != 1
+        or "device_serial" not in ext
+        or serial_problem(payload, ext) is not None
+    ):
         return None
     raw_code = ext.get("alert_type_code", ext.get("alarmType", payload.get("alarmType")))
     code = _integer(raw_code)
@@ -151,13 +153,8 @@ def normalize_intercom_event(
         and "channel_type" in ext  # Already restricted to alarm family 1.
         # Only mainland CSV decoding aliases slot 10. Never use file_id alone.
         and ext.get("alarmId") == ext.get("file_id")
-        and "x-type" not in ext
-        and ext.get("device_serial") == serial
-        and ext.get("deviceSerial", serial) == serial
     ):
         event_id = _text(ext.get("alarmId"))
-        if event_id is not None and not event_id.strip():
-            return None
     if code is None or kind is None or serial is None or event_id is None:
         return None
     value = payload.get("time")

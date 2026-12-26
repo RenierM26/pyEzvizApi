@@ -269,3 +269,48 @@ def test_call_custom_info_does_not_borrow_another_slot(
     assert decode_notification(frame)["ext"]["custom_info"] == international
     cn = decode_notification(frame, profile=MAINLAND_CHANNEL99_PROFILE)["ext"]
     assert cn["custom_info"] == cn["reserved_alt"] == mainland
+
+
+@pytest.mark.parametrize(
+    "ext",
+    [
+        {"channel_type": 1, "device_serial": "LOCK", "deviceSerial": "OTHER"},
+        {"channel_type": 1, "device_serial": " "},
+        {"channel_type": 1},
+        {"x-type": "devStatus", "deviceSerial": "LOCK"},
+    ],
+)
+def test_outer_alarm_fields_cannot_turn_an_ambiguous_push_into_a_ring(
+    ext: dict[str, object],
+) -> None:
+    payload = {"deviceSerial": "LOCK", "alarmType": 2701, "msgId": "alarm-id", "ext": ext}
+    assert normalize_intercom_event(payload) is None
+
+
+def test_blank_existing_id_is_not_a_stable_alarm_identity() -> None:
+    payload = decode_notification(
+        b'{"ext":"1,time,LOCK,1,2701,,,,,,alarm-id,,,,, "}', profile=MAINLAND_CHANNEL99_PROFILE
+    )
+    assert normalize_intercom_event(payload) is None
+
+
+@pytest.mark.parametrize("mainland", [False, True])
+def test_device_update_codes_use_the_same_integer_bounds_as_other_messages(mainland: bool) -> None:
+    def decode(raw: str) -> dict[str, Any]:
+        frame = json.dumps({"ext": raw}).encode()
+        if mainland:
+            return decode_notification(frame, profile=MAINLAND_CHANNEL99_PROFILE)["ext"]
+        return decode_notification(frame)["ext"]
+
+    for raw in ("3,2147483648,time,LOCK,0,0", "3,0,time,LOCK,2147483648,0"):
+        assert decode(raw) == {"channel_type": "3", "raw_fields": raw.split(",")[1:]}
+    update = decode("3,2147483647,time,LOCK,0,2147483648,2147483648,2147483648")
+    assert update["device_event_code"] == 2147483647 and update["channel_no"] == 0
+    assert "subType" not in update and "calling_type" not in update
+
+
+@pytest.mark.parametrize("code", ["2_701", "\uff12\uff17\uff10\uff11"])
+def test_non_ascii_or_separated_digits_cannot_create_a_ring(code: str) -> None:
+    for payload in (alarm(code=code), alarm(code="0", subtype=code)):
+        decoded = decode_notification(json.dumps(payload).encode())
+        assert normalize_intercom_event(decoded) is None

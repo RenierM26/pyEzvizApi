@@ -125,7 +125,9 @@ is also recognized as ringing. It never overrides an unknown nonzero alarm type.
 
 Unified-message `time` takes precedence over conflicting `ext.alarmStartTime`.
 Naive push time strings require an explicitly supplied timezone; otherwise
-`occurred_at` is unknown. Events without stable IDs are not invented.
+`occurred_at` is unknown. Serial and event ID must be nonblank. A decoded
+CSV alarm needs its own serial and any outer `deviceSerial` must match it.
+JSON control messages are not intercom alarms.
 For [mainland Channel-99 alarms](channel99.md#notification-decoding), the
 decoded `alarmId` is a fallback only when the existing ID is missing or
 empty. International CSV does not supply that alias from `file_id`.
@@ -156,8 +158,10 @@ if call is not None and call.is_incoming:
 ```
 
 `IntercomCallEvent` requires family 14, a serial, a nonblank `calling_id`,
-a nonnegative `calling_type` and a nonnegative `calling_status`. Channel and
-UTC time are optional. Pass `zone=` to interpret naive local times. Both
+and valid `calling_type` and `calling_status` codes. These are nonnegative
+32-bit signed integers or strings of 1–10 ASCII digits in the same range.
+Signs, spaces and separators are not valid. Channel and UTC time are
+optional. Pass `zone=` to interpret naive local times. Both
 international (7.6.9.1104) and mainland (7.9.9.261119) Android builds
 treat status **1** as incoming in `DoorVideoActivity`. Both simulate calls
 with type **0**, not a missing type. Other statuses stay numeric and are

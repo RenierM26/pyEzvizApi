@@ -426,13 +426,24 @@ Android accepts four fields and uses channel `-1` unless more than five
 fields remain after dropping trailing empty fields. The mainland layout
 requires a channel slot. Slot 5 can contain private customer or entrance
 data; never share it. It is not an international subtype, even if numeric.
-Valid families 2, 3 and 4 can replace the latest cached message for their
-device. If an outer `deviceSerial` disagrees, the callback still runs but
-the cache does not change.
 
 **Calls.** Use [`normalize_intercom_call`](intercom.md#call-updates) for
 family 14. Call IDs and statuses are not alarm IDs and codes. Neither a
 call nor a device update automatically creates a ring event.
+
+**Attribution and caching.** The device ID must come from `ext`, not from
+the outer `deviceSerial`. A valid leave, device or system message can now
+replace the last cached message for its device. For all families, an outer
+`deviceSerial` that conflicts with the embedded identity prevents a cache
+update and a normalized event, but the raw callback still runs. For legacy
+JSON without an outer ID, the raw cache still prefers `device_serial` over
+`deviceSerial`; use the normalizers to reject conflicting aliases.
+
+**Numeric codes.** Leave, device, system and call codes accept nonnegative
+integers up to 2,147,483,647 or strings of 1–10 ASCII digits in that range.
+Zero is valid. A missing or invalid required code leaves families 2–4
+opaque. Optional codes are omitted when invalid. Malformed call codes do
+not create call events.
 
 JSON objects and JSON-encoded objects stay objects. Unsupported CSV families,
 unrecognized device layouts and Beans View families 2, 3 and 4 retain only
@@ -465,10 +476,7 @@ slot-1 alarm type) and, when numeric, `subType`. It splits slot 14 on `|`:
   original code. Do not infer a mainland smart type.
 
 Missing, duplicate, misplaced or invalid device keys leave the CSV message
-opaque. A valid system message can replace the latest cached message for
-that device. An outer `deviceSerial` cannot supply a missing serial; if it
-contradicts the embedded one, the callback still runs but the MQTT client
-does not cache that message. Use the [summary](#summarizing-a-test-callback)
+opaque. Use the [summary](#summarizing-a-test-callback)
 to check attribution. No code here establishes a door opening, unlock
 method, bolt position or package detection.
 
@@ -653,8 +661,9 @@ with explicit `version="v3"`, no domain, `key="lock_status"` and a value
 that is an object or a string encoding one JSON object. For string values
 the helper decodes one layer only, rejecting malformed JSON, duplicate
 keys and strings longer than 65,536 characters. The callback, cache and
-generic status event retain the original string. The helper returns a `LockStatusEvent` with `serial`, `channel` and three
-independent numeric codes: `door`, `lock` and `signal`.
+generic status event retain the original string. The helper returns a
+`LockStatusEvent` with `serial`, `channel` and three independent numeric
+codes: `door`, `lock` and `signal`.
 
 For example, a synthetic `value` of `{"door": "0", "signal": 7}` gives
 `door=0`, `lock=None`, `signal=7`. Integers and strings of 1–10 ASCII digits

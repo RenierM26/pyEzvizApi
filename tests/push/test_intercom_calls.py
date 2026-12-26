@@ -153,3 +153,15 @@ def test_mainland_lock_alarm_analysis_is_opt_in_and_not_a_physical_state() -> No
     assert "analysis_type" not in summarize_notification(
         decode_notification(frame), target_serial="LOCK", include_structure=True
     )
+
+
+@pytest.mark.parametrize("field", ["calling_type", "calling_status"])
+@pytest.mark.parametrize("value", ["0_1", "+1", " 1", "\uff11", "00000000001", "2147483648"])
+def test_malformed_call_codes_do_not_create_a_call(field: str, value: str) -> None:
+    kind, status = (value, "1") if field == "calling_type" else ("0", value)
+    raw = f"14,time,LOCK,0,{kind},id,{status}"
+    payload = decode_notification(json.dumps({"ext": raw}).encode())
+    assert normalize_intercom_call(payload) is None
+    assert summarize_notification(payload, target_serial="LOCK")[field] is None
+    # Also exercise the mapping API without going through CSV conversion.
+    assert normalize_intercom_call({"ext": {**payload["ext"], field: value}}) is None

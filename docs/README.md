@@ -21,6 +21,7 @@ These guides track `main`. For an installed PyPI version, use the docs at its
 | Inspect or save an existing set of camera recording parts | [Offline H.264 or HEVC conversion with optional AAC](native-recording.md) |
 | Use the SDK with Home Assistant | [Home Assistant integration status](home-assistant.md) |
 | Stream video or save images and recordings | [Media paths](media.md) |
+| Upgrade from 2.x to 3.0 | [Python, image and application changes](release-3.0.0.md) |
 | Upgrade from 1.x or replace removed imports | [2.0 upgrade notes](release-2.0.0.md) and [import compatibility](ha-compatibility.md) |
 
 ## Devices, inventory, and controls

@@ -5,6 +5,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+## v3.0.0 - 2026-12-26
+
+[Upgrading from 2.x](docs/release-3.0.0.md)
+
 ### Breaking changes
 
 - [Stacked lens JPEGs](docs/image-decryption.md#stacked-jpeg-snapshots) now use

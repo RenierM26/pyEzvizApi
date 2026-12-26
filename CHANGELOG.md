@@ -7,6 +7,14 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Decode [Channel-99 leave messages, device updates and system messages](docs/channel99.md#notification-decoding)
+  using the account's regional layout. Keep [call updates](docs/intercom.md#call-updates)
+  separate from alarms and use the mainland alarm ID only as a fallback.
+- Read [v3 lock status codes](docs/channel99.md#lock-status-reports) from
+  objects or JSON strings without inferring a physical state.
+- Compare [delivery counts](docs/channel99.md#counting-delivery-stages) and
+  [callback summaries](docs/channel99.md#summarizing-a-test-callback) without
+  sharing identifiers or raw messages. Default health output is unchanged.
 - Opt into [persistent alarm retries](docs/selfhosted.md#durable-alarm-delivery)
   for self-hosted camera reports. Monitor refused native uploads and
   confirmations with `on_coverage_warning`, independently of clip playback.
@@ -178,8 +186,9 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   for password login, refresh and Channel-99 registration. Select the login form
   from the app's three rollout flags and support explicitly requested trusted-device
   codes in the Python API. A [live Y3000FVX test](https://github.com/RenierM26/pyEzvizApi/issues/507#issuecomment-7674396362)
-  confirmed explicit v3 login and Channel-99 callbacks. Doorbell and package
-  events remain unverified.
+  confirmed explicit v3 login and Channel-99 callbacks. A
+  [follow-up test](docs/channel99-evidence.md#y3000fvx-videolock) confirmed
+  saved-session reuse and a doorbell call. Package delivery remains unverified.
 - Capture a [single JPEG over the LAN](docs/media-saving.md#one-local-jpeg-without-a-stream)
   with `HcNetSdkPurePythonClient.capture_jpeg()`. No preview, cloud call, vendor
   library or optional media package is needed. Verified on Air Husky.
@@ -235,6 +244,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Keep conflicting Channel-99 device IDs from misdirecting alarms, calls,
+  motion or status updates. A conflicting outer ID no longer overwrites
+  cached messages. Raw callbacks still run.
+- Reject malformed numeric codes instead of reporting false rings or calls.
 - Prevent intermittent “address already in use” errors when a
   [native recording hub](docs/native-motion.md#multi-camera-python-api) mixes
   fixed and automatically assigned listener ports.

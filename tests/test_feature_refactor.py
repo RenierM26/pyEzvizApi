@@ -1,12 +1,13 @@
 """Behavior and compatibility contracts for the focused device module refactor."""
 
-from io import BytesIO
+import gc
 import json
 from typing import Any
 from unittest.mock import MagicMock
+from weakref import ref
 
-from PIL import Image
 import pytest
+import turbojpeg as tj
 
 from pyezvizapi.devices import (
     audio,
@@ -20,6 +21,7 @@ from pyezvizapi.devices import (
     tracking,
 )
 from pyezvizapi.devices._port_payload import reported_port_security
+from tests._images import jpeg
 
 
 @pytest.mark.parametrize(
@@ -172,30 +174,37 @@ def test_port_cycles_do_not_mask_a_valid_sibling():
 
 @pytest.mark.parametrize("fail_save", [False, True])
 def test_lens_images_are_closed_even_when_crop_encoding_fails(monkeypatch, fail_save):
-    buf = BytesIO()
-    Image.new("RGB", (8, 17)).save(buf, format="JPEG")
-    closed = []
-    original_close, original_save = Image.Image.close, Image.Image.save
+    # An 8-row cut in 4:2:0 must re-encode. Check the lifetime of the
+    # actual decoded array and its slice views, including a failed encode.
+    source = jpeg((8, 17))
+    buffers = []
+    shapes = []
+    decode, encode = tj.TurboJPEG.decode, tj.TurboJPEG.encode
 
-    def close(image):
-        closed.append(image.size)
-        original_close(image)
+    def track_decode(codec, *args, **kwargs):
+        frame = decode(codec, *args, **kwargs)
+        buffers.append(ref(frame))
+        return frame
 
-    def save(image, *args, **kwargs):
+    def track_encode(codec, view, *args, **kwargs):
+        buffers.append(ref(view))
+        shapes.append(view.shape[:2])
         if fail_save:
             raise OSError("encoding failed")
-        return original_save(image, *args, **kwargs)
+        return encode(codec, view, *args, **kwargs)
 
-    monkeypatch.setattr(Image.Image, "close", close)
-    monkeypatch.setattr(Image.Image, "save", save)
+    monkeypatch.setattr(tj.TurboJPEG, "decode", track_decode)
+    monkeypatch.setattr(tj.TurboJPEG, "encode", track_encode)
     if fail_save:
         with pytest.raises(OSError, match="encoding failed"):
-            images.split_composite_image(buf.getvalue(), 2)
-        assert closed == [(8, 8), (8, 17)]
+            images.split_composite_image(source, 2)
+        assert shapes == [(8, 8)]
     else:
-        output = images.split_composite_image(buf.getvalue(), 2)
-        assert len(output) == 2
-        assert closed == [(8, 8), (8, 9), (8, 17)]
+        assert len(images.split_composite_image(source, 2)) == 2
+        assert shapes == [(8, 8), (9, 8)]
+    assert len(buffers) == 1 + len(shapes)
+    gc.collect()
+    assert all(buffer() is None for buffer in buffers)
 
 
 def test_decoded_empty_branches_do_not_hide_later_encoded_port_objects():

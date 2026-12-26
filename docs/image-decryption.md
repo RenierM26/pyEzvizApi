@@ -49,9 +49,9 @@ unverified until the corrected SDK is installed and its consumer cache is reset.
 
 ## App image variants and structured decoding
 
-Install `pyezvizapi[images]` for `pyezvizapi.devices.images`. Envelope parsing,
-AES and `EzvizClient.download_alarm_image` do not require Pillow. All CPU-bound
-image work still belongs in a worker when called from an async application.
+Import `pyezvizapi.devices.images` with the base SDK. Envelope parsing, AES,
+`EzvizClient.download_alarm_image`, separate JPEGs and channel-indexed records
+do not require a pixel decoder. Run CPU-bound work in a worker in async apps.
 
 ```python
 from pyezvizapi import ImageKeyMode, ImageRecord
@@ -101,6 +101,38 @@ Both lengths must account for the entire decoded record. This is preservation,
 not a face/detection schema or overlay renderer. Versioned auxiliary TLVs remain
 in `trailer`, distinct from the decrypted footer. Framing and decryption of all
 records must succeed before any result is returned.
+
+### Stacked JPEG snapshots
+
+Only splitting a **single JPEG containing vertically stacked views** needs a
+codec. This includes `split_composite_image(data, parts)` and the stacked case
+of `process_image_bytes`. A single lens, concatenated JPEGs and PNG passthrough
+do not load it.
+
+- Standalone: install `pyezvizapi[images]` (PyTurboJPEG 1.x and NumPy) **and**
+  the native libjpeg-turbo runtime. On Debian/Ubuntu the library package is
+  `libturbojpeg0`; on macOS use `brew install jpeg-turbo`. On Windows use the
+  [official installer](https://github.com/libjpeg-turbo/libjpeg-turbo/releases)
+  for the Python process architecture. The Python package is **PyTurboJPEG**,
+  not the similarly named `turbojpeg` distribution.
+- Check the runtime in the same environment with
+  `python -c 'from turbojpeg import TurboJPEG; TurboJPEG()'`. A missing wrapper
+  or native library raises `PyEzvizError` when a split is requested.
+- Home Assistant Core 2026.12.3's official image and camera component already
+  provide these dependencies. The SDK does not import Home Assistant. This
+  change does not replace HA's own dependencies or change a consumer that
+  splits images itself.
+
+The splitter uses a single lossless crop operation when every lens starts on
+a JPEG block-row boundary. For example, 4:2:0 uses 16-row groups, so a 1080-row
+cut needs a full decode and quality-90 re-encode, not a rounded cut. Remainder
+rows stay with the last lens. Crops omit source EXIF thumbnails. Lossless refers
+to the compressed coefficients; colors at a new edge may interpolate differently.
+Do not rely on identical JPEG bytes or file sizes across SDK versions.
+
+Undecodable snapshots pass through as one original payload. A split exceeding
+64 parts or 33,554,432 source pixels, or requesting more lenses than rows, raises
+`PyEzvizError` before allocating the crop buffers.
 
 ### Route-specific envelopes
 

@@ -1,16 +1,15 @@
 """Offline contracts for reusable vendor controls and multi-lens images."""
 
 from copy import deepcopy
-from io import BytesIO
 import json
 from struct import pack
 from unittest.mock import MagicMock
 
-from PIL import Image
 import pytest
 
 from pyezvizapi.devices import audio, controls, images
 from pyezvizapi.exceptions import PyEzvizError
+from tests._images import decoded_size, jpeg as make_jpeg
 
 
 def data(config, *, category="IPC", encoded=False):
@@ -131,22 +130,14 @@ def test_tracking_and_encoded_app_readers():
 
 
 def test_concatenated_and_composite_lenses():
-    buf = BytesIO()
-    Image.new("RGB", (8, 17), (80, 40, 20)).save(buf, format="JPEG")
-    jpeg = buf.getvalue()
+    jpeg = make_jpeg((8, 17), (80, 40, 20))
     assert images.extract_jpeg_segments(b"prefix" + jpeg + jpeg) == [jpeg, jpeg]
     parts = images.split_composite_image(jpeg, 2)
-    sizes = []
-    for part in parts:
-        with Image.open(BytesIO(part)) as decoded:
-            decoded.load()
-            sizes.append(decoded.size)
+    sizes = [decoded_size(part) for part in parts]
     assert sizes == [(8, 8), (8, 9)]
     assert images.split_composite_image(b"invalid", 2) == [b"invalid"]
     selected = images.process_image_bytes(jpeg, None, 1, 2)
-    with Image.open(BytesIO(selected)) as decoded:
-        selected_size = decoded.size
-    assert selected_size == (8, 8)
+    assert decoded_size(selected) == (8, 8)
 
 
 @pytest.mark.parametrize("cached", [False, True])
@@ -201,9 +192,7 @@ def test_inner_port_enable_overrides_enclosing_hint():
 
 
 def jpeg_bytes(size=(16, 17)):
-    stream = BytesIO()
-    Image.new("RGB", size, (20, 80, 40)).save(stream, format="JPEG")
-    return stream.getvalue()
+    return make_jpeg(size, (20, 80, 40))
 
 
 def jpeg_with_exif_thumbnail():
@@ -231,10 +220,7 @@ def test_embedded_thumbnail_is_not_a_frame_boundary(monkeypatch):
     monkeypatch.setattr(images, "decrypt_image", lambda *_: jpeg + second)
     first = images.process_image_bytes(b"encrypted", "key", 1, 2)
     last = images.process_image_bytes(b"encrypted", "key", 2, 2)
-    with Image.open(BytesIO(first)) as decoded:
-        decoded.load()
-        size = decoded.size
-    assert size == (16, 17)
+    assert decoded_size(first) == (16, 17)
     assert last == second
 
 

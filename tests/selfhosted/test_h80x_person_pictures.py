@@ -7,7 +7,6 @@ import asyncio
 import base64
 from contextlib import asynccontextmanager
 from datetime import timedelta, timezone
-import io
 import json
 import ssl
 import zlib
@@ -116,7 +115,7 @@ async def post(port, client, ticket, reference, file_id, **changes):
 
 @pytest.mark.parametrize("version", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3])
 def test_person_picture_needs_exact_grant_bound_metadata_and_das_confirmation(contexts, version):
-    image_module = pytest.importorskip("PIL.Image")
+    av = pytest.importorskip("av")
     client, tls = contexts
     client.minimum_version = client.maximum_version = version
     tls.minimum_version = tls.maximum_version = version
@@ -138,10 +137,10 @@ def test_person_picture_needs_exact_grant_bound_metadata_and_das_confirmation(co
             await _send(peer, REPORT, 41, json.dumps(report(reference, file_id)), 1)
             assert len(pictures) == 1 and pictures[0].jpeg == photo.JPEG
             assert pictures[0].width == pictures[0].height == 8
-            with image_module.open(io.BytesIO(pictures[0].jpeg)) as image:
-                image.load()
-                assert image.format == "JPEG" and image.size == (8, 8)
-                assert len(image.tobytes()) == 64
+            (image,) = av.CodecContext.create("mjpeg", "r").decode(av.Packet(pictures[0].jpeg))
+            assert (image.width, image.height) == (8, 8)
+            assert image.format.name == "gray"
+            assert image.planes[0].width * image.planes[0].height == 64
             assert pictures[0].event.event_type == "person"
             assert not pictures[0].event.provisional
             assert events[-1] == pictures[0].event and len(events) == 2

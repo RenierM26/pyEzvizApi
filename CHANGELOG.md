@@ -7,6 +7,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Breaking changes
 
+- [Stacked lens JPEGs](docs/image-decryption.md#stacked-jpeg-snapshots) now use
+  TurboJPEG instead of Pillow. Reinstall `pyezvizapi[images]` and install the
+  native `libturbojpeg` library on standalone systems. Aligned views are cropped
+  losslessly; other views keep exact row boundaries. Separate JPEGs and
+  channel records no longer need an image extra.
 - Python 3.13 or newer is required. Upgrade Python and recreate your virtual
   environment before upgrading the SDK. For Python 3.12, stay on
   `pyezvizapi==2.9.1`. We recommend Python 3.14 for new environments.

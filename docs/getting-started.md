@@ -22,8 +22,9 @@ python -m pip install pyezvizapi
 
 ### Optional dependencies
 
-- `python -m pip install 'pyezvizapi[images]'` adds Pillow for image-processing
-  helpers. Basic image download and decryption do not need Pillow.
+- To split [stacked lens snapshots](image-decryption.md#stacked-jpeg-snapshots),
+  install the native `libturbojpeg` library and run `python -m pip install 'pyezvizapi[images]'`.
+  Download, decryption and selection of separate JPEGs need neither.
 - `python -m pip install 'pyezvizapi[streaming]'` adds PyAV for PyAV-backed
   streaming APIs.
 - FFmpeg and FFprobe are separate system programs. See the [media path table](media.md)

@@ -1,16 +1,15 @@
 """Synthetic length-delimited image envelopes; no camera data or credentials."""
 
-from io import BytesIO
 from struct import pack
 
 from Crypto.Cipher import AES
-from PIL import Image
 import pytest
 
 from pyezvizapi._shared.image_crypto import decrypt_image
 from pyezvizapi.constants import HIK_ENCRYPTION_HEADER
 from pyezvizapi.devices.images import process_image_bytes
 from pyezvizapi.exceptions import PyEzvizError
+from tests._images import decoded_size, jpeg
 
 PASSWORD = "TESTONLY"
 
@@ -20,12 +19,6 @@ HASH_HEADERS = {
     "OTHER": b"bd661a48d4043d7c583bc1c3aee5f523",
 }
 PREFIX = b"mutichhikpic\x00\x01"
-
-
-def jpeg(size):
-    with BytesIO() as buf, Image.new("RGB", size, (20, 60, 90)) as image:
-        image.save(buf, format="JPEG")
-        return buf.getvalue()
 
 
 def encrypt(plain, password=PASSWORD):
@@ -54,10 +47,7 @@ def test_declared_extents_decrypt_all_frames_and_select_each_lens(sizes, trailer
     for index, (plain, size) in enumerate(zip(plains, sizes, strict=True), 1):
         selected = process_image_bytes(payload, PASSWORD, index, len(plains))
         assert selected == plain
-        with Image.open(BytesIO(selected)) as decoded:
-            decoded.load()
-            decoded_size = decoded.size
-        assert decoded_size == size
+        assert decoded_size(selected) == size
 
 
 def test_unknown_outer_suffix_and_record_metadata_are_not_frame_counts():

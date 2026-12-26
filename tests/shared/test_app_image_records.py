@@ -1,13 +1,11 @@
 """App-backed image variants, using only public synthetic keys and images."""
 
 from dataclasses import FrozenInstanceError
-from io import BytesIO
 from random import Random
 from struct import pack
 from types import SimpleNamespace
 
 from Crypto.Cipher import AES
-from PIL import Image
 import pytest
 
 from pyezvizapi._shared.image_crypto import ImageKeyMode, decrypt_image, decrypt_image_block
@@ -17,6 +15,7 @@ from pyezvizapi.constants import HIK_ENCRYPTION_HEADER
 from pyezvizapi.devices import images
 from pyezvizapi.devices.images import decode_image_records, process_image_bytes
 from pyezvizapi.exceptions import PyEzvizError
+from tests._images import decoded_size, jpeg, png
 
 PASSWORD = "TESTONLY"
 HEX_KEY = "0123456789abcdef0123456789abcdef"
@@ -31,19 +30,11 @@ HASHES = {
 KINDS = ("mutichhikpic", "hikpic", "hiklittlepic", "mutichhiklit")
 
 
-def jpeg(size=(12, 8)):
-    with BytesIO() as output, Image.new("RGB", size, (20, 80, 100)) as image:
-        image.save(output, format="JPEG")
-        return output.getvalue()
-
-
 @pytest.fixture(scope="module")
 def png_with_jpeg_markers():
     # Fixed synthetic pixels, not cryptographic randomness or private imagery.
     pixels = Random(0).randbytes(256 * 256 * 3)
-    with Image.frombytes("RGB", (256, 256), pixels) as image, BytesIO() as output:
-        image.save(output, format="PNG")
-        payload = output.getvalue()
+    payload = png((256, 256), "rgb24", pixels)
     assert payload.find(b"\xff\xd8") > 0
     return payload
 
@@ -195,8 +186,7 @@ def test_clear_concatenation_and_composite_need_no_key():
     first, second = jpeg((8, 8)), jpeg((10, 8))
     assert process_image_bytes(first + second, None, 2, 2) == second
     assert [record.image_data for record in decode_image_records(first + second)] == [first, second]
-    with Image.open(BytesIO(process_image_bytes(jpeg((10, 16)), None, 2, 2))) as image:
-        size = image.size
+    size = decoded_size(process_image_bytes(jpeg((10, 16)), None, 2, 2))
     assert size == (10, 8)
 
 
@@ -438,11 +428,8 @@ def test_png_pixel_bytes_are_not_jpeg_frame_boundaries(
     assert records[0].image_data == plain
     selected = process_image_bytes(payload, key, 1, 1, key_mode=mode)
     assert selected == plain
-    with Image.open(BytesIO(selected)) as image:
-        image.load()
-        size, image_format = image.size, image.format
-    assert size == (256, 256)
-    assert image_format == "PNG"
+    assert selected.startswith(b"\x89PNG\r\n\x1a\n")
+    assert decoded_size(selected, "png") == (256, 256)
     client, _ = client_with_image(monkeypatch, payload)
     assert (
         client.download_alarm_image("https://image.example.test", encryption_key=key, key_mode=mode)
@@ -467,9 +454,8 @@ def test_png_and_jpeg_records_keep_formats_and_channel_identity(png_with_jpeg_ma
 @pytest.mark.parametrize("kind", ["raw", "hikpic", "unindexed-multi"])
 @pytest.mark.parametrize("password", [None, PASSWORD])
 def test_nonjpeg_images_are_not_guessed_to_be_jpeg_composites(image_mode, kind, password):
-    with Image.new(image_mode, (16, 16)) as image, BytesIO() as output:
-        image.save(output, format="PNG")
-        plain = output.getvalue()
+    plain = png((16, 16), {"RGBA": "rgba", "P": "pal8"}[image_mode])
+    assert plain[25] == {"RGBA": 6, "P": 3}[image_mode]  # IHDR color type
     if kind == "raw":
         payload = plain
     elif kind == "hikpic":

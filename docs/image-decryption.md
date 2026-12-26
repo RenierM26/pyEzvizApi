@@ -129,14 +129,19 @@ picture = select_alarm_image(records, alarm)
   `jointChan` as a list or JSON array string. For example, `[2, 1]` puts
   channel 1 second. Require a unique ID for each picture, in agreement
   with any record tags. This is **not** a request to cut a wide JPEG.
-- With no layout, a sole untagged image is returned intact for the alarm's
+- Some alarms (observed on an H9c) send `{"jointChan":"[2,1]"}` without
+  `image_layout`. Accept this only when **every** record has a unique
+  channel tag and the tags match the list exactly, in order. Here channel 2
+  is the first picture. The list alone cannot identify untagged pictures.
+- With no layout or order, a sole untagged image is returned intact for the alarm's
   channel. A missing channel or occurrence, ambiguous list or conflicting
   layout raises `PyEzvizError` rather than substituting another view.
   Keep the records for inspection; do not fall back to positional selection.
 
-The EZVIZ Android 7.6.9.1104 message view uses the channel's position in
-`jointChan` for horizontal pictures. The file opener selects a decoded
-record. Preview loaders can also stack or scale pictures **for display**.
+EZVIZ Android 7.6.9.1104 distinguishes a multi-picture message from
+a horizontal one. Its message model checks for multiple `jointChan` entries;
+the message view requires `image_layout: "horizontal"` to select a record
+by list position. Preview loaders can stack or scale pictures **for display**.
 A screenshot, lens count or advertised sensor resolution does not establish
 where to cut the original response. The SDK leaves display scaling to the UI.
 

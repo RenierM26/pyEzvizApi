@@ -117,8 +117,8 @@ def _channel_id(value: object) -> int:
     return int(index)
 
 
-def _horizontal_order(alarm: Mapping[str, object]) -> list[int] | None:
-    """The app indexes separate pictures, not columns of a wide JPEG."""
+def _joint_order(alarm: Mapping[str, object], *, tagged: bool) -> list[int] | None:
+    """Read the order of separate pictures, not columns of a wide JPEG."""
     ext = alarm.get("ext")
     if ext is None:
         return None
@@ -133,13 +133,15 @@ def _horizontal_order(alarm: Mapping[str, object]) -> list[int] | None:
         raise PyEzvizError("Invalid alarm customer info")
     if "image_layout" not in info and "jointChan" not in info:
         return None
+    # Without a layout, jointChan can confirm record tags but cannot assign them.
+    if "image_layout" in info:
+        if info["image_layout"] != "horizontal":
+            raise PyEzvizError("Unsupported alarm picture layout")
+    elif not tagged:
+        raise PyEzvizError("Missing layout for untagged alarm pictures")
     order = _layout_value(info.get("jointChan"))
-    if (
-        info.get("image_layout") != "horizontal"
-        or not isinstance(order, list)
-        or not 2 <= len(order) <= _MAX_LENSES
-    ):
-        raise PyEzvizError("Unsupported or incomplete alarm picture layout")
+    if not isinstance(order, list) or not 2 <= len(order) <= _MAX_LENSES:
+        raise PyEzvizError("Invalid alarm picture order")
     channels = [_channel_id(n) for n in order]
     if len(set(channels)) != len(channels):
         raise PyEzvizError("Duplicate channel in alarm layout")
@@ -178,9 +180,9 @@ def select_alarm_image(
     channel = _channel_id(alarm.get("channel"))
     if type(image_index) is not int or image_index < 0:
         raise PyEzvizError("Invalid alarm image occurrence")
-    order = _horizontal_order(alarm)
     ids: Sequence[int | None] = _record_channels(records)
     tagged = any(i is not None for i in ids)
+    order = _joint_order(alarm, tagged=tagged)
     if vertical_layout is not None:
         if tagged or order is not None or len(records) != 1 or image_index:
             raise PyEzvizError("Conflicting vertical alarm layout")

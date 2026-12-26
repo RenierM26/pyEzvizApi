@@ -115,6 +115,52 @@ def test_no_layout_hint_does_not_create_an_order(frames, ext):
         images.select_alarm_image(images.decode_image_records(b"".join(frames)), message)
 
 
+@pytest.mark.parametrize("second_size", [(1920, 1080), (1280, 720)])
+def test_joint_channels_confirm_tagged_pictures_without_layout(monkeypatch, second_size):
+    # H9c messages encode both customerInfo and its jointChan list as strings.
+    info = json.dumps({"jointChan": "[2,1]"})
+    message = dict(alarm(2, info), pic=URL)
+    normalized = EzvizCamera._normalize_unified_message(object.__new__(EzvizCamera), message)  # noqa: SLF001
+    first = jpeg((1920, 1080), (20, 20, 20))
+    second = jpeg(second_size, (210, 210, 210))
+    body = envelope("mutichhikpic", [encrypt(first), encrypt(second)], [2, 1])
+    client, _ = client_for(monkeypatch, body)
+    records = client.download_alarm_image_records(normalized["picUrl"], encryption_key=PASSWORD)
+
+    assert [r.channel_id for r in records] == [2, 1]
+    assert images.select_alarm_image(records, normalized) == first
+    assert images.select_alarm_image(records, alarm(1, info)) == second
+    with pytest.raises(PyEzvizError):
+        images.select_alarm_image(records, alarm(3, info))
+    with pytest.raises(PyEzvizError):
+        images.select_alarm_image(records, normalized, image_index=1)
+
+
+def test_joint_channels_without_layout_require_every_tag_in_order(frames):
+    records = images.decode_image_records(
+        envelope("mutichhikpic", frames, [2, 0]), preserve_zero_channel=True
+    )
+    message = alarm(0, {"jointChan": [2, 0]})
+    assert images.select_alarm_image(records, message) == frames[1]
+
+    untagged = images.decode_image_records(b"".join(frames))
+    for invalid in (records[::-1], records[:1], untagged, [records[0], untagged[1]]):
+        with pytest.raises(PyEzvizError):
+            images.select_alarm_image(invalid, message)
+    with pytest.raises(PyEzvizError):
+        images.select_alarm_image(records, message, vertical_layout=[(2, 144), (0, 108)])
+    repeated = [records[0], records[0]]
+    with pytest.raises(PyEzvizError):
+        images.select_alarm_image(repeated, alarm(2, {"jointChan": [2, 2]}))
+
+
+@pytest.mark.parametrize("layout", [None, "", "vertical", False])
+def test_joint_channels_do_not_override_explicit_invalid_layout(frames, layout):
+    records = images.decode_image_records(envelope("mutichhikpic", frames, [2, 1]))
+    with pytest.raises(PyEzvizError):
+        images.select_alarm_image(records, alarm(2, {"jointChan": [2, 1], "image_layout": layout}))
+
+
 @pytest.mark.parametrize("encoded", [False, True])
 def test_joint_channel_order_survives_unified_alarm_and_download(monkeypatch, frames, encoded):
     info = horizontal("[2,1]" if encoded else [2, 1])

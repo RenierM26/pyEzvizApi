@@ -254,14 +254,18 @@ class SelfHostedServer:
         self._closing = True
         for server in self._servers:
             server.close()
-        for writer in list(self._writers):
-            close_writer(writer)
-        for session in self._sessions.values():
-            self._retire(session)
+        self._close_connections()
         for server in self._servers:
             with suppress(Exception):
                 await server.wait_closed()
         self._servers = []
+
+    def _close_connections(self) -> None:
+        """Retire accepted clients without waiting for media workers."""
+        for writer in list(self._writers):
+            close_writer(writer)
+        for session in self._sessions.values():
+            self._retire(session)
 
     # ----------------------------------------------------------------- public API
 

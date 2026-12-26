@@ -1,5 +1,8 @@
 # Isolated integration acceptance runtime, not core library dependencies.
 pytest-homeassistant-custom-component==0.13.375
+# Match HA 2026.10.4's Bluetooth manifest. The test plugin patches
+# habluetooth.util.recover_adapter, which is absent in habluetooth 10.
+habluetooth==7.1.2
 PyTurboJPEG==1.8.3
 av==19.0.0
 numpy==2.3.2

@@ -170,6 +170,12 @@ of that new set was not verified. The original service and OFF flags were
 checked after scoped cleanup. This extends the evidence to confirmed uploads,
 not the full OFF → reported ON → playable-new-clip chain.
 
+For an always-on receiver with shared ports and per-camera recording state,
+see the [multi-camera service](native-motion.md#continuous-multi-camera-service).
+It can [enable on connection](native-motion.md#enable-on-connection) for
+individually selected cameras, including on re-authentication. This replaces
+the channel-1 schedule at every login and is off by default.
+
 For repeated capture, [native motion recording](native-motion.md) coordinates
 grants, confirmed uploads, verified conversion and rearming. It does not
 issue this command. The runnable example can request it separately.
@@ -410,6 +416,62 @@ enable was acknowledged, but no ON report arrived; external recording flags
 were OFF after recovery. This verifies a provisional motion indication, not
 persistent enable, physical motion, an upload or end-to-end automatic recording.
 The opaque `cloudEnable` integer was not a 0/1 flag.
+
+### Durable alarm delivery
+
+For one camera, pass an opt-in `AlarmOutbox.on_event` to the receiver. It
+queues **alarm reports** without waiting for a JPEG, a recording or a remote
+response. A provisional request can be the only observation: the outbox counts
+these separately, **not** as confirmed alarms. If early indications matter,
+also handle `event.provisional` in your callback and label them as provisional.
+The outbox does not change the server’s event filtering or wire replies.
+
+```python
+from pyezvizapi.selfhosted.alerts import Alarm, AlarmOutbox
+
+
+async def run_receiver(make_server, stop, directory, serial, inbox):
+    # The application supplies the server factory, stop event and durable inbox.
+    async def deliver(alarm: Alarm) -> bool:
+        return await inbox.accept_once(alarm.key, alarm.channel, alarm.event_type, alarm.timestamp)
+
+    async with AlarmOutbox(directory, serial, deliver) as outbox:
+        server = make_server(on_event=outbox.on_event)
+        await server.start()
+        try:
+            await stop.wait()
+        finally:
+            await server.stop()
+            await outbox.flush()
+    return outbox.counts()
+```
+
+Use a dedicated, initially empty, absolute POSIX `Path` (mode 0700, trusted
+parents, local storage, no links) per camera and recipient. Keep it private:
+SQLite holds channel, event type, camera-local timestamp and opaque hashes,
+not media, raw references or credentials. Use one writer. Reopen the same
+directory with the same serial to retry pending reports. Stop event intake
+before closing. A fast callback enqueues a write; **only a completed commit
+survives restart**. `flush()` waits for submitted writes, not delivery.
+
+The asynchronous sink must be cancellation-safe, deduplicate by `alarm.key`
+and return exactly `True` only after acceptance. This is not proof of a human
+seeing the alert. Exceptions, timeouts and missing acknowledgements retry
+behind ready alarms (defaults: 5 s timeout and 5 s retry delay). A crash
+after delivery but before recording the acknowledgement can repeat a send.
+The key covers serial, alarm reference, channel, event type and timestamp.
+An acknowledgement removes the payload; only a bounded set of keys remains
+for replay suppression.
+
+Monitor `counts()` during operation. `committed`, `acknowledged`, `duplicate`
+and `unconfirmed` are cumulative **per run**, not a queue depth. Check
+`queue_full`, `store_full`, `write_failed`, `storage_failure`, `unsupported`
+and `not_admitted` urgently. Capacity (default 1024) bounds outstanding
+writes, pending reports and retained acknowledgement keys separately.
+A full queue or failed insert can lose a **new** report, not evict a pending
+one. Warnings log fixed reasons at counts 1, 2, 4, 8 and so on. No transport
+is enabled automatically; the outbox cannot recover an event that never
+reached the callback.
 
 ### Person detection
 

@@ -16,7 +16,7 @@ import requests
 
 from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.devices.camera_events import normalize_camera_event
-from pyezvizapi.devices.intercom_events import normalize_intercom_event
+from pyezvizapi.devices.intercom_events import normalize_intercom_call, normalize_intercom_event
 from pyezvizapi.exceptions import EzvizPushFatalError
 from pyezvizapi.push.longlink import codec as wire
 from pyezvizapi.push.longlink.auth import PushCredentials
@@ -25,12 +25,15 @@ from pyezvizapi.push.mqtt import MQTTClient
 from pyezvizapi.push.notifications import (
     DefenceSettingEvent,
     DeviceStatusEvent,
+    LockStatusEvent,
     StatusLedEvent,
     SwitchStatusEvent,
     normalize_defence_setting_event,
     normalize_device_status_event,
+    normalize_lock_status_event,
     normalize_status_led_event,
     normalize_switch_status_event,
+    summarize_notification,
 )
 from pyezvizapi.push.paho import set_keepalive
 
@@ -712,4 +715,306 @@ def test_h9c_recording_mode_report(enabled: bool) -> None:
         "TESTCAM001", DeviceSwitchType.ALL_DAY_VIDEO, enabled, channel=0
     )
     assert normalize_status_led_event(received[0]) is None
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("mainland", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_call_and_device_updates_share_cache_not_callback_history(
+    reverse: bool, mainland: bool
+) -> None:
+    """A lock can report several unrelated events during one doorbell test."""
+    messages = [
+        "14,2026-11-15+12:40:00,LOCK,1,0,private-call,1,private-url,0,,0",
+        "3,10016,2026-11-15 12:40:01,LOCK,1,private-info,,0",
+    ]
+    if reverse:
+        messages.reverse()
+    broker, seen = Mock(), Mock()
+    with requests.Session() as http:
+        token = {"username": "test"}
+        if mainland:
+            token.update(brand="ezviz-cn", api_url="api.ys7.com")
+        sdk = MQTTClient(token, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        connection._receive(broker, _envelope(9000, 1, b"not-json"), KEY)
+        for seq, raw in enumerate(messages, start=1):
+            connection._receive(broker, _notification_message(seq, {"ext": raw}), KEY)
+            assert seen.call_count == seq
+            assert sdk.messages_by_device == {"LOCK": seen.call_args.args[0]}
+    received = [item.args[0] for item in seen.call_args_list]
+    if reverse:
+        received.reverse()
+    call, device = received
+    event = normalize_intercom_call(call)
+    assert event is not None and event.is_incoming and event.calling_type == 0
+    assert normalize_intercom_call(device) is None
+    assert all(normalize_intercom_event(item) is None for item in received)
+    assert summarize_notification(call, target_serial="LOCK") == {
+        "target": "match",
+        "channel_type": 14,
+        "calling_type": 0,
+        "calling_status": 1,
+        "has_calling_id": True,
+        "analysis_type": 0,
+    }
+    assert summarize_notification(device, target_serial="LOCK") == {
+        "target": "match",
+        "channel_type": 3,
+        "device_event_code": 10016,
+        "calling_type": 0 if mainland else None,
+    }
+    broker.publish.assert_not_called()
+
+
+def test_call_status_updates_retain_call_identity_without_repeating_incoming() -> None:
+    seen, broker = Mock(), Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        for status in (1, 2, 3):
+            raw = f"14,time,LOCK,1,4,call-id,{status},,0,,0"
+            connection._receive(broker, _notification_message(status, {"ext": raw}), KEY)
+            assert seen.call_count == status
+            call = normalize_intercom_call(sdk.messages_by_device["LOCK"])
+            assert call is not None and call.calling_id == "call-id"
+            assert call.calling_status == status and call.is_incoming is (status == 1)
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("brand", ["ezviz", "ezviz-cn", "beansview"])
+def test_notification_layout_follows_account_not_wire_fields(brand: str) -> None:
+    """Replay identical frames with conflicting slots and misleading envelope metadata."""
+    mainland = brand == "ezviz-cn"
+    token = {"username": "test", "brand": brand}
+    if mainland:
+        token["api_url"] = "api.ys7.com"
+    messages = [
+        "3,10016,time,LOCK",
+        "3,10016,time,LOCK,1,7,42,0",
+        "1,time,LOCK,1,2701,,,,,0,private-id,0,,1,private-analysis,,image,,,2701",
+        "14,time,LOCK,1,0,private-call,1,url,0,,0,analysis,name,caller,cn-info,intl-info",
+    ]
+    broker, seen = Mock(), Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=seen)
+        connection = session(sdk._handle_payload)
+        for seq, raw in enumerate(messages, start=1):
+            payload: dict[str, object] = {"ext": raw, "brand": "ezviz" if mainland else "ezviz-cn"}
+            connection._receive(broker, _notification_message(seq, payload), KEY)
+            assert seen.call_count == seq
+            if (seq == 1 and brand != "ezviz") or (seq == 2 and brand == "beansview"):
+                assert not sdk.messages_by_device
+            else:
+                assert sdk.messages_by_device == {"LOCK": seen.call_args.args[0]}
+    short, device, alarm, call = [item.args[0] for item in seen.call_args_list]
+    if brand == "ezviz":
+        assert short["ext"]["channel_no"] == -1
+    if brand == "beansview":
+        assert device["ext"] == {"channel_type": "3", "raw_fields": messages[1].split(",")[1:]}
+    else:
+        assert device["ext"]["subType"] == (7 if mainland else 42)
+        assert device["ext"].get("calling_type") == (0 if mainland else None)
+    assert normalize_intercom_event(device) is None
+    assert alarm["ext"]["file_id"] == "private-id" and alarm["ext"]["msgId"] == ""
+    assert alarm["ext"]["subType"] == 2701
+    event = normalize_intercom_event(alarm)
+    if mainland:
+        assert event is not None and event.event_id == "private-id"
+        assert alarm["ext"]["analysisResult"] == "private-analysis"
+    else:
+        assert event is None
+        assert (
+            not {"alarmId", "analysisType", "analysisResult", "alarmFileId"} & alarm["ext"].keys()
+        )
+    assert call["ext"]["custom_info"] == ("cn-info" if mainland else "intl-info")
+    incoming = normalize_intercom_call(call)
+    assert incoming is not None and incoming.is_incoming and incoming.calling_type == 0
+    assert summarize_notification(call, target_serial="LOCK") == {
+        "target": "match",
+        "channel_type": 14,
+        "calling_type": 0,
+        "calling_status": 1,
+        "analysis_type": 0,
+        "has_calling_id": True,
+    }
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("mainland", [False, True])
+@pytest.mark.parametrize("encoded_value", [False, True])
+def test_unattributed_callback_before_lock_report_stays_unattributed(
+    mainland: bool, encoded_value: bool
+) -> None:
+    """A nearby report must not lend its identity to an opaque frame."""
+    token = {"username": "test"}
+    if mainland:
+        token.update(brand="ezviz-cn", api_url="api.ys7.com")
+    value = {"door": "0", "signal": 7}
+    ext = {
+        "x-type": "devStatus",
+        "version": "v3",
+        "deviceSerial": "LOCK",
+        "localIndex": "0",
+        "key": "lock_status",
+        "value": json.dumps(value) if encoded_value else value,
+    }
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=received.append)
+        connection = session(sdk._handle_payload)
+        first = _notification_message(1, {"deviceSerial": "LOCK", "ext": "4,private,LOCK,0"})
+        connection._receive(broker, first, KEY)
+        assert not sdk.messages_by_device
+        second = _notification_message(2, {"ext": json.dumps(ext)})
+        connection._receive(broker, second, KEY)
+        assert sdk.messages_by_device == {"LOCK": {"ext": ext}}
+
+    unknown, report = received
+    assert normalize_lock_status_event(unknown) is None
+    assert summarize_notification(unknown, target_serial="LOCK", include_structure=True) == {
+        "target": "unattributed",
+        "reason": "no_ext_serial",
+        "outer_serial_present": True,
+        "channel_type": 4,
+        "opaque_tail_length": 3,
+    }
+    assert report == {"ext": ext}
+    assert normalize_lock_status_event(report) == LockStatusEvent("LOCK", 0, door=0, signal=7)
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("mainland", [True, False])
+def test_system_message_identity_and_following_status(mainland: bool) -> None:
+    token = {"username": "test"}
+    if mainland:
+        token.update(brand="ezviz-cn", api_url="api.ys7.com")
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    prefix = ",".join(["4", "10069", "private-time", *([""] * 10), "7", ""])
+    metadata = "type=2701|dev=LOCK|pic=0|smartType=9"
+    report = {
+        "x-type": "devStatus",
+        "deviceSerial": "LOCK",
+        "version": "v3",
+        "key": "lock_status",
+        "localIndex": "0",
+        "value": {"door": 0},
+    }
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        unattributed: list[dict[str, object]] = [
+            {"ext": prefix + metadata, "deviceSerial": "OTHER"},
+            {"ext": prefix + metadata + "|dev=OTHER"},
+            {"ext": prefix, "deviceSerial": "LOCK"},
+        ]
+        for seq, msg in enumerate(unattributed, 1):
+            conn._receive(broker, _notification_message(seq, msg), KEY)
+            assert not sdk.messages_by_device
+            assert summarize_notification(received[-1], target_serial="LOCK") == {
+                "target": "unattributed"
+            }
+        conn._receive(
+            broker,
+            _notification_message(
+                4,
+                {
+                    "ext": prefix + metadata,
+                    "deviceSerial": "LOCK",
+                    "brand": "ezviz" if mainland else "ezviz-cn",
+                },
+            ),
+            KEY,
+        )
+        assert sdk.messages_by_device == {"LOCK": received[3]}
+        summary = summarize_notification(received[3], target_serial="LOCK", include_structure=True)
+        assert summary["system_event_code"] == 10069
+        assert summary["smart_type"] == (9 if mainland else None)
+        assert summary["metadata_type"] == (None if mainland else 2701)
+        conn._receive(broker, _notification_message(5, {"ext": json.dumps(report)}), KEY)
+        assert len(received) == 5
+        assert normalize_lock_status_event(received[-1]) == LockStatusEvent("LOCK", 0, door=0)
+        assert sdk.messages_by_device == {"LOCK": {"ext": report}}
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize("mainland", [False, True])
+@pytest.mark.parametrize("raw", ["2,time,LOCK,1,2701,id,0", "3,20,time,LOCK,1,0"])
+def test_leave_and_device_updates_cannot_overwrite_a_conflicting_device(
+    mainland: bool, raw: str
+) -> None:
+    token = {"username": "test"}
+    if mainland:
+        token.update(brand="ezviz-cn", api_url="api.ys7.com")
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient(token, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        for seq, outer in enumerate(("LOCK", "OTHER"), 1):
+            frame = _notification_message(seq, {"deviceSerial": outer, "ext": raw})
+            conn._receive(broker, frame, KEY)
+            assert sdk.messages_by_device == {"LOCK": received[0]}
+    valid, conflict = received
+    assert summarize_notification(valid, target_serial="LOCK")["target"] == "match"
+    assert (
+        summarize_notification(conflict, target_serial="LOCK", include_structure=True)["reason"]
+        == "conflicting_identifiers"
+    )
+    assert normalize_intercom_call(valid) is None and normalize_intercom_event(valid) is None
+    broker.publish.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "ext",
+    [
+        "1,time,LOCK,1,2701,,,,,,alarm-id,,,,,message-id",
+        "14,time,LOCK,1,0,call-id,1",
+        {
+            "x-type": "devStatus",
+            "deviceSerial": "LOCK",
+            "localIndex": "0",
+            "key": "lock_status",
+            "version": "v3",
+            "value": {"lock": 0},
+        },
+    ],
+    ids=["alarm", "call", "status"],
+)
+def test_conflicting_envelope_keeps_callback_not_cache_or_event(ext: object) -> None:
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        for seq, outer in enumerate(("LOCK", "OTHER"), 1):
+            frame = _notification_message(seq, {"deviceSerial": outer, "ext": ext})
+            conn._receive(broker, frame, KEY)
+
+    valid, conflict = received
+    assert summarize_notification(valid, target_serial="LOCK")["target"] == "match"
+    assert summarize_notification(conflict, target_serial="LOCK") == {"target": "unattributed"}
+    assert normalize_intercom_event(conflict) is None
+    assert normalize_intercom_call(conflict) is None
+    assert normalize_lock_status_event(conflict) is None
+    assert sdk.messages_by_device == {"LOCK": valid}
+    broker.publish.assert_not_called()
+
+
+def test_motion_from_a_conflicting_envelope_does_not_target_another_camera() -> None:
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        for seq, outer in enumerate(("CAM", "OTHER"), 1):
+            data: dict[str, object] = {"deviceSerial": outer, "ext": "1,time,CAM,1,10002"}
+            conn._receive(broker, _notification_message(seq, data), KEY)
+
+    valid, conflict = received
+    assert normalize_camera_event(valid) is not None
+    assert normalize_camera_event(conflict) is None
+    assert sdk.messages_by_device == {"CAM": valid}
     broker.publish.assert_not_called()

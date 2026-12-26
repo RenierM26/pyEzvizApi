@@ -83,6 +83,7 @@ def normalize_camera_event(payload: Mapping[str, object]) -> CameraEvent | None:
         not isinstance(serial, str)
         or not re.fullmatch(r"[A-Za-z0-9]{1,32}", serial)
         or ext.get("deviceSerial", serial) != serial
+        or payload.get("deviceSerial", serial) != serial
         or channel is None
         or type(family) is not int
         or family != 1

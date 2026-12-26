@@ -63,6 +63,7 @@ jobs:
         run: python -m pip install -U pip wheel
 
       - name: Install project + dev deps
+        id: install
         run: pip install -e .[dev,streaming,images]
 
       - name: Check installed dependency consistency
@@ -95,10 +96,6 @@ jobs:
           python -m py_compile \
             tools/apk-re/bin/cloud-video-native-download \
             tools/apk-re/bin/extract-retrofit-endpoints
-
-      - name: Audit Python dependencies
-        if: matrix.python-version == '3.12'
-        run: pip-audit --progress-spinner off
 
       - name: mypy (auto-install any missing stubs)
         run: mypy --install-types --non-interactive .
@@ -148,6 +145,11 @@ jobs:
           /tmp/pyezvizapi-wheel-smoke/bin/python -m pyezvizapi --help
           /tmp/pyezvizapi-wheel-smoke/bin/pyezvizapi --help
           /tmp/pyezvizapi-wheel-smoke/bin/python -I tools/check_installed_native_wheel.py
+
+      # Keep the audit blocking, but collect test and build results first.
+      - name: Audit Python dependencies
+        if: ${{ !cancelled() && matrix.python-version == '3.12' && steps.install.outcome == 'success' }}
+        run: pip-audit --progress-spinner off
 
   windows-wsl-entrypoint:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false

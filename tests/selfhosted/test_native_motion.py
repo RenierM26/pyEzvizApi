@@ -36,7 +36,7 @@ from tests.streaming.test_native_recording import (
 )
 
 from . import _native_peer as wire
-from ._camera import _send
+from ._camera import PICTURE_DATA, PICTURE_REQUEST, _send
 from ._ecdh_peer import authenticate, connect
 from ._native_peer import barrier, form, http, metadata, report, request, send
 from ._peer import SERIAL
@@ -94,8 +94,9 @@ async def enable(server, peer):
     assert server.state(SERIAL).cloud_recording == {0: True, 1: True}
 
 
+@pytest.mark.parametrize("picture", [False, True])
 @pytest.mark.parametrize("early", [True, False])
-def test_one_session_command_motion_and_verified_clip(folder, contexts, movie, early):
+def test_one_session_command_motion_and_verified_clip(folder, contexts, movie, early, picture):
     client, tls = contexts
     policy = DevicePolicy(
         DeviceCategory.CAMERA, {Cap.SET_CLOUD_RECORDING_ALL_DAY, Cap.RECEIVE_NATIVE_RECORDINGS}
@@ -114,13 +115,29 @@ def test_one_session_command_motion_and_verified_clip(folder, contexts, movie, e
             assert updates.count(SERIAL) >= 3
             assert not server.native_upload_status().active
             if early:
-                await _send(peer, REQUEST, 82, json.dumps(EARLY), 1)
+                await _send(
+                    peer,
+                    PICTURE_REQUEST if picture else REQUEST,
+                    82,
+                    json.dumps(PICTURE_DATA if picture else EARLY),
+                    1,
+                )
                 assert not server.native_upload_status().active
             await upload(server, peer, client, movie)
             if not early:
-                await _send(peer, REPORT, 83, json.dumps(ALARM), 1)
+                await _send(
+                    peer,
+                    PICTURE_REQUEST if picture else REPORT,
+                    83,
+                    json.dumps(PICTURE_DATA if picture else ALARM),
+                    1,
+                )
             clip = await done.get()
-            assert events == ([HINT] if early else [EVENT])
+            assert events == (
+                [CameraEvent(SERIAL, 1, "motion", "picture_request")]
+                if picture
+                else [HINT if early else EVENT]
+            )
             assert server.native_failure_counts() == {}
             assert clip.end_reason == "idle"
             assert clip.source == events[0].source
@@ -139,6 +156,115 @@ def test_one_session_command_motion_and_verified_clip(folder, contexts, movie, e
                 await server.finish_native_recording(retain=True)
 
     asyncio.run(asyncio.wait_for(run(), 12))
+
+
+@pytest.mark.parametrize("picture", [False, True])
+@pytest.mark.parametrize("orders", [(True, True), (True, False), (False, True), (False, False)])
+def test_distinct_motion_events_rearm_without_commands(
+    folder, contexts, movie, monkeypatch, picture, orders
+):
+    client, tls = contexts
+    events: list[CameraEvent] = []
+    errors: list[str] = []
+    queries: list[dict] = []
+    make = wire.request
+
+    def remember(**fields):
+        queries.append(make(**fields))
+        return queries[-1]
+
+    monkeypatch.setattr(wire, "request", remember)
+    topic = PICTURE_REQUEST if picture else REQUEST
+    payload = json.dumps(PICTURE_DATA if picture else EARLY)
+
+    async def scenario():
+        done: asyncio.Queue[NativeMotionClip] = asyncio.Queue()
+        settings = config(folder, on_clip=done.put_nowait, on_error=errors.append)
+        async with running(tls, settings, on_event=events.append) as (server, peer):
+            with pytest.raises(ValueError, match="set_cloud_recording"):
+                await server.set_cloud_recording_all_day(SERIAL, True)
+            clips: list[NativeMotionClip] = []
+            for number, early in enumerate(orders):
+                if number:
+                    # Same sequence and body cannot supply another motion hint.
+                    await _send(peer, topic, 82, payload, 1)
+                    assert len(events) == 1 and server._motion.hint is None
+                    # A report is independent of commands and motion observations.
+                    await _send(peer, "/1002/10", 90, wire.cloud_report(0, 1), 1, "V2.0.0")
+                    assert server.state(SERIAL).cloud_recording == {0: False, 1: True}
+                if early:
+                    await _send(peer, topic, 82 + number, payload, 1)
+                if number:
+                    # A refused old grant must not consume the new valid hint.
+                    for sequence in (1, 33):
+                        await send(peer, native.QUERY, queries[0], sequence=sequence)
+                        await barrier(peer)
+                        assert not server.native_upload_status().active
+                    assert server.native_failure_counts() == {"repeat_grant": 2}
+                await upload(server, peer, client, movie)
+                if not early:
+                    await _send(peer, topic, 82 + number, payload, 1)
+                clip = await done.get()
+                await drained(server)
+                clips.append(clip)
+                expected = "picture_request" if picture else "upload_request"
+                assert clip.source == expected and clip.end_reason == "idle"
+                assert clip.info.verified_size == (160, 128)
+                assert (clip.info.video_points, clip.info.audio_blocks) == (40, 55)
+                assert clip.info.audio_gaps_seconds == (0.32,)
+                assert len(events) == number + 1 and done.empty()
+                assert server.state(SERIAL).cloud_recording == (
+                    {0: False, 1: True} if number else {}
+                )
+                assert server._motion.hint is None and not server.native_upload_status().active
+            assert not errors and clips[0].path != clips[1].path
+            assert all(clip.path.is_file() for clip in clips)
+            assert not any(path.is_dir() for path in folder.iterdir())
+
+    asyncio.run(asyncio.wait_for(scenario(), 15))
+
+
+@pytest.mark.parametrize("picture", [False, True])
+@pytest.mark.parametrize("case", ["unmatched", "unconfirmed"])
+def test_motion_rearms_after_discard_without_reusing_hint(folder, contexts, movie, picture, case):
+    client, tls = contexts
+    events: list[CameraEvent] = []
+    errors: list[str] = []
+    topic = PICTURE_REQUEST if picture else REQUEST
+    payload = json.dumps(PICTURE_DATA if picture else EARLY)
+
+    async def scenario():
+        done: asyncio.Queue[NativeMotionClip] = asyncio.Queue()
+        settings = config(folder, on_clip=done.put_nowait, on_error=errors.append, match_seconds=10)
+        async with running(tls, settings, on_event=events.append) as (server, peer):
+            if case == "unconfirmed":
+                await _send(peer, topic, 82, payload, 1)
+            await upload(server, peer, client, movie, confirm=case != "unconfirmed")
+            capture = server._motion.capture
+            assert capture is not None and not capture.ready()
+            capture.cancel()
+            # Exercise the discard decision without racing a shortened limit.
+            capture._due(asyncio.get_running_loop().time())
+            await drained(server)
+            assert done.empty() and not list(folder.glob("*.mp4"))
+            assert errors == (["incomplete"] if case == "unconfirmed" else [])
+            if case == "unconfirmed":
+                await _send(peer, topic, 82, payload, 1)
+                assert len(events) == 1
+            assert server._motion.hint is None and not server._motion.failed
+            await _send(peer, topic, 83, payload, 1)
+            await upload(server, peer, client, movie)
+            clip = await done.get()
+            await drained(server)
+            assert clip.source == ("picture_request" if picture else "upload_request")
+            assert clip.end_reason == "idle"
+            assert (clip.info.video_points, clip.info.audio_blocks) == (40, 55)
+            assert clip.path.is_file() and done.empty()
+            assert not server.state(SERIAL).cloud_recording
+            assert not any(path.is_dir() for path in folder.iterdir())
+            assert errors == (["incomplete"] if case == "unconfirmed" else [])
+
+    asyncio.run(asyncio.wait_for(scenario(), 15))
 
 
 def test_native_request_only_rearms_and_prunes_only_own_clips(folder, contexts, movie):
@@ -287,8 +413,9 @@ def test_limit_does_not_rescue_ineligible_sets(folder, contexts, movie, case):
     asyncio.run(asyncio.wait_for(run(), 10))
 
 
+@pytest.mark.parametrize("picture", [False, True])
 @pytest.mark.parametrize("case", ["absent", "other_channel", "old", "replacement", "used"])
-def test_motion_must_be_recent_on_same_link(folder, contexts, movie, case):
+def test_motion_must_be_recent_on_same_link(folder, contexts, movie, case, picture):
     client, tls = contexts
     done: list[NativeMotionClip] = []
     errors: list[str] = []
@@ -297,10 +424,19 @@ def test_motion_must_be_recent_on_same_link(folder, contexts, movie, case):
         settings = config(folder, on_clip=done.append, on_error=errors.append, match_seconds=0.4)
         async with running(tls, settings) as (server, peer):
             if case != "absent":
-                data = EARLY | {"channel": 2} if case == "other_channel" else EARLY
-                await _send(peer, REQUEST, 17, json.dumps(data), 1)
+                data = PICTURE_DATA if picture else EARLY
+                await _send(
+                    peer,
+                    PICTURE_REQUEST if picture else REQUEST,
+                    17,
+                    json.dumps(data | {"channel": 2} if case == "other_channel" else data),
+                    1,
+                )
             if case == "old":
-                server._motion.hint = (asyncio.get_running_loop().time() - 2, "upload_request")
+                server._motion.hint = (
+                    asyncio.get_running_loop().time() - 2,
+                    "picture_request" if picture else "upload_request",
+                )
             if case == "replacement":
                 await authenticate(peer)
                 assert await connect(peer) == 0
@@ -310,7 +446,13 @@ def test_motion_must_be_recent_on_same_link(folder, contexts, movie, case):
                 assert len(done) == 1
                 done.clear()
                 # Duplicate provisional event cannot qualify the next set.
-                await _send(peer, REQUEST, 17, json.dumps(EARLY), 1)
+                await _send(
+                    peer,
+                    PICTURE_REQUEST if picture else REQUEST,
+                    17,
+                    json.dumps(PICTURE_DATA if picture else EARLY),
+                    1,
+                )
             before = set(folder.iterdir())
             await upload(server, peer, client, movie)
             await drained(server)
@@ -319,10 +461,11 @@ def test_motion_must_be_recent_on_same_link(folder, contexts, movie, case):
     asyncio.run(asyncio.wait_for(run(), 12))
 
 
+@pytest.mark.parametrize("picture", [False, True])
 @pytest.mark.parametrize(
     "case", ["one_part", "missing_confirm", "gap", "busy", "stop", "disconnect", "replacement"]
 )
-def test_partial_sets_never_publish(folder, contexts, movie, case, monkeypatch):
+def test_partial_sets_never_publish(folder, contexts, movie, case, monkeypatch, picture):
     client, tls = contexts
     done: list[NativeMotionClip] = []
     errors: list[str] = []
@@ -332,11 +475,13 @@ def test_partial_sets_never_publish(folder, contexts, movie, case, monkeypatch):
             folder,
             on_clip=done.append,
             on_error=errors.append,
-            trigger="native_request",
+            trigger="motion" if picture else "native_request",
             idle_seconds=0.2,
         )
         monkeypatch.setattr(motion, "_LIMIT", 0.5)
         async with running(tls, settings) as (server, peer):
+            if picture:
+                await _send(peer, PICTURE_REQUEST, 17, json.dumps(PICTURE_DATA), 1)
             await upload(
                 server,
                 peer,
@@ -866,3 +1011,49 @@ def test_check_fails_without_media_support_before_binding(folder, contexts, monk
     with pytest.raises(RuntimeError, match="streaming extra"):
         asyncio.run(server.start())
     assert not server._servers and not list(folder.iterdir())
+
+
+@pytest.mark.parametrize(("operation", "stage"), [("_source", "remux"), ("verify", "decode")])
+def test_codec_error_rejects_only_the_current_capture(
+    folder, contexts, movie, monkeypatch, caplog, operation, stage
+):
+    av = pytest.importorskip("av")
+    client, tls = contexts
+    done: list[NativeMotionClip] = []
+    errors: list[str] = []
+
+    def unsupported(*_args):
+        raise av.error.PatchWelcomeError(1163346256, "private codec detail")
+
+    async def run():
+        settings = config(folder, trigger="native_request", on_clip=done.append, on_error=errors.append)
+        async with running(tls, settings) as (server, peer):
+            with monkeypatch.context() as patch:
+                patch.setattr(worker.av, operation, unsupported)
+                await upload(server, peer, client, movie)
+                await drained(server)
+            assert errors == ["rejected"] and server.native_failure_counts() == {stage: 1}
+            assert not done and not list(folder.glob("*.mp4"))
+            assert not server._motion.failed and "private codec detail" not in caplog.text
+            await upload(server, peer, client, movie)
+            await drained(server)
+            assert errors == ["rejected"] and len(done) == 1 and done[0].path.is_file()
+
+    asyncio.run(asyncio.wait_for(run(), 10))
+
+
+def test_automatic_recording_uses_pyav_without_ffmpeg_cli(folder, contexts, movie, monkeypatch):
+    # The movie fixture uses the CLI to generate test inputs, not for recording.
+    monkeypatch.setenv("PATH", str(folder))
+    monkeypatch.setattr(os, "defpath", str(folder))
+    client, tls = contexts
+    done: list[NativeMotionClip] = []
+
+    async def run():
+        settings = config(folder, trigger="native_request", on_clip=done.append)
+        async with running(tls, settings) as (server, peer):
+            await upload(server, peer, client, movie)
+            await drained(server)
+            assert len(done) == 1 and done[0].info.verified_size == (160, 128)
+
+    asyncio.run(asyncio.wait_for(run(), 10))

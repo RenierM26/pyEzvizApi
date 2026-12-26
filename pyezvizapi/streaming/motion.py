@@ -191,7 +191,7 @@ class MotionRecorder:
     def on_event(self, event: CameraEvent) -> None:
         """Queue only matching provisional motion. Never touch video or files here."""
         if (
-            event.source != "upload_request"
+            event.source not in ("upload_request", "picture_request")
             or event.event_type != "motion"
             or event.serial != self._serial
             or event.channel != self._channel

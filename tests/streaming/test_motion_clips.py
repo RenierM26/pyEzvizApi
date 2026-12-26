@@ -16,7 +16,7 @@ import pytest
 
 from pyezvizapi.streaming import motion
 from pyezvizapi.streaming.motion import MotionRecorder
-from tests.selfhosted._camera import _connect, _send
+from tests.selfhosted._camera import PICTURE_DATA, PICTURE_REQUEST, _connect, _send
 from tests.selfhosted._peer import _run
 from tests.selfhosted.test_camera_events import ALARM, EARLY, EVENT, HINT, REPORT, REQUEST, SERIAL
 
@@ -355,7 +355,8 @@ def test_non_private(tmp_path):
         Run(tmp_path).play([])
 
 
-def test_authenticated_requests(tmp_path):
+@pytest.mark.parametrize("picture", [False, True])
+def test_authenticated_requests(tmp_path, picture):
     """Feed real packets on a worker; synchronize the fake camera on the SDK loop."""
     run = Run(tmp_path, post_roll=2)
     links = []
@@ -371,7 +372,11 @@ def test_authenticated_requests(tmp_path):
         def send(i, pkt):
             if i in (1, 2, 60, 61, 65, 100):
                 seq = 60 if i == 61 else i
-                route, body = (REPORT, ALARM) if i == 65 else (REQUEST, EARLY)
+                route, body = (
+                    (REPORT, ALARM)
+                    if i == 65
+                    else ((PICTURE_REQUEST, PICTURE_DATA) if picture else (REQUEST, EARLY))
+                )
                 response = asyncio.run_coroutine_threadsafe(
                     _send(peer, route, seq, json.dumps(body), 1), loop
                 )

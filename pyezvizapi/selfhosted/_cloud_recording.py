@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from dataclasses import dataclass
 import json
+import math
+from time import monotonic
 
 from ._settings import parse_camera_json
 
@@ -10,6 +14,74 @@ REQUEST = (1002, 20288)
 REPLY = (1002, 20289)
 REPORT = (1002, 10)
 VERSIONS = frozenset({"V2.0.0", "v2.0.0"})
+
+
+@dataclass(frozen=True, slots=True)
+class RecordingObservation:
+    """Fresh evidence received on one local connection, not a camera polling result.
+
+    None means unknown, including absence or expiry. A confirmed native part
+    is distinct from a reported setting, a motion match and a playable clip.
+    """
+
+    connected: bool
+    reported_enabled: bool | None = None
+    report_age_seconds: float | None = None
+    confirmed_part_age_seconds: float | None = None
+
+
+def validate_observation(channel: int, max_age: float) -> None:
+    if type(channel) is not int or channel not in (0, 1):
+        raise ValueError("Expected recording channel 0 or 1")
+    if type(max_age) not in (int, float) or not 0 < max_age < math.inf:
+        raise ValueError("Expected finite positive max_age in seconds")
+
+
+class RecordingEvidence:
+    """Link-local receipt times. Never advance these on commands or keepalives."""
+
+    def __init__(self) -> None:
+        self._recent: OrderedDict[int, dict[int, bool]] = OrderedDict()
+        self._reported: dict[int, bool] = {}
+        self._at: float | None = None
+        self._confirmed: float | None = None
+
+    def invalidate(self) -> None:
+        # Preserve duplicate suppression across a write on this link.
+        self._at = self._confirmed = None
+
+    def report(self, sequence: int, channels: dict[int, bool]) -> None:
+        previous = self._recent.get(sequence)
+        if previous is not None:
+            # A delayed retry belongs to its own sequence, not the latest report.
+            if channels != previous:
+                self._at = None
+            return
+        self._reported = channels.copy()
+        self._recent[sequence] = self._reported
+        if len(self._recent) > 32:
+            self._recent.popitem(last=False)
+        self._at = monotonic()
+
+    def confirm_part(self) -> None:
+        self._confirmed = monotonic()
+
+    def snapshot(self, channel: int, max_age: float) -> RecordingObservation:
+        now = monotonic()
+
+        def age(received: float | None) -> float | None:
+            if received is None or not 0 <= now - received < max_age:
+                return None
+            return now - received
+
+        reported = age(self._at) if channel in self._reported else None
+        return RecordingObservation(
+            connected=True,
+            reported_enabled=self._reported[channel] if reported is not None else None,
+            report_age_seconds=reported,
+            # The native receiver only validates channel 1.
+            confirmed_part_age_seconds=age(self._confirmed) if channel == 1 else None,
+        )
 
 
 def all_day_request(enabled: bool) -> str:

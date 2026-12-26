@@ -17,6 +17,7 @@ for new code and test hooks. See [HA compatibility](ha-compatibility.md) and
 | Public client operations | `client.py → cloud/operations/{inventory,devices,controls,settings,intercom,recordings,capture}.py` |
 | MQTT and channel-99 push | `push/mqtt.py; push/longlink/` |
 | Cloud-free device server (LBS/DAS) | `selfhosted/` |
+| Multi-camera native recorder | `selfhosted/native_hub.py` and [shared service](native-motion.md#continuous-multi-camera-service) |
 | Automatic native motion MP4s | `selfhosted/_native_motion.py`, `streaming/media/_clip_directory.py` and [example](../examples/native_motion.py) |
 | Opt-in C1C renewal and bounded HTTPS native uploads | `selfhosted/_ecdh.py`, `selfhosted/native_recording.py`, `selfhosted/_native_upload.py` and `selfhosted/_upload_http.py` |
 | CLI flags and command dispatch | `cli/arguments.py; cli/main.py; cli/commands/` |

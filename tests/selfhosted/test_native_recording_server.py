@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import ssl
 import sys
+import time
 
 import pytest
 
 from pyezvizapi.selfhosted import (
+    CameraEvent,
     DeviceCategory,
     DevicePolicy,
     _native_upload as native,
@@ -22,6 +25,7 @@ from tests.streaming.test_native_recording import (
     movie as movie,  # noqa: PLC0414
 )
 
+from ._camera import PICTURE_DATA, PICTURE_REQUEST, _send
 from ._ecdh_peer import authenticate, connect
 from ._native_peer import (
     BOUNDARY,
@@ -42,8 +46,9 @@ from ._peer import SERIAL, _start_server
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux receiver")
 
 
+@pytest.mark.parametrize("extended", [False, True], ids=["classic", "zero-extension"])
 @pytest.mark.parametrize("version", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3])
-def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version):
+def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version, extended):
     client, tls = contexts
     client.minimum_version = client.maximum_version = version
     tls.minimum_version = tls.maximum_version = version
@@ -64,7 +69,8 @@ def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version):
             server.open_native_recording(parent)
             with pytest.raises(ValueError, match="already"):
                 server.open_native_recording(parent)
-            reply, bucket = await offer(server, camera)
+            fields = dict(requestMode=0, feature=0, storageMode=1, sliceNum=10) if extended else {}
+            reply, bucket = await offer(server, camera, **fields)
             assert len(reply["uploadVideoUrlInfos"]) == 7
             window = server._window
             assert window
@@ -72,11 +78,24 @@ def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version):
                 # A one-tick first part and a one-tick last part: the labels are
                 # NOT the decoded timestamps/duration of these generated packets.
                 label = (bucket + i) * 5000 + (4000 if i == 0 else 0)
-                meta = metadata(window, bucket + i, blob, begintime=label, endtime=label)
+                meta = metadata(
+                    window,
+                    bucket + i,
+                    blob,
+                    begintime=label,
+                    endtime=label,
+                    storagemode=1 if extended else 0,
+                    crypt=3 if extended else 1,
+                )
                 slot = reply["uploadVideoUrlInfos"][i]
                 body = form(slot["fields"]["ticket"], meta, blob)
                 assert (await post(server, client, http(body))).startswith(b"HTTP/1.1 200 ")
-                await send(camera, native.REPORT, report(meta), sequence=i + 2)
+                await send(
+                    camera,
+                    native.REPORT,
+                    report(meta, **({"requestMode": 0} if extended else {})),
+                    sequence=i + 2,
+                )
             await barrier(camera)
             status = server.native_upload_status()
             assert status.active and status.uploaded_parts == status.confirmed_parts == 2
@@ -96,6 +115,47 @@ def test_end_to_end_verified_native_clip(tmp_path, contexts, movie, version):
     result = record_native_clip(out, media_key=_KEY)
     assert result.verified_size == (160, 128)
     assert result.audio_gaps_seconds == (0.32,) and result.mp4_bytes > 0
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [
+        {"requestMode": True, "feature": 0},
+        {"requestMode": 0, "feature": True},
+        {"requestMode": 1, "feature": 0},
+        {"requestMode": 0, "feature": 1},
+        {"requestMode": 0},
+        {"feature": 0},
+        {"requestMode": 0, "feature": 0, "unknown": 0},
+    ],
+)
+def test_query_extension_refusal_sends_no_upload_offer(tmp_path, contexts, extension):
+    _, tls = contexts
+    parent = tmp_path / "private"
+    parent.mkdir(mode=0o700)
+
+    async def run():
+        server = server_for(tls)
+        camera = await camera_for(server)
+        try:
+            server.open_native_recording(parent)
+            await send(
+                camera,
+                native.QUERY,
+                request(requestTime=round(time.time() * 1000), **extension),
+            )
+            # No unsolicited offer may appear before the barrier's PINGRESP.
+            await barrier(camera)
+            assert server.native_failure_counts() == {"query": 1}
+            assert server.native_upload_status().received_bytes == 0
+            window = server._window
+            assert window and not window.slots and not window.sequences
+        finally:
+            await camera.close()
+            await server.stop()
+            assert not list(parent.iterdir())
+
+    asyncio.run(asyncio.wait_for(run(), 12))
 
 
 _REFUSAL_STAGE = {
@@ -416,3 +476,31 @@ def test_cancelled_finish_waits_for_discard(tmp_path, contexts):
             await server.stop()
 
     asyncio.run(asyncio.wait_for(run(), 8))
+
+
+def test_picture_motion_does_not_implicitly_open_an_upload_window(contexts):
+    _, tls = contexts
+    events: list[CameraEvent] = []
+
+    async def run():
+        server = server_for(tls, on_event=events.append)
+        camera = await camera_for(server)
+        try:
+            await _send(camera, PICTURE_REQUEST, 7, json.dumps(PICTURE_DATA), 1)
+            assert [event.source for event in events] == ["picture_request"]
+            assert not server.native_upload_status().active
+            # _send requires the next frame to be PINGRESP, not an upload offer.
+            await _send(
+                camera,
+                native.QUERY,
+                8,
+                json.dumps(request(requestTime=round(time.time() * 1000))),
+                1,
+            )
+            assert not server.native_upload_status().active and server._window is None
+            assert not server.state(SERIAL).cloud_recording
+        finally:
+            await camera.close()
+            await server.stop()
+
+    asyncio.run(asyncio.wait_for(run(), 10))

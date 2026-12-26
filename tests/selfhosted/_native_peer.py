@@ -200,13 +200,13 @@ async def post(server, client, packet, *, local_addr=None):
         await writer.wait_closed()
 
 
-async def offer(server, camera, *, now=None, sequence=1):
+async def offer(server, camera, *, now=None, sequence=1, **changes):
     if now is None:
         now = int(time.time() * 1000)
         # Keep a full seven-slot synthetic grant even in the last seconds of an hour.
         if now // 5000 % 720 > 713:
             now -= 35000
-    await send(camera, native.QUERY, request(requestTime=now), sequence=sequence)
+    await send(camera, native.QUERY, request(requestTime=now, **changes), sequence=sequence)
     assert camera.reader and camera.session_key
     first, body = await asyncio.wait_for(_read(camera.reader), 2)
     pub = codec.decode_publish(first, body, camera.session_key)

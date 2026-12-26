@@ -55,7 +55,7 @@ class MotionStill:
             self._closed
             or event.serial != self._serial
             or event.channel != self._channel
-            or event.source != "upload_request"
+            or event.source not in ("upload_request", "picture_request")
             or event.event_type != "motion"
         ):
             return

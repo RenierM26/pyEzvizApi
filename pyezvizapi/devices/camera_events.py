@@ -8,6 +8,16 @@ from datetime import datetime
 import re
 from typing import Literal
 
+type CameraEventType = Literal["motion", "person"]
+
+
+def validate_event_types(value: frozenset[CameraEventType]) -> None:
+    """Validate an immutable local event selection without coercing wire labels."""
+    if not isinstance(value, frozenset) or any(
+        type(kind) is not str or kind not in ("motion", "person") for kind in value
+    ):
+        raise ValueError("Expected a frozenset of motion/person event types")
+
 
 @dataclass(frozen=True, slots=True)
 class CameraEvent:
@@ -19,16 +29,16 @@ class CameraEvent:
 
     serial: str = field(repr=False)
     channel: int
-    event_type: Literal["motion"]
-    source: Literal["upload_request", "alarm_report", "channel99"]
+    event_type: CameraEventType
+    source: Literal["upload_request", "picture_request", "alarm_report", "channel99"]
     timestamp: datetime | None = field(default=None, repr=False)
     alarm_ref: str | None = field(default=None, repr=False)
     message_id: str | None = field(default=None, repr=False)
 
     @property
     def provisional(self) -> bool:
-        """The camera requested upload information but did not report an alarm here."""
-        return self.source == "upload_request"
+        """A picture request, not an alarm report or permission to receive an upload."""
+        return self.source in ("upload_request", "picture_request")
 
 
 def event_channel(value: object) -> int | None:

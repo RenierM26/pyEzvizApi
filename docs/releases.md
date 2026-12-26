@@ -70,3 +70,4 @@ notes expand on changes that affect upgrades or downstream integrations:
 - [2.4.0: multi-image framing and decoding](release-2.4.0.md)
 - [2.5.0: intercom support and event compatibility](release-2.5.0.md)
 - [2.5.1: image-position PTZ fix](release-2.5.1.md)
+- [3.0.0: Python minimum, stacked JPEGs and application behavior](release-3.0.0.md)

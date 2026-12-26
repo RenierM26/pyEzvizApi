@@ -11,6 +11,7 @@ status and controls, channel-99 push notifications, and local/cloud media.
 
 We recommend **Python 3.14**. The SDK requires **Python 3.13 or newer**.
 On Python 3.12, use [2.9.1](https://pypi.org/project/pyezvizapi/2.9.1/) until you upgrade.
+Upgrading from 2.x? See the [3.0 migration guide](https://github.com/RenierM26/pyEzvizApi/blob/main/docs/release-3.0.0.md), especially if you split stacked JPEGs.
 
 ```bash
 python -m pip install pyezvizapi

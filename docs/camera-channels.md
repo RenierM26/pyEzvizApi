@@ -58,6 +58,12 @@ applications; its compatibility behavior is not evidence of independent feeds.
 `camera_channel_notification(data, decoded_notification)` normalizes only
 explicitly reported alarm channels. Missing/foreign channels remain unknown;
 call/control notifications are not relabeled as camera alarms.
+If a notification includes a device ID, the embedded `device_serial` or
+`deviceSerial` must be nonblank and agree with every other supplied ID,
+including the outer `deviceSerial`. Both channel helpers return `None` on
+a conflict. Legacy channel-only messages without any ID still resolve.
+The raw push callback still runs; check device identity before updating
+camera-wide state, even when no channel is available.
 `alarm_camera_channel` applies the same explicit-channel rule to normalized
 alarm history, without assigning unknown-channel history to every lens. A normalized
 notification represents receipt, not inferred persistent motion, recording or detection

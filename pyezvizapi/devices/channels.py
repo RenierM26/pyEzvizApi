@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from pyezvizapi.devices.capabilities import SupportExtView
 from pyezvizapi.exceptions import PyEzvizError
+from pyezvizapi.push._fields import serial_problem
 
 _VIDEO = re.compile(r"Video(?:_[0-9]+)?")
 _INDEX = re.compile(r"0|[1-9][0-9]{0,5}")
@@ -183,9 +184,15 @@ def notification_camera_channel(
     ext = notification.get("ext")
     if (
         not isinstance(ext, Mapping)
+        or "x-type" in ext
         or type(ext.get("channel_type")) not in (int, str)
         or ext.get("channel_type") not in (1, "1")
     ):
+        return None
+    # Legacy channel-only notifications omit all serials. Once any is supplied,
+    # require the same embedded identity and agreement as other alarm adapters.
+    has_identity = "deviceSerial" in notification or "device_serial" in ext or "deviceSerial" in ext
+    if has_identity and serial_problem(notification, ext) is not None:
         return None
     index = _local_index(ext.get("channel_no"))
     if index is None:

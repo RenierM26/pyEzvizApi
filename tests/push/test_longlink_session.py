@@ -16,6 +16,7 @@ import requests
 
 from pyezvizapi.constants import DeviceSwitchType
 from pyezvizapi.devices.camera_events import normalize_camera_event
+from pyezvizapi.devices.channels import camera_channel_notification
 from pyezvizapi.devices.intercom_events import normalize_intercom_call, normalize_intercom_event
 from pyezvizapi.exceptions import EzvizPushFatalError
 from pyezvizapi.push.longlink import codec as wire
@@ -1018,3 +1019,25 @@ def test_motion_from_a_conflicting_envelope_does_not_target_another_camera() -> 
     assert normalize_camera_event(conflict) is None
     assert sdk.messages_by_device == {"CAM": valid}
     broker.publish.assert_not_called()
+
+
+def test_conflicting_alarm_image_reaches_callback_but_not_camera_channel() -> None:
+    inventory = {"resourceInfos": [{"resourceIdentifier": "Video", "localIndex": 1}]}
+    image = "https://example.invalid/alarm.jpg"
+    ext = f"1,time,CAM,1,10002,,,,,,,,,,,alarm-id,{image}"
+    received: list[dict[str, object]] = []
+    broker = Mock()
+    with requests.Session() as http:
+        sdk = MQTTClient({"username": "test"}, http, on_message_callback=received.append)
+        conn = session(sdk._handle_payload)
+        for seq, outer in enumerate(("CAM", "OTHER"), 1):
+            frame = _notification_message(seq, {"deviceSerial": outer, "ext": ext})
+            conn._receive(broker, frame, KEY)
+
+    valid, conflict = received
+    assert conflict["ext"] == valid["ext"]
+    assert sdk.messages_by_device == {"CAM": valid}
+    alarm = camera_channel_notification(inventory, valid)
+    assert alarm is not None and alarm.channel.key == "Video:1"
+    assert alarm.event_id == "alarm-id" and alarm.image_url == image
+    assert camera_channel_notification(inventory, conflict) is None

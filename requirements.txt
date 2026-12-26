@@ -1,4 +1,7 @@
+# Direct runtime pins for CI and Dependabot. Install the SDK via pyproject.toml.
+cryptography==51.0.1
 pycryptodome==4.8.0
 requests==2.34.2
 paho-mqtt==2.2.0
+tzdata==2026.6
 xmltodict==1.1.1

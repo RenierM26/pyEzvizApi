@@ -37,7 +37,7 @@ def _process(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
     monkeypatch.setattr(live, "open_mpegts_remux_process", launch)
 
 
-def _packets(items: Iterable[MediaPacket]) -> Generator[MediaPacket, None, None]:
+def _packets(items: Iterable[MediaPacket]) -> Generator[MediaPacket]:
     yield from items
 
 
@@ -63,7 +63,7 @@ def test_reads_short_ffmpeg_output_before_source_ends(monkeypatch: pytest.Monkey
     source = _source()
     source.close.side_effect = stopped.set
 
-    def packets(**_kwargs: Any) -> Generator[MediaPacket, None, None]:
+    def packets(**_kwargs: Any) -> Generator[MediaPacket]:
         yield MediaPacket(b"abc", MediaPacketMetadata(source="local_sdk"))
         assert stopped.wait(5)
 
@@ -192,7 +192,7 @@ def test_cloud_live_probes_slow_stream_before_startup_timeout(
     wire = pack + pes(0xE0, start + cipher, 0, aligned=True) + audio
     expected = pack + pes(0xE0, start + clear, 0, aligned=True) + audio
 
-    def packets(**_kwargs: Any) -> Generator[MediaPacket, None, None]:
+    def packets(**_kwargs: Any) -> Generator[MediaPacket]:
         packet = MediaPacket(wire, MediaPacketMetadata(source="cloud_vtm"))
         while not closed.is_set():
             yield packet
@@ -264,7 +264,7 @@ def test_input_without_mpegts_output_times_out_and_closes(
     source = _source()
     source.close.side_effect = stopped.set
 
-    def packets(**_kwargs: Any) -> Generator[MediaPacket, None, None]:
+    def packets(**_kwargs: Any) -> Generator[MediaPacket]:
         yield MediaPacket(b"not a complete frame", MediaPacketMetadata(source="local_sdk"))
         received_input.set()
         assert stopped.wait(5)
@@ -310,7 +310,7 @@ def test_close_interrupts_reader_and_input(monkeypatch: pytest.MonkeyPatch) -> N
     entered = Event()
     stopped = Event()
 
-    def packets(**_kwargs: Any) -> Generator[MediaPacket, None, None]:
+    def packets(**_kwargs: Any) -> Generator[MediaPacket]:
         entered.set()
         if not stopped.wait(5):
             raise TimeoutError("Source was not cancelled")
@@ -423,7 +423,7 @@ def test_close_releases_backpressure_from_a_full_child_pipe(
 
     monkeypatch.setattr(live.LiveMpegtsStream, "_write_ps", write)
 
-    def packets(**_kwargs: Any) -> Generator[MediaPacket, None, None]:
+    def packets(**_kwargs: Any) -> Generator[MediaPacket]:
         yield MediaPacket(b"x" * (8 * 1024 * 1024), MediaPacketMetadata(source="local_sdk"))
 
     source = _source()

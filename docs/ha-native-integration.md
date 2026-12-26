@@ -104,7 +104,7 @@ Configure known supported streams; do not reinterpret auth/no-data as unsupporte
 ## Reproduce isolated tests
 
 Use a separate Python 3.14 environment; do not install HA in the library's ordinary
-3.12/3.13 development environment:
+development environment:
 
 ```sh
 python3.14 -m venv .ha-venv

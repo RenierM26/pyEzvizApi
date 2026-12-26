@@ -7,7 +7,7 @@ name = "pyezvizapi"
 version = "2.9.1"
 description = "EZVIZ API client for Home Assistant and CLI"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 license = "Apache-2.0"
 authors = [
   { name = "Renier Moorcroft", email = "RenierM26@users.github.com" }
@@ -21,9 +21,9 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Home Automation",
   "Topic :: Software Development :: Libraries :: Python Modules",
   "Typing :: Typed",
@@ -63,7 +63,7 @@ pyezvizapi = ["py.typed"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py313"
 src = ["pyezvizapi"]
 
 [tool.ruff.lint]
@@ -113,7 +113,7 @@ max-args = 10
 [tool.mypy]
 # The validation integration has its own pinned, real-HA typecheck runtime.
 exclude = ["^examples/home_assistant/"]
-python_version = "3.12"
+python_version = "3.13"
 files = ["pyezvizapi"]
 ignore_missing_imports = true
 strict_optional = true

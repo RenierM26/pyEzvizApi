@@ -376,7 +376,7 @@ class AutoMediaStream:
         limits: CaptureLimits | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         startup_deadline: float | None = None,
-    ) -> Generator[MediaPacket, None, None]:
+    ) -> Generator[MediaPacket]:
         """Select once, report a local stop reason, and own iterator/transport cleanup."""
         if self._closed or self._started:
             raise PyEzvizError("Automatic stream is closed or already consumed")

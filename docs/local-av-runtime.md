@@ -6,7 +6,7 @@ an account service, initialize SDL, open output devices or install packages.
 Neither importing nor running it performs live playback.
 
 ```sh
-/path/to/proposed/runtime/bin/python3.12 -I tools/local_av_runtime.py \
+/path/to/proposed/runtime/bin/python3.13 -I tools/local_av_runtime.py \
   --expected-package-sha256 EXPECTED_SOURCE_DIGEST \
   --receipt fresh-preflight.json
 ```
@@ -35,7 +35,7 @@ imports cannot silently provide missing library dependencies. Isolated mode
 still uses the interpreter's installed site-packages, including installed `.pth`
 configuration. This is an identity/dependency check, not a Python security sandbox.
 
-The worker requires Linux/WSL, isolated Python >=3.12, matching installed package
+The worker requires Linux/WSL, isolated Python >=3.13, matching installed package
 source, and actual imports/distribution metadata for requests, XML, AES,
 cryptography, MQTT and PyAV. It checks HEVC/AAC decoding and MPEG-PS demuxer
 availability, imports the guarded tool graph, decrypts a small public synthetic

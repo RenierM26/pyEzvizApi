@@ -6,8 +6,10 @@ Use small, reviewable changes and offline regression evidence. Start with the
 
 ## Development environment
 
-The library supports Python 3.12+. Use a fresh virtual environment at the
-repository root and install project metadata rather than a partial dependency list.
+The library requires Python 3.13 or newer. CI tests Python 3.13, 3.14 and 3.15.
+Create a fresh virtual environment at the repository root. Install the project
+and its extras from `pyproject.toml`. The separate `requirements.txt` snapshot
+pins direct runtime dependencies for CI and Dependabot, not the SDK or its extras.
 
 ```bash
 python -m venv .venv

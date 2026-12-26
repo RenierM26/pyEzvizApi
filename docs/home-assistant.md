@@ -8,7 +8,7 @@ upgrade or migrate any of them.
 | Consumer | Role | Current boundary |
 | --- | --- | --- |
 | HA core `ezviz` | Official cloud integration, with HA's own dependency pin | Validate the exact HA version/source before a dependency bump; not covered by the custom integration's import snapshot |
-| `RenierM26/ha-ezviz` / `ezviz_cloud` | Separate custom cloud integration | Pinned-source offline acceptance; channel-99 push migration still required |
+| `RenierM26/ha-ezviz` / `ezviz_cloud` | Separate custom cloud integration | The pinned test fixture predates the channel-99 migration in the released integration |
 | Repository `ezviz_native` example | Isolated native media validation integration | Development/test example, not a released cloud replacement or upstream HA feature |
 
 For integrations adding optional local motion, see the [LAN alarm consumer API](ha-lan-alarm.md).
@@ -18,6 +18,19 @@ For an entry-owned self-hosted receiver and local video input, see the
 
 ## Custom cloud integration qualification
 
+The [0.4.2 release](https://github.com/RenierM26/ha-ezviz/tree/0.4.2/custom_components/ezviz_cloud)
+already enables channel-99 and persists token updates. Its manifest allows
+`pyezvizapi>=2.8.0`; its [test profile](https://github.com/RenierM26/ha-ezviz/blob/0.4.2/requirements/sdk.txt)
+pins 2.8.0. A version satisfying the manifest is not necessarily one tested
+by that release. Recheck the audio-write contract when updating the test pin.
+
+Raw callbacks are not filtered by the SDK's cache or [channel helpers](camera-channels.md).
+In 0.4.2 a conflicting alarm can still change a camera's motion or last image.
+Consumers must reject conflicting device IDs before routing the callback,
+not just before updating a lens. This requires an integration change too.
+
+### Older pinned test fixture
+
 The [acceptance suite](../examples/ha_ezviz/README.md) pins unmodified `ha-ezviz`
 commit `aa37ffa0349d26bcc7ba262c9ad90f50d904b4af`. It verifies 50 imported symbols,
 actual cloud parsing/coordinator/camera setup, account setup/unload, motion-control
@@ -25,16 +38,15 @@ request construction, RTSP source/image delegation, error recovery and synthetic
 push callback handoff against real HA 2026.10.4. Network/FFmpeg boundaries are
 stubbed where stated. Those checks do not prove live RTSP playback or broker delivery.
 
-**Push does not yet work with that consumer and current library behavior.** The
+**The older fixture cannot start push with the current library.** The
 consumer reconstructs a legacy token and supplies neither `enable_channel99()`
 migration nor the required durable `on_token_updated` callback. Real startup
 rejects both missing prerequisites; retries alone cannot repair them. Polling
 remains independent and the failure is contained.
 
-The integration must persist the complete token, migrate explicitly, provide a
-worker-safe durable save callback, and monitor fatal push-worker health. Its
-manifest must later pin the intended published library version. Do not weaken
-library persistence requirements to make the old startup appear successful.
+Older consumers must persist the complete token, migrate explicitly, provide a
+worker-safe durable save callback, and monitor fatal push-worker health. Do not
+weaken library persistence requirements to make the old startup appear successful.
 See [channel-99 migration](channel99.md) and the
 [consumer finding](../examples/ha_ezviz/README.md#finding-push-migration-is-still-required).
 

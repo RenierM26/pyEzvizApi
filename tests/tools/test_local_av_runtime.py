@@ -65,6 +65,16 @@ def test_missing_dependency_is_reported_before_tool_smoke(probe_env, name):
     assert 'private detail' not in repr(report) and 'smoke' not in report
 
 
+def test_python_312_fails_before_loading_the_package(probe_env):
+    expected, namespace, _importer, _package = probe_env
+    namespace["sys"].version_info = (3, 12)
+    namespace["sys"].version = "3.12 test"
+    report = M["probe"](expected)
+    assert report["status"] == "failed"
+    assert report["checks"] == [{"name": "platform", "passed": False, "error_type": "ValueError"}]
+    assert report["package_sha256"] is None
+
+
 def test_wrong_installed_source_hash_cannot_become_ready(probe_env):
     report = M['probe']('0' * 64)
     assert report['status'] == 'failed'

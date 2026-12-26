@@ -19,6 +19,10 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Added
 
+- Select [alarm pictures by channel](docs/image-decryption.md#selecting-an-alarm-image)
+  with `download_alarm_image_records` and `select_alarm_image`. Preserve repeated
+  pictures and different resolutions, and split known vertical stacks using
+  explicit row counts instead of assuming equal heights.
 - Decode [Channel-99 leave messages, device updates and system messages](docs/channel99.md#notification-decoding)
   using the account's regional layout. Keep [call updates](docs/intercom.md#call-updates)
   separate from alarms and use the mainland alarm ID only as a fallback.

@@ -65,7 +65,7 @@ records: tuple[ImageRecord, ...] = decode_image_records(
 for record in records:
     consume(record.channel_id, record.image_data, record.detection_data)
 
-# Occurrence is zero-based; lens/channel numbers remain one-based.
+# This positional API takes a one-based lens and a zero-based occurrence.
 selected = process_image_bytes(
     response_bytes, current_key, 2, 2, image_index=0
 )
@@ -102,7 +102,60 @@ not a face/detection schema or overlay renderer. Versioned auxiliary TLVs remain
 in `trailer`, distinct from the decrypted footer. Framing and decryption of all
 records must succeed before any result is returned.
 
+### Selecting an alarm image
+
+Keep the original response and the **same alarm's** channel and extension
+together. For example, given a normalized alarm with a real snapshot URL
+and the corresponding camera serial:
+
+```python
+from pyezvizapi.devices.images import select_alarm_image
+
+records = client.download_alarm_image_records(alarm["picUrl"], serial)
+picture = select_alarm_image(records, alarm)
+```
+
+- The download returns an ordered tuple of `ImageRecord` objects, without
+  resizing, flattening or caching. It supports the same key options as
+  `download_alarm_image`. If you already have the original response body,
+  use `decode_image_records(body, key, preserve_zero_channel=True)`. Do **not**
+  decode the default byte downloader's flattened result to infer channels:
+  the headers are already gone.
+- `alarm["channel"]` must be explicit, including channel zero. Match tagged
+  pictures by ID, not position. For a second picture on the **same** channel,
+  pass `image_index=1`. A repeated ID does not imply another lens.
+- For horizontal picture lists, `alarm["ext"]["customerInfo"]` may be a
+  mapping or JSON object string with `image_layout: "horizontal"` and
+  `jointChan` as a list or JSON array string. For example, `[2, 1]` puts
+  channel 1 second. Require a unique ID for each picture, in agreement
+  with any record tags. This is **not** a request to cut a wide JPEG.
+- With no layout, a sole untagged image is returned intact for the alarm's
+  channel. A missing channel or occurrence, ambiguous list or conflicting
+  layout raises `PyEzvizError` rather than substituting another view.
+  Keep the records for inspection; do not fall back to positional selection.
+
+The EZVIZ Android 7.6.9.1104 message view uses the channel's position in
+`jointChan` for horizontal pictures. The file opener selects a decoded
+record. Preview loaders can also stack or scale pictures **for display**.
+A screenshot, lens count or advertised sensor resolution does not establish
+where to cut the original response. The SDK leaves display scaling to the UI.
+
 ### Stacked JPEG snapshots
+
+Only request a vertical crop when you know the top-to-bottom channel order
+and the exact row counts **in the stored image**. For example, one untagged
+1920×2160 JPEG could be 1440+720, 720+1440 or 1080+1080. For a confirmed
+1440-row view of channel 2 over 720 rows of channel 1:
+
+```python
+picture = select_alarm_image(records, alarm, vertical_layout=[(2, 1440), (1, 720)])
+```
+
+For all views in that order, use
+`split_composite_image(data, 2, row_heights=[1440, 720])`. Provide one
+positive integer per view, covering the full height. Explicit splits reject
+invalid boundaries and decode failures. The selector also rejects combining
+a vertical layout with record tags, multiple pictures or a horizontal list.
 
 Only splitting a **single JPEG containing vertically stacked views** needs a
 codec. This includes `split_composite_image(data, parts)` and the stacked case
@@ -125,14 +178,16 @@ do not load it.
 
 The splitter uses a single lossless crop operation when every lens starts on
 a JPEG block-row boundary. For example, 4:2:0 uses 16-row groups, so a 1080-row
-cut needs a full decode and quality-90 re-encode, not a rounded cut. Remainder
-rows stay with the last lens. Crops omit source EXIF thumbnails. Lossless refers
-to the compressed coefficients; colors at a new edge may interpolate differently.
+cut needs a full decode and quality-90 re-encode, not a rounded cut. Without explicit heights,
+any remainder rows stay with the last lens. Crops omit source EXIF thumbnails.
+Lossless refers to the compressed coefficients; colors at a new edge may
+interpolate differently.
 Do not rely on identical JPEG bytes or file sizes across SDK versions.
 
-Undecodable snapshots pass through as one original payload. A split exceeding
-64 parts or 33,554,432 source pixels, or requesting more lenses than rows, raises
-`PyEzvizError` before allocating the crop buffers.
+Only the legacy split without explicit heights passes undecodable snapshots
+through as one original payload. A split exceeding 64 parts or 33,554,432 source
+pixels, or requesting more lenses than rows, raises `PyEzvizError` before
+allocating the crop buffers.
 
 ### Route-specific envelopes
 

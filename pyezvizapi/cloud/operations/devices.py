@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from pyezvizapi._shared.image_crypto import ImageKeyMode
 from pyezvizapi._shared.image_records import (
+    ImageRecord,
     decode_image_records,
     is_clear_image,
     is_image_envelope,
@@ -512,6 +513,75 @@ def get_cam_key(
     raise _owner.PyEzvizError("Could not get camera encryption key: exceeded retries")
 
 
+def download_alarm_image_records(
+    self: _owner_types.EzvizClient,
+    image_url: str,
+    serial: str | None,
+    *,
+    encryption_key: str | None,
+    smscode: str | int | None,
+    max_retries: int,
+    _owner: _ModuleType,
+    key_mode: ImageKeyMode | str,
+    key_candidates: tuple[str, ...],
+) -> tuple[ImageRecord, ...]:
+    """Keep the original envelope through channel-aware decoding."""
+    from pyezvizapi.devices.images import decode_image_records as decode_frames  # noqa: PLC0415
+
+    data = self.download_alarm_image(image_url, decrypt=False)
+    mode, key, _ = _alarm_image_key(
+        self, data, serial, encryption_key, smscode, max_retries, _owner, key_mode, key_candidates
+    )
+    records = decode_frames(
+        data, key, key_mode=mode, key_candidates=key_candidates, preserve_zero_channel=True
+    )
+    if not records or not all(is_clear_image(record.image_data) for record in records):
+        raise _owner.PyEzvizError("Unrecognized alarm image")
+    return records
+
+
+def _alarm_image_key(
+    self: _owner_types.EzvizClient,
+    image_data: bytes,
+    serial: str | None,
+    encryption_key: str | None,
+    smscode: str | int | None,
+    max_retries: int,
+    _owner: _ModuleType,
+    key_mode: ImageKeyMode | str,
+    key_candidates: tuple[str, ...],
+) -> tuple[ImageKeyMode, str | None, bool]:
+    """Resolve credentials once for either representation of the same response."""
+    try:
+        mode = ImageKeyMode(key_mode)
+    except ValueError as err:
+        raise _owner.PyEzvizError("Unsupported image key mode") from err
+    records = parse_image_envelope(image_data)
+    needs_key = (
+        any(
+            not is_clear_image(record.image_data)
+            and (
+                mode is ImageKeyMode.HEX
+                or record.image_data.startswith(_owner.HIK_ENCRYPTION_HEADER)
+            )
+            for record in records
+        )
+        if records is not None
+        else not is_clear_image(image_data)
+        and (mode is ImageKeyMode.HEX or _owner.HIK_ENCRYPTION_HEADER in image_data)
+    )
+    key = encryption_key
+    if needs_key and key is None and not key_candidates:
+        if not serial:
+            raise _owner.PyEzvizError(
+                "Camera serial or encryption key is required to decrypt image"
+            )
+        if mode == ImageKeyMode.HEX:
+            raise _owner.PyEzvizError("Hex image mode requires an explicitly supplied key")
+        key = self.get_cam_key(serial, smscode=smscode, max_retries=max_retries)
+    return mode, key, needs_key
+
+
 def download_alarm_image(
     self: _owner_types.EzvizClient,
     image_url: str,
@@ -536,36 +606,20 @@ def download_alarm_image(
     image_data = resp.content
     if not decrypt or not image_data:
         return image_data
-    try:
-        key_mode = ImageKeyMode(key_mode)
-    except ValueError as err:
-        raise _owner.PyEzvizError("Unsupported image key mode") from err
-    records = parse_image_envelope(image_data)
-    needs_key = (
-        any(
-            not is_clear_image(record.image_data)
-            and (
-                key_mode is ImageKeyMode.HEX
-                or record.image_data.startswith(_owner.HIK_ENCRYPTION_HEADER)
-            )
-            for record in records
-        )
-        if records is not None
-        else not is_clear_image(image_data)
-        and (key_mode is ImageKeyMode.HEX or _owner.HIK_ENCRYPTION_HEADER in image_data)
+    key_mode, key, needs_key = _alarm_image_key(
+        self,
+        image_data,
+        serial,
+        encryption_key,
+        smscode,
+        max_retries,
+        _owner,
+        key_mode,
+        key_candidates,
     )
     if not needs_key and not is_image_envelope(image_data):
         return image_data
-    key = encryption_key
-    if needs_key and key is None and not key_candidates:
-        if not serial:
-            raise _owner.PyEzvizError(
-                "Camera serial or encryption key is required to decrypt image"
-            )
-        if key_mode == ImageKeyMode.HEX:
-            raise _owner.PyEzvizError("Hex image mode requires an explicitly supplied key")
-        key = self.get_cam_key(serial, smscode=smscode, max_retries=max_retries)
-    if records is not None or key_mode != ImageKeyMode.TEXT or key_candidates:
+    if is_image_envelope(image_data) or key_mode != ImageKeyMode.TEXT or key_candidates:
         return b"".join(
             record.image_data
             for record in decode_image_records(

@@ -35,7 +35,7 @@ The [acceptance suite](../examples/ha_ezviz/README.md) pins unmodified `ha-ezviz
 commit `aa37ffa0349d26bcc7ba262c9ad90f50d904b4af`. It verifies 50 imported symbols,
 actual cloud parsing/coordinator/camera setup, account setup/unload, motion-control
 request construction, RTSP source/image delegation, error recovery and synthetic
-push callback handoff against real HA 2026.10.4. Network/FFmpeg boundaries are
+push callback handoff against real HA 2026.12.3. Network/FFmpeg boundaries are
 stubbed where stated. Those checks do not prove live RTSP playback or broker delivery.
 
 **The older fixture cannot start push with the current library.** The

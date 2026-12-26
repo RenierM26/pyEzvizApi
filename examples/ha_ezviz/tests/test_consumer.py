@@ -13,7 +13,7 @@ from homeassistant.config_entries import ConfigEntryState, current_entry
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from tests.cloud.test_client_parsing import _page_list_fixture
 
 from pyezvizapi.client import EzvizClient

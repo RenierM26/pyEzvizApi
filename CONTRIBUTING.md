@@ -59,13 +59,14 @@ CodeQL quality gate are distinct results; known protocol constraints are
 
 ## Real HA acceptance (separate environment)
 
-Use Python 3.14 and a separate environment so HA's dependency pins do not change
-the ordinary library runtime:
+Use a fresh Python 3.14 environment (3.14.2 or later) so HA's dependency pins
+do not change the ordinary library runtime. The official `pytest-homeassistant`
+plugin must not share an environment with `pytest-homeassistant-custom-component`:
 
 ```bash
 python3.14 -m venv /tmp/ezviz-ha-tests
 /tmp/ezviz-ha-tests/bin/pip install -e . -r examples/ha_ezviz/requirements-test.txt
-/tmp/ezviz-ha-tests/bin/python -m pytest examples/home_assistant/tests -o asyncio_mode=auto
+/tmp/ezviz-ha-tests/bin/python -m pytest -c examples/pytest-ha.ini examples/home_assistant/tests
 /tmp/ezviz-ha-tests/bin/python -m mypy --config-file examples/home_assistant/mypy.ini examples/home_assistant/custom_components/ezviz_native
 ```
 

@@ -10,7 +10,7 @@ from custom_components.ezviz_native.const import DOMAIN
 from custom_components.ezviz_native.relay import RelayError, SharedRelay
 from custom_components.ezviz_native.route import Runtime
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from test_native_integration import path, route_client
 from tests.streaming.test_native_stream import Source
 from tests.tools.test_local_av_timeline import encode_three_track_ps

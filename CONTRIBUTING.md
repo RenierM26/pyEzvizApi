@@ -6,13 +6,17 @@ Use small, reviewable changes and offline regression evidence. Start with the
 
 ## Development environment
 
-The library requires Python 3.13 or newer. CI tests Python 3.13, 3.14 and 3.15.
+Use Python 3.14 for development and release builds. The library still supports
+Python 3.13, so Ruff, mypy and Pyright target 3.13. CI runs the test suite on
+3.13, 3.14 and 3.15 and runs shared checks such as the dependency audit on 3.14.
+
 Create a fresh virtual environment at the repository root. Install the project
 and its extras from `pyproject.toml`. The separate `requirements.txt` snapshot
 pins direct runtime dependencies for CI and Dependabot, not the SDK or its extras.
 
 ```bash
-python -m venv .venv
+# Windows: py -3.14 -m venv .venv
+python3.14 -m venv .venv
 . .venv/bin/activate
 # Windows PowerShell activation: .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip wheel
@@ -29,7 +33,6 @@ library development; use its specialist guide only when working on that path.
 ruff check .
 ruff format --check pyezvizapi
 codespell pyezvizapi tests README.md pyproject.toml .github --skip tests/fixtures/page_list_response.json
-pip-audit --progress-spinner off
 mypy --install-types --non-interactive .
 pyright pyezvizapi
 python -m pytest --cov=pyezvizapi --cov-report=term-missing --cov-report=xml --cov-fail-under=85
@@ -37,6 +40,7 @@ python tools/check_documentation.py
 python -m build
 twine check dist/*
 python -m pip check
+pip-audit --progress-spinner off
 ```
 
 `python -m pytest tests/push -q` is an example quick loop; the default collection
@@ -55,13 +59,14 @@ CodeQL quality gate are distinct results; known protocol constraints are
 
 ## Real HA acceptance (separate environment)
 
-Use Python 3.14 and a separate environment so HA's dependency pins do not change
-the ordinary library runtime:
+Use a fresh Python 3.14 environment (3.14.2 or later) so HA's dependency pins
+do not change the ordinary library runtime. The official `pytest-homeassistant`
+plugin must not share an environment with `pytest-homeassistant-custom-component`:
 
 ```bash
 python3.14 -m venv /tmp/ezviz-ha-tests
 /tmp/ezviz-ha-tests/bin/pip install -e . -r examples/ha_ezviz/requirements-test.txt
-/tmp/ezviz-ha-tests/bin/python -m pytest examples/home_assistant/tests -o asyncio_mode=auto
+/tmp/ezviz-ha-tests/bin/python -m pytest -c examples/pytest-ha.ini examples/home_assistant/tests
 /tmp/ezviz-ha-tests/bin/python -m mypy --config-file examples/home_assistant/mypy.ini examples/home_assistant/custom_components/ezviz_native
 ```
 

@@ -45,6 +45,9 @@ See the [prepare workflow](../.github/workflows/prepare-release.yml) and
 
 ## Local package validation (no publishing)
 
+Use a Python 3.14 environment to match the release workflows. The resulting
+wheel must still install on Python 3.13.
+
 ```bash
 python -m build
 twine check dist/*

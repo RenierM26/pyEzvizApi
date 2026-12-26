@@ -7,8 +7,9 @@ HTTP server, `Camera.stream_source()` and stream/HLS pipeline. It does not
 replace the official `ezviz` or existing `ezviz_cloud` integration.
 
 **This is an isolated validation integration, not a released dependency or
-upstream HA feature.** It has been tested against HA 2026.10.4 / Python 3.14 /
-PyAV 19.0.0, including Python 3.14.8 and 3.14.9 cancellation controls. Other HA versions, browser playback and live-camera operation need
+upstream HA feature.** The current validation target is HA 2026.12.3 on
+Python 3.14 with PyAV 19.0.2. Earlier cancellation tests used HA 2026.10.4
+with Python 3.14.8 and 3.14.9. Browser playback and live-camera operation need
 separate evidence. The shared `pyezvizapi.streaming.native_stream` API remains independent
 of HA. This example is not included in the library wheel.
 
@@ -103,21 +104,23 @@ Configure known supported streams; do not reinterpret auth/no-data as unsupporte
 
 ## Reproduce isolated tests
 
-Use a separate Python 3.14 environment; do not install HA in the library's ordinary
-development environment:
+Use a fresh Python 3.14 environment (3.14.2 or later), separate from SDK
+development. Use the [official pytest plugin](https://github.com/home-assistant/core/tree/2026.12.3/packages/pytest-homeassistant)
+matching Core, not the legacy `pytest-homeassistant-custom-component` plugin.
+Do not install both in the same environment:
 
 ```sh
 python3.14 -m venv .ha-venv
 .ha-venv/bin/pip install -e . -r examples/home_assistant/requirements-test.txt
-.ha-venv/bin/python -m pytest examples/home_assistant/tests -o asyncio_mode=auto
+.ha-venv/bin/python -m pytest -c examples/pytest-ha.ini examples/home_assistant/tests
 .ha-venv/bin/python -m mypy --config-file examples/home_assistant/mypy.ini \
   examples/home_assistant/custom_components/ezviz_native
 ```
 
 FFmpeg is required for encoded-media fixtures. The Python TurboJPEG wrapper is
 installed with HA, but no native image decode/snapshot is used by these controls.
-The separate CI
-job pins HA 2026.10.4, real HTTP/config flow/camera classes and PyAV 19.0.0;
+The separate CI job pins HA 2026.12.3, real HTTP/config flow/camera classes
+and PyAV 19.0.2;
 no fake HA modules substitute for those contracts. It exercises H.264/AAC and
 HEVC/AAC ingestion into HA-generated HLS, exact finite MPEG-TS HTTP delivery,
 authorization/admission, disconnect/startup/write/source failures, failed joins
@@ -203,7 +206,7 @@ EOF/startup retry rejection. Optional actual-binary check:
 
 ```sh
 GO2RTC_TEST_BINARY=/path/to/reviewed/go2rtc .ha-venv/bin/python -m pytest \
-  examples/home_assistant/tests -o asyncio_mode=auto
+  -c examples/pytest-ha.ini examples/home_assistant/tests
 ```
 
 Without that variable the real-server contract is skipped. Tested with go2rtc

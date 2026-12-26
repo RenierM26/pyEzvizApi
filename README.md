@@ -9,7 +9,8 @@ status and controls, channel-99 push notifications, and local/cloud media.
 
 ## Install and get started
 
-Requires Python **3.13 or newer**. On Python 3.12, use [2.9.1](https://pypi.org/project/pyezvizapi/2.9.1/) until you upgrade.
+We recommend **Python 3.14**. The SDK requires **Python 3.13 or newer**.
+On Python 3.12, use [2.9.1](https://pypi.org/project/pyezvizapi/2.9.1/) until you upgrade.
 
 ```bash
 python -m pip install pyezvizapi

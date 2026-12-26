@@ -2,17 +2,17 @@
 
 These tests execute the **unmodified** `RenierM26/ha-ezviz` consumer at
 `aa37ffa0349d26bcc7ba262c9ad90f50d904b4af` with the library under test and
-stock Home Assistant 2026.10.4. They do not install the consumer manifest's
+stock Home Assistant 2026.12.3. They do not install the consumer manifest's
 old `pyezvizapi==1.0.5.0` requirement over the library under review.
 
-CI fetches that exact commit separately. Locally, in Python 3.14:
+CI fetches that exact commit separately. Locally, use a fresh Python 3.14 environment (3.14.2 or later):
 
 ```sh
 python -m venv /tmp/ha-consumer
 /tmp/ha-consumer/bin/pip install -e . -r examples/ha_ezviz/requirements-test.txt
 git clone https://github.com/RenierM26/ha-ezviz /tmp/ha-ezviz-source
 git -C /tmp/ha-ezviz-source checkout aa37ffa0349d26bcc7ba262c9ad90f50d904b4af
-HA_EZVIZ_SOURCE=/tmp/ha-ezviz-source /tmp/ha-consumer/bin/python -m pytest examples/ha_ezviz/tests -o asyncio_mode=auto
+HA_EZVIZ_SOURCE=/tmp/ha-ezviz-source /tmp/ha-consumer/bin/python -m pytest -c examples/pytest-ha.ini examples/ha_ezviz/tests
 ```
 
 The source must be tracked-clean and match the pin. Runtime and HA remain
@@ -37,7 +37,7 @@ also be run separately at `tests/test_push_lifecycle.py` in its checkout.
 
 ## Finding: push migration is still required
 
-The current consumer passes only session/refresh/API/username fields when
+The pinned consumer passes only session/refresh/API/username fields when
 constructing `EzvizClient`. It neither enables channel-99 nor installs
 `on_token_updated`. Actual `MQTTClient.connect()` therefore rejects the legacy
 profile. Even a migrated profile needs the persistence callback before startup.

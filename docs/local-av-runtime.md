@@ -6,7 +6,7 @@ an account service, initialize SDL, open output devices or install packages.
 Neither importing nor running it performs live playback.
 
 ```sh
-/path/to/proposed/runtime/bin/python3.13 -I tools/local_av_runtime.py \
+/path/to/proposed/runtime/bin/python3.14 -I tools/local_av_runtime.py \
   --expected-package-sha256 EXPECTED_SOURCE_DIGEST \
   --receipt fresh-preflight.json
 ```

@@ -15,8 +15,9 @@ These public modules have no Home Assistant dependency:
   payload synthesis retain the prior HA behavior when the server returns no usable
   configuration. Transport errors propagate rather than becoming successful writes.
 - `pyezvizapi.devices.images`: `process_image_bytes`, `extract_jpeg_segments` and
-  `split_composite_image`. Install `pyezvizapi[images]` for Pillow. Processing is
-  synchronous/CPU-bound. It does not fetch URLs, cache credentials or own entities.
+  `split_composite_image`. Only [stacked JPEGs](image-decryption.md#stacked-jpeg-snapshots)
+  need PyTurboJPEG and its native library. Processing is synchronous/CPU-bound.
+  It does not fetch URLs, cache credentials or own entities.
 
 Audio keeps app-backed capability/range rules: DBScreen chime is 0–7, other chime
 sliders 0–100; voice writes accept 10–100 and a reported zero remains readable.
@@ -26,9 +27,8 @@ microphone configuration and non-finite writes raise `PyEzvizError` before I/O.
 This is an intentional correction to HA's former two-field/default-100 payload.
 
 Images retain no-password passthrough, concatenated JPEG selection, vertically
-stacked lens splitting and undecodable-image passthrough. Unlike HA's old module,
-the SDK does not set Pillow's process-global truncated-image flag. Undecodable
-composites return their original bytes rather than changing global decoder policy.
+stacked lens splitting and undecodable-image passthrough. The SDK loads the
+codec on first split, not during import. Keep this work off the event loop.
 
 Applications continue to own executor selection, lifecycle, command serialization,
 refresh/caching policy, entity IDs, config flows, translations and persistence.
@@ -53,9 +53,10 @@ coercible numeric strings/booleans; this refactor does not tighten that contract
 The legacy control `coerce_int` adapter retains NaN/infinity exceptions rather
 than silently adopting the shared helper's more tolerant numeric behavior.
 
-Lens decoding explicitly closes source and cropped images, including failure
-paths. Open/load errors still fall back to the original bytes; crop/encoding
-errors still propagate. The JPEG marker parser is unchanged by this refactor.
+Aligned splits preserve JPEG coefficients without re-encoding. Other splits
+use views into a single decoded buffer. Decode errors fall back to the original
+bytes; encoding failures propagate without returning partial results. The JPEG
+marker parser is independent of the codec.
 
 Traversal also retains visited decoded containers for the duration of the walk.
 This corrects an existing edge case where Python reused an already-freed JSON

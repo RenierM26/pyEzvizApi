@@ -16,7 +16,7 @@ successful remux is not evidence of HA/browser playback or audible audio.
 | Receive one bounded native recording set | [Native upload receiver](native-upload.md) | Linux, isolated LAN, explicit camera grant, direct TLS and private storage; no automatic enable or decode |
 | Convert a closed, confirmed H.264 or HEVC set with optional AAC | [Offline native recorder](native-recording.md) | Linux, PyAV, FFmpeg, configured media key; no receiver or plan management |
 | Catalog and resume a batch of SD downloads | `recordings list` / `recordings download` | Choose LAN or cloud-mediated routes explicitly; [catalog guide](recording-catalog.md) |
-| Decode or split multi-image responses | `pyezvizapi.devices.images` | Pillow for image processing, not for basic decryption; [image formats and helpers](image-decryption.md) |
+| Decode or split multi-image responses | `pyezvizapi.devices.images` | TurboJPEG for stacked JPEGs only; [image formats and helpers](image-decryption.md) |
 | Cloud replay download | `cloud_video_download` | Account recording access and ticket/replay metadata; [CLI](cli.md#cloud_videos) |
 | Inspect VTM/local transports | `stream trace`, `dump`, `proxy`, local SDK commands | Specialist/debug workflow, source-specific credentials, finite limits; [stream CLI](stream-cli.md) |
 | Continuous native MPEG-PS owner | `NativeMpegTsStream` | `pyezvizapi[streaming]` / PyAV 19.x and an explicit supported source/track selection; [API](native-ha-stream.md) |

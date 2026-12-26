@@ -1,18 +1,14 @@
 """Select channel-tagged images, never the last available lens as fallback."""
 
-from io import BytesIO
 from struct import pack
-
-from PIL import Image
 
 from pyezvizapi.devices.channels import CameraChannel
 from pyezvizapi.devices.images import decode_image_records, process_channel_images
+from tests._images import jpeg as make_jpeg
 
 
 def jpeg(color):
-    with Image.new("RGB", (8, 8), color) as image, BytesIO() as output:
-        image.save(output, format="JPEG")
-        return output.getvalue()
+    return make_jpeg((8, 8), {"red": (255, 0, 0), "blue": (0, 0, 255)}[color])
 
 
 def indexed(rows):

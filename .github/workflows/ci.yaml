@@ -109,14 +109,20 @@ jobs:
         if: matrix.tooling
         run: pyright pyezvizapi
 
-      - name: Check fixture encoder (install only if absent)
+      - name: Check fixture encoder and native JPEG library
         shell: bash
         run: |
-          if ! command -v ffmpeg; then
+          packages=()
+          if ! command -v ffmpeg; then packages+=(ffmpeg); fi
+          if ! python -c 'from turbojpeg import TurboJPEG; TurboJPEG()'; then
+            packages+=(libturbojpeg0)
+          fi
+          if (( ${#packages[@]} )); then
             sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update
-            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 install -y --no-install-recommends "${packages[@]}"
           fi
           ffmpeg -version
+          python -c 'from turbojpeg import TurboJPEG; TurboJPEG()'
 
       - name: pytest with coverage (skip gracefully if no tests yet)
         shell: bash

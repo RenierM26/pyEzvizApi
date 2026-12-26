@@ -1,15 +1,18 @@
 """EZVIZ concatenated JPEG and vertically stacked multi-lens image handling.
 
-Requires the ``images`` extra. Call CPU-bound decoding from a worker in async apps.
+Only stacked JPEG splitting requires the ``images`` extra and libturbojpeg.
+Call CPU-bound decoding from a worker in async apps.
 """
 
-from collections.abc import Sequence
-from contextlib import ExitStack, closing
-from dataclasses import replace
-from io import BytesIO
-import logging
+from __future__ import annotations
 
-from PIL import Image as PilImage, UnidentifiedImageError
+from collections.abc import Sequence
+from dataclasses import replace
+from functools import cache
+import logging
+from threading import Lock
+from typing import TYPE_CHECKING
+import warnings
 
 from pyezvizapi._shared.image_crypto import ImageKeyMode
 from pyezvizapi._shared.image_records import (
@@ -20,6 +23,9 @@ from pyezvizapi._shared.image_records import (
 from pyezvizapi.devices.channels import CameraChannel
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.utils import decrypt_image
+
+if TYPE_CHECKING:
+    from turbojpeg import TurboJPEG
 
 _LOGGER = logging.getLogger(__name__)
 JPEG_SOI = b"\xff\xd8"
@@ -177,28 +183,107 @@ def extract_jpeg_segments(image_data: bytes) -> list[bytes]:
     return segments
 
 
-def split_composite_image(image_data: bytes, parts: int) -> list[bytes]:
-    """Split a single JPEG containing multiple stacked views."""
-    if parts <= 1:
-        return [image_data]
+# Four stacked 4K frames fit. Bound both the decoded buffer and the number
+# of native transforms before allocating anything based on a JPEG header.
+_MAX_COMPOSITE_PIXELS = 32 * 1024**2
+_MAX_LENSES = 64
+_DECODE_LOCK = Lock()
 
-    with ExitStack() as stack:
+
+@cache
+def _jpeg_codec() -> TurboJPEG:
+    """Load only for pixel processing; PyTurboJPEG creates a handle per operation."""
+    try:
+        from turbojpeg import TurboJPEG  # noqa: PLC0415
+    except ImportError as err:
+        raise PyEzvizError("JPEG splitting requires pyezvizapi[images] (PyTurboJPEG)") from err
+    try:
+        return TurboJPEG()
+    except (AttributeError, OSError, RuntimeError) as err:
+        raise PyEzvizError("JPEG splitting requires the native libturbojpeg library") from err
+
+
+def _lossless_crops(
+    codec: TurboJPEG, data: bytes, width: int, bounds: list[tuple[int, int]]
+) -> list[bytes] | None:
+    """Try one exact multi-crop, stripping any thumbnail of the other lenses."""
+    regions = [(0, top, width, bottom - top) for top, bottom in bounds]
+    try:
+        crops = codec.crop_multiple(data, regions, copynone=True)
+    except OSError:
+        # Unsupported transforms and bad inputs can both fail here. Retry
+        # through the strict pixel decoder rather than returning a full view.
+        return None
+    try:
+        sizes = [codec.decode_header(crop)[:2] for crop in crops]
+    except (OSError, UserWarning) as err:
+        raise PyEzvizError("Invalid JPEG crop") from err
+    if sizes != [region[2:] for region in regions]:
+        raise PyEzvizError("Unexpected JPEG crop dimensions")
+    return crops
+
+
+def split_composite_image(image_data: bytes, parts: int) -> list[bytes]:
+    """Split stacked JPEG views without ever rounding into an adjacent lens."""
+    if parts <= 1 or not image_data.startswith(JPEG_SOI):
+        return [image_data]
+    if parts > _MAX_LENSES:
+        raise PyEzvizError("Too many lenses for a composite JPEG")
+
+    codec = _jpeg_codec()
+    import turbojpeg as tj  # noqa: PLC0415
+
+    # PyTurboJPEG can warn and return partially decoded data. Turn only its
+    # warnings into errors and serialize the temporary filter on Python versions
+    # where catch_warnings is process-wide.
+    with _DECODE_LOCK, warnings.catch_warnings():
+        warnings.filterwarnings("error", category=UserWarning, module=r"^turbojpeg$")
         try:
-            img = stack.enter_context(closing(PilImage.open(BytesIO(image_data))))
-            img.load()
-        except (UnidentifiedImageError, OSError) as err:
+            width, height, sampling, color = codec.decode_header(image_data)
+            if width <= 0 or height <= 0:
+                return [image_data]
+            if width * height > _MAX_COMPOSITE_PIXELS:
+                raise PyEzvizError("Composite JPEG exceeds the pixel limit")
+            if height < parts:
+                raise PyEzvizError("Composite JPEG has fewer rows than lenses")
+
+            step = height // parts
+            bounds = [(i * step, (i + 1) * step) for i in range(parts - 1)]
+            bounds.append(((parts - 1) * step, height))
+            # crop() silently rounds the origin. Batch only exact starts; the
+            # final view may end on a partial block at the bottom of the source.
+            if 0 <= sampling < len(tj.tjMCUHeight) and step % tj.tjMCUHeight[sampling] == 0:
+                crops = _lossless_crops(codec, image_data, width, bounds)
+                if crops is not None:
+                    return crops
+
+            # In particular, 1080 is not a multiple of 16 for a 4:2:0 JPEG.
+            pixel_format, subsample = tj.TJPF_BGR, tj.TJSAMP_420
+            if color == tj.TJCS_GRAY:
+                pixel_format, subsample = tj.TJPF_GRAY, tj.TJSAMP_GRAY
+            elif color in (tj.TJCS_CMYK, tj.TJCS_YCCK):
+                pixel_format, subsample = tj.TJPF_CMYK, tj.TJSAMP_444
+            frame = codec.decode(
+                image_data,
+                pixel_format=pixel_format,
+                flags=tj.TJFLAG_ACCURATEDCT | tj.TJFLAG_LIMITSCANS,
+            )
+        except (OSError, UserWarning) as err:
             _LOGGER.debug("Unable to decode composite multi-lens snapshot: %s", err)
             return [image_data]
 
-        width, height = img.size
-        slice_height = max(1, height // parts)
-        segments: list[bytes] = []
-
-        for idx in range(parts):
-            top = idx * slice_height
-            bottom = height if idx == parts - 1 else (idx + 1) * slice_height
-            with closing(img.crop((0, top, width, bottom))) as cropped, BytesIO() as buf:
-                cropped.save(buf, format="JPEG", quality=90)
-                segments.append(buf.getvalue())
-
-        return segments or [image_data]
+    # Each slice is a view into the same buffer. Encoding errors must propagate,
+    # never return a partial list or silently substitute another lens.
+    segments: list[bytes] = []
+    for top, bottom in bounds:
+        piece = codec.encode(
+            frame[top:bottom],
+            quality=90,
+            pixel_format=pixel_format,
+            jpeg_subsample=subsample,
+            flags=tj.TJFLAG_ACCURATEDCT,
+        )
+        if not isinstance(piece, bytes) or not piece:
+            raise PyEzvizError("Invalid JPEG encoder result")
+        segments.append(piece)
+    return segments

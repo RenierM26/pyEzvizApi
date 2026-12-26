@@ -23,8 +23,11 @@ python -m pip install --upgrade pip wheel
 python -m pip install -e '.[dev,streaming,images]'
 ```
 
-The `streaming` extra installs PyAV and `images` supplies Pillow for the image
-tests. Install FFmpeg/FFprobe separately for media controls. Platform-specific player/Android tooling is not part of ordinary
+The `streaming` extra supplies PyAV (also used for independent fixture checks).
+The `images` extra installs PyTurboJPEG and NumPy. Install the
+[native TurboJPEG library](docs/image-decryption.md#stacked-jpeg-snapshots)
+and FFmpeg/FFprobe separately for these tests.
+Platform-specific player/Android tooling is not part of ordinary
 library development; use its specialist guide only when working on that path.
 
 ## Local validation

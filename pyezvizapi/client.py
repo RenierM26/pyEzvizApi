@@ -328,6 +328,7 @@ from pyezvizapi.streaming.selection import (
     select_stream_source,
 )
 from pyezvizapi._shared.image_crypto import ImageKeyMode
+from pyezvizapi._shared.image_records import ImageRecord as _ImageRecord
 from pyezvizapi._shared.utils import convert_to_dict, decrypt_image
 
 _LOGGER = logging.getLogger(__name__)
@@ -2887,6 +2888,8 @@ class EzvizClient:
         text mode is never guessed from key appearance. Recognized clear image
         envelopes are unpacked without fetching a key. ``decrypt=False`` returns
         the untouched HTTP body, including any envelope or encrypted bytes.
+        The default bytes result flattens multiple records. To select a lens,
+        use download_alarm_image_records instead.
         """
         return _devices.download_alarm_image(
             self,
@@ -2895,6 +2898,34 @@ class EzvizClient:
             encryption_key=encryption_key,
             smscode=smscode,
             decrypt=decrypt,
+            max_retries=max_retries,
+            _owner=_sys.modules[__name__],
+            key_mode=key_mode,
+            key_candidates=key_candidates,
+        )
+
+    def download_alarm_image_records(
+        self,
+        image_url: str,
+        serial: str | None = None,
+        *,
+        encryption_key: str | None = None,
+        smscode: str | int | None = None,
+        max_retries: int = 0,
+        key_mode: ImageKeyMode | str = ImageKeyMode.TEXT,
+        key_candidates: tuple[str, ...] = (),
+    ) -> tuple[_ImageRecord, ...]:
+        """Download and decode once without losing channel zero or repeated records.
+
+        Use devices.images.select_alarm_image with the corresponding alarm.
+        Key lookup follows download_alarm_image. No pixel codec is required.
+        """
+        return _devices.download_alarm_image_records(
+            self,
+            image_url,
+            serial,
+            encryption_key=encryption_key,
+            smscode=smscode,
             max_retries=max_retries,
             _owner=_sys.modules[__name__],
             key_mode=key_mode,

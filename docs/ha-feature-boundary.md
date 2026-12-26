@@ -14,7 +14,9 @@ These public modules have no Home Assistant dependency:
   fields and changes only requested port enable flags. Cached fallback and empty
   payload synthesis retain the prior HA behavior when the server returns no usable
   configuration. Transport errors propagate rather than becoming successful writes.
-- `pyezvizapi.devices.images`: `process_image_bytes`, `extract_jpeg_segments` and
+- `pyezvizapi.devices.images`: `select_alarm_image` for
+  [alarm records](image-decryption.md#selecting-an-alarm-image),
+  `process_image_bytes` for legacy positional selection, `extract_jpeg_segments` and
   `split_composite_image`. Only [stacked JPEGs](image-decryption.md#stacked-jpeg-snapshots)
   need PyTurboJPEG and its native library. Processing is synchronous/CPU-bound.
   It does not fetch URLs, cache credentials or own entities.
@@ -26,7 +28,7 @@ vendor extensions, and never invent a missing speaker-volume setting. Missing
 microphone configuration and non-finite writes raise `PyEzvizError` before I/O.
 This is an intentional correction to HA's former two-field/default-100 payload.
 
-Images retain no-password passthrough, concatenated JPEG selection, vertically
+Legacy image helpers retain no-password passthrough, concatenated JPEG selection, vertically
 stacked lens splitting and undecodable-image passthrough. The SDK loads the
 codec on first split, not during import. Keep this work off the event loop.
 

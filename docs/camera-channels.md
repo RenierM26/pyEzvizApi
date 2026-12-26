@@ -52,6 +52,11 @@ Missing channels are omitted, never replaced with the last available image.
 An unindexed multi-lens image is not assigned by guessing. A sole unindexed
 image can be assigned to an explicitly known source channel (a targeted capture
 or channel-tagged notification), or a camera's sole reported channel.
+
+For [alarm snapshots](image-decryption.md#selecting-an-alarm-image), use
+`EzvizClient.download_alarm_image_records` and `devices.images.select_alarm_image`
+with the matching alarm. Preserve channel zero, repeated pictures and original
+dimensions. Only specify vertical row counts for a verified stack.
 The older positional/stacked `process_image_bytes` API is unchanged for existing
 applications; its compatibility behavior is not evidence of independent feeds.
 

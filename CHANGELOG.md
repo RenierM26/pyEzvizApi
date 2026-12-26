@@ -5,6 +5,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+### Breaking changes
+
+- Python 3.13 or newer is required. Upgrade Python and recreate your virtual
+  environment before upgrading the SDK. For Python 3.12, stay on
+  `pyezvizapi==2.9.1`. CI now covers Python 3.13, 3.14 and 3.15.
+
 ### Added
 
 - Decode [Channel-99 leave messages, device updates and system messages](docs/channel99.md#notification-decoding)
@@ -244,6 +250,11 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ### Fixed
 
+- Reject conflicting or invalid device IDs before assigning a Channel-99
+  alarm or image to a [camera channel](docs/camera-channels.md). Raw callbacks
+  and legacy channel-only notifications remain available.
+- Include `cryptography` and `tzdata` in the pinned runtime dependency list.
+  The base package already declared both dependencies.
 - Keep conflicting Channel-99 device IDs from misdirecting alarms, calls,
   motion or status updates. A conflicting outer ID no longer overwrites
   cached messages. Raw callbacks still run.

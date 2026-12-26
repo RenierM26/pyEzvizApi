@@ -13,7 +13,7 @@ run this entrypoint from a complete repository checkout in a Linux/WSL terminal:
 
 ```sh
 bash tools/local_av_lan_session.sh \
-  --python /path/to/installed/runtime/bin/python3.12 \
+  --python /path/to/installed/runtime/bin/python3.13 \
   --results new-session-directory \
   --private-config /local/path/camera.json \
   --expected-package-sha256 EXPECTED_SOURCE_SHA256 \
@@ -71,7 +71,7 @@ workflow inside an **existing configured WSL distribution**:
 .\tools\local_av_lan_session.ps1 `
   -Distribution Ubuntu `
   -WslCheckout /path/to/checkout `
-  -WslPython /path/to/installed/runtime/bin/python3.12 `
+  -WslPython /path/to/installed/runtime/bin/python3.13 `
   -WslPrivateConfig /private/camera.json `
   -WslResults /private/new-session `
   -ExpectedPackageSha256 EXPECTED_SOURCE_SHA256 `
@@ -241,7 +241,7 @@ combinations fail before runtime checks, the Enter gate or acquisition:
 
 ```bash
 bash tools/local_av_lan_session.sh \
-  --python /approved/runtime/bin/python3.12 \
+  --python /approved/runtime/bin/python3.13 \
   --results /private/new-results --private-config /private/local.json \
   --expected-package-sha256 APPROVED_SOURCE_SHA256 \
   --capture-profile two-minute-gaps --startup-pairing common-keyframe \

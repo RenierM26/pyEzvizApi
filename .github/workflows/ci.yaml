@@ -8,6 +8,7 @@ on:
       - "pyezvizapi/**"
       - "examples/**"
       - "pyproject.toml"
+      - "requirements.txt"
       - ".ruff.toml"
       - "pytest.ini"
       - "tests/**"
@@ -41,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ["3.13", "3.14", "3.15"]
 
     name: lint-test (py${{ matrix.python-version }})
 
@@ -73,15 +74,15 @@ jobs:
         run: ruff check .
 
       - name: Package formatting
-        if: matrix.python-version == '3.12'
+        if: matrix.python-version == '3.13'
         run: ruff format --check pyezvizapi
 
       - name: Codespell
-        if: matrix.python-version == '3.12'
+        if: matrix.python-version == '3.13'
         run: codespell pyezvizapi tests README.md pyproject.toml .github --skip tests/fixtures/page_list_response.json
 
       - name: APK RE script syntax
-        if: matrix.python-version == '3.12'
+        if: matrix.python-version == '3.13'
         shell: bash
         run: |
           bash -n \
@@ -101,7 +102,7 @@ jobs:
         run: mypy --install-types --non-interactive .
 
       - name: Pyright
-        if: matrix.python-version == '3.12'
+        if: matrix.python-version == '3.13'
         run: pyright pyezvizapi
 
       - name: Check fixture encoder (install only if absent)
@@ -146,9 +147,20 @@ jobs:
           /tmp/pyezvizapi-wheel-smoke/bin/pyezvizapi --help
           /tmp/pyezvizapi-wheel-smoke/bin/python -I tools/check_installed_native_wheel.py
 
+      - name: Check the pinned runtime dependencies against the built wheel
+        if: matrix.python-version == '3.13'
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/pinned-runtime"
+          python_bin="$RUNNER_TEMP/pinned-runtime/bin/python"
+          "$python_bin" -m pip install -r requirements.txt
+          "$python_bin" -m pip install --no-deps dist/*.whl
+          "$python_bin" -m pip check
+          "$python_bin" -I -c 'from pyezvizapi import EzvizClient'
+
       # Keep the audit blocking, but collect test and build results first.
       - name: Audit Python dependencies
-        if: ${{ !cancelled() && matrix.python-version == '3.12' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.python-version == '3.13' && steps.install.outcome == 'success' }}
         run: pip-audit --progress-spinner off
 
   windows-wsl-entrypoint:

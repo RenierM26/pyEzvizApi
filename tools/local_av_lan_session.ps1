@@ -111,7 +111,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 if ($Help) {
     Write-Output @'
 Usage: .\tools\local_av_lan_session.ps1 -Distribution Ubuntu `
-  -WslCheckout /path/to/checkout -WslPython /installed/runtime/bin/python3.12 `
+  -WslCheckout /path/to/checkout -WslPython /installed/runtime/bin/python3.13 `
   -WslPrivateConfig /private/camera.json -WslResults /private/new-session `
   -ExpectedPackageSha256 APPROVED_SOURCE_SHA256 -Play
 

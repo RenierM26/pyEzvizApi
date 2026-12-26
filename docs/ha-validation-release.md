@@ -6,7 +6,7 @@ relay. Retained-media tests do not authorize a camera acquisition.
 
 ## Build a reviewable snapshot
 
-Commit or isolate repository changes first. With Python 3.12+ and `uv` installed,
+Commit or isolate repository changes first. With Python 3.13+ and `uv` installed,
 run from the checkout (choose a new output directory outside it):
 
 ```sh
@@ -34,7 +34,7 @@ Create a fresh base environment and install the exact wheel with dependencies.
 It must not contain Home Assistant or PyAV:
 
 ```sh
-uv venv --python 3.12 /tmp/ezviz-wheel-smoke
+uv venv --python 3.13 /tmp/ezviz-wheel-smoke
 uv pip install --python /tmp/ezviz-wheel-smoke/bin/python /tmp/ezviz-validation-build/dist/*.whl
 uv pip check --python /tmp/ezviz-wheel-smoke/bin/python
 /tmp/ezviz-wheel-smoke/bin/python -I tools/check_installed_native_wheel.py

@@ -9,7 +9,8 @@ intent of this contract is not to freeze every raw field forever, but to keep
 common integration-facing behavior stable and make breaking changes deliberate.
 
 See [current HA consumer status](home-assistant.md) for tested versions, the
-custom integration's push migration gap and the separate native validation example.
+difference between the pinned test fixture and the released custom integration,
+and the separate native validation example.
 This contract is not a claim that every released HA pin supports current main.
 
 ## Stability levels

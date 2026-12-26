@@ -492,7 +492,7 @@ class NativeMpegTsStream:
         outcome = await _join_async_task(asyncio.create_task(_owned_thread_call(self.close)))
         _unwrap_call(outcome)
 
-    async def async_chunks(self) -> AsyncGenerator[bytes, None]:
+    async def async_chunks(self) -> AsyncGenerator[bytes]:
         """Backpressured async bridge; join any outstanding read on cancellation.
 
         Use inside async with. A route disconnect must close this generator or

@@ -107,8 +107,8 @@ def probe(expected: str) -> dict[str, Any]:
         network_acquisition=False, output_devices_opened=False, physical_av_sync_measured=False)
     stage = 'platform'
     try:
-        if not sys.platform.startswith('linux') or sys.version_info < (3, 12) or not sys.flags.isolated:
-            raise ValueError('requires isolated Python >=3.12 on Linux/WSL')
+        if not sys.platform.startswith('linux') or sys.version_info < (3, 13) or not sys.flags.isolated:
+            raise ValueError('requires isolated Python >=3.13 on Linux/WSL')
         report['checks'].append(dict(name=stage, passed=True))
         stage = 'installed-package-identity'
         package = importlib.import_module('pyezvizapi')

@@ -184,3 +184,50 @@ def test_unnamed_video_is_a_numeric_channel_not_a_named_route():
     assert [channel.key for channel in camera_channels(info)] == ["Video_1:2"]
     with pytest.raises(CameraChannelError):
         resolve_camera_channel(info, "Video:1")
+
+
+@pytest.mark.parametrize(
+    ("envelope", "identity"),
+    [
+        ({"deviceSerial": "OTHER"}, {"device_serial": "CAM"}),
+        ({"deviceSerial": "OTHER"}, {"deviceSerial": "CAM"}),
+        ({}, {"device_serial": "CAM", "deviceSerial": "OTHER"}),
+        ({"deviceSerial": "CAM"}, {}),
+        ({"deviceSerial": None}, {"device_serial": "CAM"}),
+        ({}, {"device_serial": " "}),
+        ({}, {"device_serial": "CAM", "deviceSerial": 1}),
+        ({}, {"device_serial": "CAM", "x-type": "devStatus"}),
+    ],
+)
+def test_ambiguous_alarm_cannot_supply_a_channel_or_image(envelope, identity):
+    message = {
+        **envelope,
+        "ext": {
+            **identity,
+            "channel_type": 1,
+            "channel_no": 1,
+            "msgId": "alarm-id",
+            "image": "https://example.invalid/alarm.jpg",
+        },
+    }
+    assert notification_camera_channel(data(), message) is None
+    assert camera_channel_notification(data(), message) is None
+
+
+@pytest.mark.parametrize(
+    ("envelope", "identity"),
+    [
+        ({}, {}),
+        ({}, {"device_serial": "CAM"}),
+        ({}, {"deviceSerial": "CAM"}),
+        ({"deviceSerial": "CAM"}, {"device_serial": "CAM", "deviceSerial": "CAM"}),
+    ],
+)
+def test_consistent_and_legacy_channel_alarms_still_resolve(envelope, identity):
+    message = {
+        **envelope,
+        "ext": {**identity, "channel_type": "1", "channel_no": 2, "msgId": "alarm-id"},
+    }
+    alarm = camera_channel_notification(data(), message)
+    assert alarm is not None and alarm.channel.key == "Video_1:2"
+    assert alarm.event_id == "alarm-id"

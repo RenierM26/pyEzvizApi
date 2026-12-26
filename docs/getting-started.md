@@ -4,7 +4,9 @@
 
 ## Choose a release or a source checkout
 
-Use Python 3.12 or newer. If you installed from PyPI, read the docs at the
+Use Python 3.13 or newer for this checkout. On Python 3.12, install
+`python -m pip install "pyezvizapi==2.9.1"` until you can upgrade Python
+and recreate your virtual environment. For a PyPI install, read the docs at the
 [matching release tag](https://github.com/RenierM26/pyEzvizApi/releases).
 For a source checkout, record `git rev-parse HEAD` when asking for support:
 the version in `pyproject.toml` may still match the last release.

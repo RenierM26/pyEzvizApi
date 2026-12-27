@@ -4,46 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import datetime
 import math
 from types import MappingProxyType
 from typing import Any, Literal
 
+from pyezvizapi._shared.frozen_metadata import _freeze, _thaw
 from pyezvizapi.devices.channels import CameraChannel, camera_channels
 from pyezvizapi.devices.intercom_events import IntercomEvent
 from pyezvizapi.devices.observation import power_state
 from pyezvizapi.exceptions import PyEzvizError
 
 type DeviceKind = Literal["camera", "detector", "light", "plug", "monitor"]
-
-
-class _FrozenList(tuple):
-    """Distinguish a frozen JSON list so dictionary adapters restore its type."""
-
-
-def _freeze(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return MappingProxyType({k: _freeze(v) for k, v in value.items()})
-    # Replacing a state freezes its values again; keep JSON lists distinguishable.
-    if isinstance(value, (list, _FrozenList)):
-        return _FrozenList(_freeze(v) for v in value)
-    if isinstance(value, tuple):
-        return tuple(_freeze(v) for v in value)
-    if value is None or isinstance(
-        value, (str, bytes, int, float, bool, date, datetime, time, timedelta)
-    ):
-        return value
-    raise PyEzvizError("Unsupported mutable inventory property type")
-
-
-def _thaw(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {k: _thaw(v) for k, v in value.items()}
-    if isinstance(value, _FrozenList):
-        return [_thaw(v) for v in value]
-    if isinstance(value, tuple):
-        return tuple(_thaw(v) for v in value)
-    return value
 
 
 @dataclass(frozen=True)

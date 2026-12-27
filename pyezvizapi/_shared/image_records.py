@@ -14,6 +14,9 @@ from pyezvizapi._shared.image_crypto import (
 from pyezvizapi.constants import HIK_ENCRYPTION_HEADER
 from pyezvizapi.exceptions import PyEzvizError
 
+# Limit explicit picture layouts and composite transforms, not envelope records.
+MAX_LENSES = 64
+
 
 @dataclass(frozen=True, slots=True)
 class ImageRecord:

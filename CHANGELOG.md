@@ -4,6 +4,9 @@ Release history is below; current `main` may contain unpublished changes.
 See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
+- [Interpret camera clocks](docs/home-assistant-contract.md#comparing-individual-push-and-poll-timestamps)
+  with `parse_camera_timezone` and `parse_alarm_timestamp` without mistaking
+  the host timezone for an explicit camera setting.
 
 ## v3.0.0 - 2026-12-26
 

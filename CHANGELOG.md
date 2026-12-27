@@ -4,15 +4,24 @@ Release history is below; current `main` may contain unpublished changes.
 See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
-- [Interpret camera clocks](docs/home-assistant-contract.md#comparing-individual-push-and-poll-timestamps)
-  with `parse_camera_timezone` and `parse_alarm_timestamp` without mistaking
-  the host timezone for an explicit camera setting.
+
+## v3.1.0 - 2026-12-27
 
 ### Added
 
+- [Interpret camera clocks](docs/home-assistant-contract.md#comparing-individual-push-and-poll-timestamps)
+  with `parse_camera_timezone` and `parse_alarm_timestamp` without mistaking
+  the host timezone for an explicit camera setting.
 - [Select push alarm pictures](docs/image-decryption.md#selecting-a-push-alarm-for-multiple-viewers)
   with `AlarmPicture` and `decode_alarm_records`. Keep the push source separate
   from the requested lens, including for channel zero and untagged snapshots.
+
+### Changed
+
+- Parse each downloaded alarm picture envelope once and skip runs of stuffed
+  JPEG bytes more efficiently without changing frame boundaries.
+- Separate alarm picture selection from JPEG decoding and share immutable
+  metadata handling. Existing imports from `pyezvizapi.devices.images` still work.
 
 ## v3.0.0 - 2026-12-26
 

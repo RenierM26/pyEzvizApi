@@ -145,6 +145,37 @@ by list position. Preview loaders can stack or scale pictures **for display**.
 A screenshot, lens count or advertised sensor resolution does not establish
 where to cut the original response. The SDK leaves display scaling to the UI.
 
+### Selecting a push alarm for multiple viewers
+
+For a decoded MQTT or Channel-99 alarm, keep the push **source** separate
+from the channel requested by the viewer. Given the original response body
+for this event, decode once and reuse its records, not a selected JPEG:
+
+```python
+from pyezvizapi.devices.images import AlarmPicture, decode_alarm_records
+
+picture = AlarmPicture.from_push(notification["ext"])
+if picture is not None:
+    records = decode_alarm_records(body, key)
+    jpeg = picture.select(records, channel=2)
+```
+
+- Use the decoded extension, not the whole message. The immutable picture
+  snapshots `channel_no` and `customerInfo`. Only if the latter is absent or
+  null can a base64 JSON object in `media_url_alt2` supply it. With no source
+  field or layout metadata the factory returns `None`.
+- A single untagged JPEG is **only** for its explicit source. A source mismatch
+  for that JPEG or a conflicting source for channel zero returns `None`.
+  Tags or a validated horizontal order can identify other lenses. Pass
+  `image_index=1` for a second occurrence on the same channel.
+- The [selection rules](#selecting-an-alarm-image) above still apply.
+  Invalid layouts or missing tagged views raise `PyEzvizError`. Never substitute
+  another lens on either outcome. `decode_alarm_records` accepts the same
+  `key_mode` and `key_candidates` options as `decode_image_records`.
+- Equality covers only channel and layout, including the JSON types, not the
+  camera, URL, event ID or time. Check all relevant event and request inputs
+  before sharing work. Keep decoding and selection off an async event loop.
+
 ### Stacked JPEG snapshots
 
 Only request a vertical crop when you know the top-to-bottom channel order

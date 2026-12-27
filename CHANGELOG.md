@@ -8,6 +8,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
   with `parse_camera_timezone` and `parse_alarm_timestamp` without mistaking
   the host timezone for an explicit camera setting.
 
+### Added
+
+- [Select push alarm pictures](docs/image-decryption.md#selecting-a-push-alarm-for-multiple-viewers)
+  with `AlarmPicture` and `decode_alarm_records`. Keep the push source separate
+  from the requested lens, including for channel zero and untagged snapshots.
+
 ## v3.0.0 - 2026-12-26
 
 [Upgrading from 2.x](docs/release-3.0.0.md)

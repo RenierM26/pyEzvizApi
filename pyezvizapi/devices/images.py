@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from functools import cache
 import json
 import logging
+import re
 from threading import Lock
 from typing import TYPE_CHECKING, Self
 import warnings
@@ -359,15 +360,35 @@ def process_image_bytes(
     return segments[min(lens_index - 1, len(segments) - 1)]
 
 
+# A final FF at the search boundary must still reach the marker parser:
+# the byte just outside the window can complete a marker or a stuffed pair.
+_JPEG_MARKER = re.compile(rb"\xff(?!\x00)")
+_STUFFED_GAP = 256
+_SCAN_WINDOW = 16 * 1024
+
+
 def _jpeg_frame_end(image_data: bytes, start: int) -> int:
     """Walk marker lengths, treating APP metadata and stuffed scan bytes as opaque."""
     cursor = start + 2
+    last_stuffed = -_STUFFED_GAP
     size = len(image_data)
     while cursor < size:
         marker_start = image_data.find(b"\xff", cursor)
         if marker_start == -1:
             break
         cursor = marker_start + 1
+        # Stay on bytes.find for sparse markers. Two nearby FF00 pairs
+        # justify skipping more in C, but only for a bounded span.
+        if cursor < size and image_data[cursor] == 0:
+            if cursor - last_stuffed <= _STUFFED_GAP:
+                end = min(cursor + 1 + _SCAN_WINDOW, size)
+                match = _JPEG_MARKER.search(image_data, cursor + 1, end)
+                cursor = match.start() if match else end
+                last_stuffed = -_STUFFED_GAP
+            else:
+                last_stuffed = cursor
+                cursor += 1
+            continue
         while cursor < size and image_data[cursor] == 0xFF:
             cursor += 1
         if cursor == size:

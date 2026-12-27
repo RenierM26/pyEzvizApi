@@ -124,6 +124,56 @@ def compute_motion_from_alarm(
     return seconds < window_seconds, seconds, alarm_str
 
 
+def parse_camera_timezone(value: object) -> ZoneInfo | datetime.timezone | None:
+    """Return the camera's explicit named zone, fixed offset, or None.
+
+    Match the camera status renderer's slash-qualified IANA names and
+    EZVIZ offsets. Bare abbreviations (even "UTC") do not prove which clock
+    rendered a poll. Unlike parse_timezone_value, never consult the host
+    clock. Resolve named zones off the event loop since ZoneInfo may read disk.
+    """
+    if isinstance(value, str):
+        if len(value) > 128:
+            return None
+    elif type(value) is not int:
+        return None
+    return _camera_timezone(value, strict=True)
+
+
+def parse_alarm_timestamp(
+    value: object, zone: datetime.tzinfo | None = None
+) -> datetime.datetime | None:
+    """Parse one push or poll timestamp, without guessing a missing timezone.
+
+    Return UTC for positive Unix seconds, milliseconds (>= 10**12), or
+    offset-aware ISO times. A local ISO time stays naive until a camera
+    zone is supplied. A previously parsed datetime can be passed back with
+    its zone. Invalid values return None. For a complete alarm containing
+    both a render string and an epoch, use normalize_alarm_time instead.
+    """
+    try:
+        if isinstance(value, datetime.datetime):
+            stamp = value
+        elif isinstance(value, str) and not value.isdecimal():
+            stamp = datetime.datetime.fromisoformat(value)
+        elif type(value) is int or isinstance(value, str):
+            epoch = int(value)
+            if epoch <= 0:
+                return None
+            return datetime.datetime.fromtimestamp(
+                epoch / 1000 if epoch >= 10**12 else epoch, datetime.UTC
+            )
+        else:
+            return None
+        if stamp.tzinfo is None:
+            if zone is None:
+                return stamp
+            stamp = stamp.replace(tzinfo=zone)
+        return stamp.astimezone(datetime.UTC)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def parse_timezone_value(tz_val: Any) -> datetime.tzinfo:
     """Parse EZVIZ timeZone value into a tzinfo.
 
@@ -132,34 +182,48 @@ def parse_timezone_value(tz_val: Any) -> datetime.tzinfo:
       - Offsets like 'UTC+02:00', 'GMT-5', '+0530', or integers (hours/minutes/seconds)
     Falls back to the local system timezone, or UTC if unavailable.
     """
+    zone = _camera_timezone(tz_val, strict=False)
+    return zone or datetime.datetime.now().astimezone().tzinfo or datetime.UTC
+
+
+def _camera_timezone(tz_val: object, *, strict: bool) -> ZoneInfo | datetime.timezone | None:
+    """Share offset units and zone lookup without assuming a fallback is evidence."""
     # IANA zone name
     if isinstance(tz_val, str) and "/" in tz_val:
         try:
             return ZoneInfo(tz_val)
-        except (ZoneInfoNotFoundError, ValueError):
-            pass
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            return None
 
-    # Numeric offsets
-    offset_minutes: int | None = None
-    if isinstance(tz_val, int) and not isinstance(tz_val, bool):
-        if -14 <= tz_val <= 14:
-            offset_minutes = tz_val * 60
-        elif -24 * 60 <= tz_val <= 24 * 60:
-            offset_minutes = tz_val
-        elif -24 * 3600 <= tz_val <= 24 * 3600:
-            offset_minutes = int(tz_val / 60)
-    elif isinstance(tz_val, str):
-        s = tz_val.strip().upper().replace("UTC", "").replace("GMT", "")
-        m = _re.match(r"^([+-]?)(\d{1,2})(?::?(\d{2}))?$", s)
-        if m:
-            sign = -1 if m.group(1) == "-" else 1
-            hours = int(m.group(2))
-            minutes = int(m.group(3)) if m.group(3) else 0
-            if hours < 24 and minutes < 60:
-                offset_minutes = sign * (hours * 60 + minutes)
-
+    offset_minutes = _offset_minutes(tz_val, strict=strict)
     if offset_minutes is not None and -24 * 60 < offset_minutes < 24 * 60:
         return datetime.timezone(datetime.timedelta(minutes=offset_minutes))
 
-    # Fallbacks
-    return datetime.datetime.now().astimezone().tzinfo or datetime.UTC
+    return None
+
+
+def _offset_minutes(value: object, *, strict: bool) -> int | None:
+    """Interpret the camera's numeric units or a textual hours/minutes offset."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        if -14 <= value <= 14:
+            return value * 60
+        if -24 * 60 <= value <= 24 * 60:
+            return value
+        if -24 * 3600 <= value <= 24 * 3600:
+            return int(value / 60)
+    elif isinstance(value, str):
+        text = value.strip().upper()
+        if strict:
+            if not text.isascii():
+                return None
+            if text.startswith(("UTC", "GMT")):
+                text = text[3:]
+        else:
+            # Keep the legacy renderer's tolerant prefix and digit handling.
+            text = text.replace("UTC", "").replace("GMT", "")
+        match = _re.fullmatch(r"([+-]?)(\d{1,2})(?::?(\d{2}))?", text)
+        if match:
+            sign, hours, minutes = match.groups()
+            if int(hours) < 24 and int(minutes or 0) < 60:
+                return (-1 if sign == "-" else 1) * (int(hours) * 60 + int(minutes or 0))
+    return None

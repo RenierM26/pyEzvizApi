@@ -143,6 +143,35 @@ region from the HA host or adjust event times based on their apparent age. This
 remains a limitation for string-only payloads such as those reported in
 [#314](https://github.com/RenierM26/pyEzvizApi/issues/314).
 
+### Comparing individual push and poll timestamps
+
+Use the camera's reported clock, not the host fallback, to interpret an
+individual wall time. Resolve named zones in the poll worker (the first
+lookup can read timezone data from disk).
+
+```python
+from pyezvizapi import parse_alarm_timestamp, parse_camera_timezone
+
+zone = parse_camera_timezone(row.get("cam_timezone"))
+poll = parse_alarm_timestamp(row.get("last_alarm_time"), zone)
+original = parse_alarm_timestamp(ext.get("time"))
+push = parse_alarm_timestamp(original, zone)
+```
+
+- `parse_camera_timezone` returns `zoneinfo.ZoneInfo` for supported names
+  such as `Africa/Johannesburg`, `datetime.timezone` for explicit offsets
+  such as `UTC+02:00`, `+0200`, 2 hours, 120 minutes or 7200 seconds, and
+  `None` for unknown or invalid settings. Only slash-qualified names are
+  used by the camera renderer. Bare `UTC` or `EST` is not evidence that the
+  poll used that zone; use `UTC+00:00` for an explicit zero offset.
+- `parse_alarm_timestamp` returns UTC for offset-aware ISO times and positive
+  Unix epochs (integer or decimal string, milliseconds from `10**12`).
+  Without a zone a local ISO time remains **naive**, and invalid input
+  returns `None`. Do not compare unzoned times across different clocks.
+  Retain the observed zone, not a new zone learned from a later poll.
+- These helpers do not infer DST for fixed offsets, arbitrate poll versus
+  push, or change how complete alarms are rendered for motion detection.
+
 ## Auth and token behavior
 
 Integrations should be able to persist and reuse `EzvizClient.export_token()`.

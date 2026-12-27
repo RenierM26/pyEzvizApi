@@ -15,11 +15,11 @@ from typing import TYPE_CHECKING
 
 from pyezvizapi._shared.image_crypto import ImageKeyMode
 from pyezvizapi._shared.image_records import (
+    ImagePayload,
     ImageRecord,
-    decode_image_records,
+    decode_image_payload,
     is_clear_image,
-    is_image_envelope,
-    parse_image_envelope,
+    prepare_image_payload,
 )
 from pyezvizapi.constants import BEANSVIEW_PROFILE, WEB_PROFILE, DeviceCatagories
 from pyezvizapi.devices.snapshot import DeviceKind
@@ -526,13 +526,16 @@ def download_alarm_image_records(
     key_candidates: tuple[str, ...],
 ) -> tuple[ImageRecord, ...]:
     """Keep the original envelope through channel-aware decoding."""
-    from pyezvizapi.devices.images import decode_alarm_records  # noqa: PLC0415
+    from pyezvizapi.devices.images import _expand_image_records  # noqa: PLC0415
 
     data = self.download_alarm_image(image_url, decrypt=False)
-    mode, key, _ = _alarm_image_key(
-        self, data, serial, encryption_key, smscode, max_retries, _owner, key_mode, key_candidates
+    mode, payload = prepare_image_payload(data, key_mode, preserve_zero_channel=True)
+    key, _ = _alarm_image_key(
+        self, payload, serial, encryption_key, smscode, max_retries, _owner, mode, key_candidates
     )
-    records = decode_alarm_records(data, key, key_mode=mode, key_candidates=key_candidates)
+    records = _expand_image_records(
+        decode_image_payload(payload, key, mode=mode, key_candidates=key_candidates)
+    )
     if not records or not all(is_clear_image(record.image_data) for record in records):
         raise _owner.PyEzvizError("Unrecognized alarm image")
     return records
@@ -540,34 +543,29 @@ def download_alarm_image_records(
 
 def _alarm_image_key(
     self: _owner_types.EzvizClient,
-    image_data: bytes,
+    payload: ImagePayload,
     serial: str | None,
     encryption_key: str | None,
     smscode: str | int | None,
     max_retries: int,
     _owner: _ModuleType,
-    key_mode: ImageKeyMode | str,
+    mode: ImageKeyMode,
     key_candidates: tuple[str, ...],
-) -> tuple[ImageKeyMode, str | None, bool]:
+) -> tuple[str | None, bool]:
     """Resolve credentials once for either representation of the same response."""
-    try:
-        mode = ImageKeyMode(key_mode)
-    except ValueError as err:
-        raise _owner.PyEzvizError("Unsupported image key mode") from err
-    records = parse_image_envelope(image_data)
-    needs_key = (
-        any(
+    if isinstance(payload, tuple):
+        needs_key = any(
             not is_clear_image(record.image_data)
             and (
                 mode is ImageKeyMode.HEX
                 or record.image_data.startswith(_owner.HIK_ENCRYPTION_HEADER)
             )
-            for record in records
+            for record in payload
         )
-        if records is not None
-        else not is_clear_image(image_data)
-        and (mode is ImageKeyMode.HEX or _owner.HIK_ENCRYPTION_HEADER in image_data)
-    )
+    else:
+        needs_key = not is_clear_image(payload) and (
+            mode is ImageKeyMode.HEX or _owner.HIK_ENCRYPTION_HEADER in payload
+        )
     key = encryption_key
     if needs_key and key is None and not key_candidates:
         if not serial:
@@ -577,7 +575,7 @@ def _alarm_image_key(
         if mode == ImageKeyMode.HEX:
             raise _owner.PyEzvizError("Hex image mode requires an explicitly supplied key")
         key = self.get_cam_key(serial, smscode=smscode, max_retries=max_retries)
-    return mode, key, needs_key
+    return key, needs_key
 
 
 def download_alarm_image(
@@ -604,24 +602,17 @@ def download_alarm_image(
     image_data = resp.content
     if not decrypt or not image_data:
         return image_data
-    key_mode, key, needs_key = _alarm_image_key(
-        self,
-        image_data,
-        serial,
-        encryption_key,
-        smscode,
-        max_retries,
-        _owner,
-        key_mode,
-        key_candidates,
+    mode, payload = prepare_image_payload(image_data, key_mode)
+    key, needs_key = _alarm_image_key(
+        self, payload, serial, encryption_key, smscode, max_retries, _owner, mode, key_candidates
     )
-    if not needs_key and not is_image_envelope(image_data):
+    if not isinstance(payload, tuple) and not needs_key:
         return image_data
-    if is_image_envelope(image_data) or key_mode != ImageKeyMode.TEXT or key_candidates:
+    if isinstance(payload, tuple) or mode != ImageKeyMode.TEXT or key_candidates:
         return b"".join(
             record.image_data
-            for record in decode_image_records(
-                image_data, key, key_mode=key_mode, key_candidates=key_candidates
+            for record in decode_image_payload(
+                payload, key, mode=mode, key_candidates=key_candidates
             )
         )
     return _owner.decrypt_image(image_data, key)

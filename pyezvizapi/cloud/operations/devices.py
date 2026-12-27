@@ -526,15 +526,13 @@ def download_alarm_image_records(
     key_candidates: tuple[str, ...],
 ) -> tuple[ImageRecord, ...]:
     """Keep the original envelope through channel-aware decoding."""
-    from pyezvizapi.devices.images import decode_image_records as decode_frames  # noqa: PLC0415
+    from pyezvizapi.devices.images import decode_alarm_records  # noqa: PLC0415
 
     data = self.download_alarm_image(image_url, decrypt=False)
     mode, key, _ = _alarm_image_key(
         self, data, serial, encryption_key, smscode, max_retries, _owner, key_mode, key_candidates
     )
-    records = decode_frames(
-        data, key, key_mode=mode, key_candidates=key_candidates, preserve_zero_channel=True
-    )
+    records = decode_alarm_records(data, key, key_mode=mode, key_candidates=key_candidates)
     if not records or not all(is_clear_image(record.image_data) for record in records):
         raise _owner.PyEzvizError("Unrecognized alarm image")
     return records

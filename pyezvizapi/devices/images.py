@@ -76,14 +76,20 @@ def decode_image_records(
     preserve_zero_channel: bool = False,
 ) -> tuple[ImageRecord, ...]:
     """Return ordered, channel-aware decoded images and retained auxiliary data."""
-    result: list[ImageRecord] = []
-    for record in _decode_image_payload(
+    records = _decode_image_payload(
         image_data,
         password,
         key_mode=key_mode,
         key_candidates=key_candidates,
         preserve_zero_channel=preserve_zero_channel,
-    ):
+    )
+    return _expand_image_records(records)
+
+
+def _expand_image_records(records: Sequence[ImageRecord]) -> tuple[ImageRecord, ...]:
+    """Split concatenated JPEGs after decoding, keeping each record's metadata."""
+    result: list[ImageRecord] = []
+    for record in records:
         segments = (
             extract_jpeg_segments(record.image_data)
             if record.image_data.startswith(JPEG_SOI)

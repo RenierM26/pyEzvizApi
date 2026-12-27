@@ -143,12 +143,41 @@ def decode_image_records(
     preserve_zero_channel: bool = False,
 ) -> tuple[ImageRecord, ...]:
     """Unpack clear/encrypted app images without guessing keys or storing secrets."""
+    mode, payload = prepare_image_payload(
+        image_data, key_mode, preserve_zero_channel=preserve_zero_channel
+    )
+    return decode_image_payload(payload, password, mode=mode, key_candidates=key_candidates)
+
+
+# Keep either the raw response or its ordered records, never both as competing
+# inputs. A raw response is already classified; it must not be parsed again.
+type ImagePayload = bytes | tuple[ImageRecord, ...]
+
+
+def prepare_image_payload(
+    image_data: bytes, key_mode: ImageKeyMode | str, *, preserve_zero_channel: bool = False
+) -> tuple[ImageKeyMode, ImagePayload]:
+    """Validate the mode before parsing, including on malformed envelopes."""
     try:
         mode = ImageKeyMode(key_mode)
     except ValueError as err:
         raise PyEzvizError("Unsupported image key mode") from err
     records = parse_image_envelope(image_data, preserve_zero_channel=preserve_zero_channel)
-    if records is None:
+    return mode, image_data if records is None else records
+
+
+def decode_image_payload(
+    payload: ImagePayload,
+    password: str | None,
+    *,
+    mode: ImageKeyMode,
+    key_candidates: Sequence[str],
+) -> tuple[ImageRecord, ...]:
+    """Decode the exact payload inspected for credential selection."""
+    if isinstance(payload, tuple):
+        records = payload
+    else:
+        image_data = payload
         if not is_clear_image(image_data) and HIK_ENCRYPTION_HEADER in image_data:
             start = image_data.find(HIK_ENCRYPTION_HEADER)
             blocks = _split_encrypted_blocks(image_data[start:], len(HIK_ENCRYPTION_HEADER), 48)

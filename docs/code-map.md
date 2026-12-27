@@ -14,6 +14,9 @@ for new code and test hooks. See [HA compatibility](ha-compatibility.md) and
 | Cloud login and token persistence | `cloud/auth.py; cloud/token.py; cloud/token_store.py` |
 | HTTP, deadlines and pagination | `cloud/transport.py; cloud/budget.py; cloud/deadline.py; cloud/pagination.py` |
 | Device status and feature routing | `devices/camera.py; devices/factory.py; devices/features.py` |
+| Alarm picture identity, channel order and selection | `devices/alarm_images.py`; public [image imports](image-decryption.md#selecting-an-alarm-image) stay in `devices/images.py` |
+| Image envelopes, JPEG frames and composites | `_shared/image_records.py`; `devices/images.py` |
+| Immutable inventory and alarm metadata | `_shared/frozen_metadata.py` |
 | Public client operations | `client.py → cloud/operations/{inventory,devices,controls,settings,intercom,recordings,capture}.py` |
 | MQTT and channel-99 push | `push/mqtt.py; push/longlink/` |
 | Cloud-free device server (LBS/DAS) | `selfhosted/` |

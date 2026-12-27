@@ -6,13 +6,14 @@ Call CPU-bound decoding from a worker in async apps.
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from functools import cache
 import json
 import logging
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 import warnings
 
 from pyezvizapi._shared.image_crypto import ImageKeyMode
@@ -23,6 +24,7 @@ from pyezvizapi._shared.image_records import (
     is_image_envelope,
 )
 from pyezvizapi.devices.channels import CameraChannel, _local_index
+from pyezvizapi.devices.snapshot import _freeze, _thaw
 from pyezvizapi.exceptions import PyEzvizError
 from pyezvizapi.utils import decrypt_image
 
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
     from turbojpeg import TurboJPEG
 
 _LOGGER = logging.getLogger(__name__)
+_MAX_LAYOUT = 65536
 JPEG_SOI = b"\xff\xd8"
 JPEG_EOI = b"\xff\xd9"
 
@@ -92,6 +95,104 @@ def decode_image_records(
     return tuple(result)
 
 
+def decode_alarm_records(
+    image_data: bytes,
+    password: str | None = None,
+    *,
+    key_mode: ImageKeyMode | str = ImageKeyMode.TEXT,
+    key_candidates: Sequence[str] = (),
+) -> tuple[ImageRecord, ...]:
+    """Decode the original response once, keeping explicit channel zero for selection."""
+    return decode_image_records(
+        image_data,
+        password,
+        key_mode=key_mode,
+        key_candidates=key_candidates,
+        preserve_zero_channel=True,
+    )
+
+
+def _metadata_key(value: object) -> object:
+    """Compare frozen JSON without treating true, 1 and 1.0 as the same channel."""
+    if isinstance(value, Mapping):
+        return frozenset((k, _metadata_key(v)) for k, v in value.items())
+    if isinstance(value, tuple):
+        return type(value), tuple(_metadata_key(item) for item in value)
+    return type(value), value
+
+
+def _push_customer_info(ext: Mapping[str, object]) -> object:
+    """Channel-99 may carry base64 JSON in a slot otherwise used for media URLs."""
+    info = ext.get("customerInfo")
+    alternate = ext.get("media_url_alt2")
+    if info is not None or not isinstance(alternate, str) or not 0 < len(alternate) <= _MAX_LAYOUT:
+        return info
+    try:
+        decoded = base64.b64decode(alternate, validate=True).decode()
+    except ValueError:
+        return None
+    # Keep the original string: duplicate keys and malformed layouts must
+    # reach the same strict validator as a directly supplied customerInfo.
+    return decoded if decoded.lstrip().startswith("{") else None
+
+
+@dataclass(frozen=True, slots=True)
+class AlarmPicture:
+    """Immutable source channel and layout for one push picture, not its URL or event ID.
+
+    Equality compares selection metadata only. Pair it with the alarm identity
+    and original URL when deciding whether two requests may share records.
+    """
+
+    channel: object = field(repr=False, compare=False)
+    customer_info: object = field(default=None, repr=False, compare=False)
+    _identity: tuple[object, object] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        try:
+            object.__setattr__(self, "channel", _freeze(self.channel))
+            object.__setattr__(self, "customer_info", _freeze(self.customer_info))
+            object.__setattr__(
+                self, "_identity", (_metadata_key(self.channel), _metadata_key(self.customer_info))
+            )
+        except RecursionError:
+            raise PyEzvizError("Alarm picture metadata nested too deeply") from None
+
+    def __deepcopy__(self, memo: dict[int, object]) -> Self:
+        """Immutable snapshots can also be part of a copied consumer state."""
+        return self
+
+    @classmethod
+    def from_push(cls, ext: Mapping[str, object]) -> Self | None:
+        """Snapshot a decoded push extension; return None for a legacy picture."""
+        info = _push_customer_info(ext)
+        if "channel_no" not in ext and info is None:
+            return None
+        return cls(ext.get("channel_no"), info)
+
+    def select(
+        self, records: Sequence[ImageRecord], channel: int | str, *, image_index: int = 0
+    ) -> bytes | None:
+        """Select the requested lens, returning None when source attribution is unsafe.
+
+        Tags or an explicit layout can identify siblings. A sole untagged
+        image needs a matching push source, and a request for channel zero
+        must never substitute for a different source. Invalid layouts and
+        absent tagged channels still raise PyEzvizError; do not retry by position.
+        """
+        requested = _channel_id(channel)
+        untagged = len(records) == 1 and records[0].channel_id is None
+        if (untagged or (requested == 0 and self.channel is not None)) and (
+            _local_index(self.channel) != str(requested)
+        ):
+            return None
+        return select_alarm_image(
+            records,
+            {"channel": requested, "ext": {"customerInfo": _thaw(self.customer_info)}},
+            image_index=image_index,
+        )
+
+
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -102,7 +203,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _layout_value(value: object) -> object:
     if not isinstance(value, str):
         return value
-    if len(value) > 65536:
+    if len(value) > _MAX_LAYOUT:
         raise PyEzvizError("Alarm layout metadata too large")
     try:
         return json.loads(value, object_pairs_hook=_unique_keys)

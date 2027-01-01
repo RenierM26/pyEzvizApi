@@ -5,6 +5,12 @@ See [the release procedure](docs/releases.md) for the version/tag contract.
 
 ## Unreleased
 
+### Fixed
+
+- Raise `InvalidHost` from `TestRTSPAuth` when the camera or its network is
+  unreachable, not only for refused connections and unresolved host names.
+  Home Assistant aborted camera setup on the raw `OSError`.
+
 ## v3.1.0 - 2026-12-27
 
 ### Added

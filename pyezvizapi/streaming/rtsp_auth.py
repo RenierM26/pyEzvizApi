@@ -190,7 +190,7 @@ class TestRTSPAuth:
                 )
             except TimeoutError as err:
                 raise AuthTestResultFailed("Invalid ip or camera hibernating") from err
-            except (socket.gaierror, ConnectionRefusedError) as err:
+            except OSError as err:
                 raise InvalidHost("Invalid IP or Hostname") from err
             url = (
                 "rtsp://"

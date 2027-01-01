@@ -1,4 +1,5 @@
 """RTSP framing and ownership tests without a camera."""
+import errno
 import socket
 
 import pytest
@@ -50,7 +51,7 @@ def test_invalid_or_incomplete_response_is_not_success(monkeypatch, reply):
     assert session.closed
 
 
-@pytest.mark.parametrize("error, category", [(TimeoutError(), AuthTestResultFailed), (socket.gaierror(), InvalidHost), (ConnectionRefusedError(), InvalidHost)])
+@pytest.mark.parametrize("error, category", [(TimeoutError(), AuthTestResultFailed), (socket.gaierror(), InvalidHost), (ConnectionRefusedError(), InvalidHost), (OSError(errno.EHOSTUNREACH, "Host is unreachable"), InvalidHost), (OSError(errno.ENETUNREACH, "Network is unreachable"), InvalidHost)])
 def test_connection_failures_close_the_socket(monkeypatch, error, category):
     session = Socket([], error)
     monkeypatch.setattr(socket, "socket", lambda *_a, **_k: session)
